@@ -186,7 +186,7 @@ called entry's Ghidra body, so the step into the next entry looked like a call a
 every vector failed). Now the inline set also holds the instructions from the entry to the `blr`, at most 40: the
 same walk `TcFlow.isSaveHelper` uses to recognise a helper. The old body stays in the set; the walk only adds.
 
-Proof on build box B (MSVC 14.44), all prepared fresh through build box B's own broker on 8ddaf86 and on the change: the
+Proof on laptop2 (MSVC 14.44), all prepared fresh through laptop2's own broker on 8ddaf86 and on the change: the
 83 matched Skies functions and 32 others (the 24 that use `slw`/`srw`, the 13 that call a save helper, with overlap,
 judged with the translator's C, byte-identical on both sides):
 - the 83: vectors and expected results byte-identical, verdicts identical (78 PASS, the same 5 FAIL);
@@ -211,8 +211,8 @@ judged with the translator's C, byte-identical on both sides):
 ## SH-4 address errors (change 12, branch judge-gaps-2r)
 
 Branch `judge-gaps-2r` is on `prewave-rebased` (582735a). It touches only `targets/dreamcast_sh4` and tests, so
-every other target (Grandia, Skies, Xbox 360) is byte-identical by construction. Every run below was on build box B,
-with compiler 14.44 / build box B, Ghidra through the broker.
+every other target (Grandia, Skies, Xbox 360) is byte-identical by construction. Every run below was on laptop2,
+with compiler 14.44 / laptop2, Ghidra through the broker.
 
 **What it does.**
 - `TcFold` records the first data access an instruction makes at a misaligned address (2 bytes at an odd one, 4 or
@@ -351,7 +351,7 @@ PS2 18, Spawn 10) was re-prepared with this branch's oracle (flags on) and judge
 
 Every sampled function that got a harness passes, so the runtime is not over-strict and no sampled C is wrong. The
 four not prepared:
-- TC 8c05b87c, TC 8c06fc14, PS2 8c185f80: the 900 s Ghidra timeout. Build box B was running three Ghidra slots and two
+- TC 8c05b87c, TC 8c06fc14, PS2 8c185f80: the 900 s Ghidra timeout. laptop2 was running three Ghidra slots and two
   mutation runs at the same time.
 - TC 8c09d660: cut by the run's own time limit (2700 s).
 
@@ -365,10 +365,10 @@ They were not re-run with the same limits. The re-check re-prepares them, and it
 ### Tests
 - New tests: `tests/test_sh4_align.py` (TcFold, TcAlign, the wiring) and `tests/test_sh4_rt_align.py` (the
   runtime's faults, compiled).
-- On build box B, the Dreamcast and strict-judge tests passed except one: 141 of 142 (`test_sh4_align`,
+- On laptop2, the Dreamcast and strict-judge tests passed except one: 141 of 142 (`test_sh4_align`,
   `test_sh4_rt_align`, `test_branch_cov`, `test_batch32`, `test_dc_fpscr`, `test_strict_judge`, `test_r14_live`,
   `test_targeted_vectors`, `test_reach`, `test_spin`, `test_track`).
-- The one failure is `test_strict_judge::Wiring::test_lines`, because build box B's checkout uses `core.autocrlf=true`.
+- The one failure is `test_strict_judge::Wiring::test_lines`, because laptop2's checkout uses `core.autocrlf=true`.
   It fails the same way on prewave's own tree there. An LF checkout passes it.
 - The full suite is owed on integration's merge with master (971ce15). The merge is clean, and in the merged tree
   `TcOracle.java` and `TcVectors.java` are still exactly 400 lines.

@@ -1,7 +1,7 @@
 """The machine a benchmark runs on: processor, power plan, clock, load before a run, and the other processes' work
 while it ran. Split from perf.py to keep it under the file-size cap.
 
-Nearest existing: port/tools/perf.py - these lived there; a run on a shared machine (build box A) needs the other processes'
+Nearest existing: port/tools/perf.py - these lived there; a run on a shared machine (MAGNUS) needs the other processes'
 share during the run, which a load sample taken before it cannot give.
 """
 import os

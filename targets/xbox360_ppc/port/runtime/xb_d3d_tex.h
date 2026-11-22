@@ -7,7 +7,7 @@
 #include <tmmintrin.h>   /* constants_from_device's byte swap (SSSE3, as xb_vconv.c) */
 
 /* Both per thread: the worker records draws (setting them) while the render thread runs a buffer's; shared, a run's draw read the recorder's
- * device, and the mask was cleared under a run (a crash at frame 61, build box A, 2026-11-06) */
+ * device, and the mask was cleared under a run (a crash at frame 61, MAGNUS, 2026-11-06) */
 static __declspec(thread) const u8 *s_snap_mask;   /* a replayed draw's: the constant registers its recording set (cb_snap); the rest are inherited */
 static __declspec(thread) u32 s_fetch_dev;   /* the device of the last Too Human draw entry (xb_lib_entry): whose slots the samplers read */
 
@@ -145,7 +145,7 @@ static u32 stream_vertex(u32 s, unsigned i, u32 offset, u32 w2)
  *
  * XB_CONST_FAST (on by default; =0 the old loop): a register is decoded again only when its 16 guest bytes differ from the ones it was last
  * decoded from (one SSE compare a register), and xb_gpu_set_constants copies only what differs and uploads only then (xb_gpu_draw.h). The
- * old loop read and swapped all 2048 words and copied all 512 registers each draw: 7.2 ms of every 123 ms gameplay frame on build box A
+ * old loop read and swapped all 2048 words and copied all 512 registers each draw: 7.2 ms of every 123 ms gameplay frame on MAGNUS
  * (2026-11-14). Both copies are this thread's, as s_fetch_dev is: the worker and the render thread each keep their own.
  * XB_CONST_CHECK=1: each draw also runs the old loop and counts words and registers that differ from it (logged every 100 frames) */
 static int const_fast(void)
@@ -327,7 +327,7 @@ static unsigned long long data_hash(u32 a, size_t n)
  * range no byte of which was written since it was hashed, which the guest memory's write generations decide over every page of the whole
  * range (xb_mem_write_gen: the reserve's write watch, which sees every writer). Never a sample or part of the range: a 4 KB check once kept a
  * stale picture (the blue title frame). The vertex and texture hashes read whole buffers every draw: 6.8 ms of every 123 ms gameplay frame
- * on build box A (2026-11-14). Each thread keeps its own table. XB_HASH_KEPT_CHECK=1: every kept answer is hashed again and compared, the
+ * on MAGNUS (2026-11-14). Each thread keeps its own table. XB_HASH_KEPT_CHECK=1: every kept answer is hashed again and compared, the
  * disagreements counted and logged every 100 frames (none is the proof) */
 static size_t hash_kept_min(void)
 {
@@ -425,7 +425,7 @@ static void resolved_note(u32 header, int depth)
  * fb4b1c78) reads its slot 0 as the scene's depth, 24_8_FLOAT at 019c8000, where each frame the game resolves render target 0 right after clearing
  * it to white (Resolve flags 100 into 4046f9b0, then flags 0 into 4046f9e4, both over 019c8000). The host's copy of that is white, depth 1
  * everywhere: the fog covered the whole frame, flat pale blue on the title and grey on the menu. Whether it was bound turned on the 4 KB hash below,
- * which other writes to that memory change in some runs and not in others: 2 title runs in 8 at vblank 280 (build box A, 2026-11-14). The slot is left
+ * which other writes to that memory change in some runs and not in others: 2 title runs in 8 at vblank 280 (MAGNUS, 2026-11-14). The slot is left
  * unbound now, as in the runs that looked right and the live pictures; the console gives the pass the real depth, which the host does not copy yet
  * (XB_DEPTH_RESOLVE, an experiment) */
 static int zview_colour(void)

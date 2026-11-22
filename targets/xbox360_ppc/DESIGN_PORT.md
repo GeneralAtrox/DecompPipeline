@@ -1,7 +1,7 @@
 # Xbox 360 port kit: survey and design (Mega Man 10 is the reference)
 
 Rules: `docs/RUNTIME_TARGET.md`, "New console kits start with no hardware model". The kit lives in
-`targets/xbox360_ppc/port/`. Survey of 2026-10-31, from the loaded image of `mm10ws` on build box A (`image.bin`, 90 MB, imports
+`targets/xbox360_ppc/port/`. Survey of 2026-10-31, from the loaded image of `mm10ws` on MAGNUS (`image.bin`, 90 MB, imports
 resolved), by `port/tools/survey.py` (reads only the image and the catalog; the XEX retail key is never needed or stored here).
 
 ## 1. What the game links (the boundary)
@@ -88,7 +88,7 @@ share of the frame budget (6.67 ms p99 to make a frame at 2560x1600).
 
 Stops and how they were answered are in `port/README.md` (the loop) and in each import's comment in `port/runtime/xb_imports.c`.
 
-### Where the run reaches (build box A, 2026-11-01)
+### Where the run reaches (MAGNUS, 2026-11-01)
 
 Boot, the Capcom and Inti Creates logos, the history screens, the intro, the title, PUSH A BUTTON, device select, save create and
 load, the main menu and every item it opens (Game Start, Time Attack, Leaderboards, Challenges, Greeting Card, Help & Options,
@@ -127,8 +127,8 @@ in-between-frame kit; no parallel copies).
 
 ## 6. Answer key
 
-Judged functions and captures from the original under an emulator, run apart from the port. Xenia is **not** on build box A
-(checked: no emulator folder in build box A's work folder). Nothing is downloaded without the user's yes.
+Judged functions and captures from the original under an emulator, run apart from the port. Xenia is **not** on MAGNUS
+(checked: no emulator folder in MAGNUS's work folder). Nothing is downloaded without the user's yes.
 
 ## 7. Open questions
 
@@ -137,7 +137,7 @@ Judged functions and captures from the original under an emulator, run apart fro
 2. The run-time HLSL goes through `D3DCompile` on the host; no D3DX is linked.
 3. Three entry setters whose names the code does not show (`821d5110`, `821d0418`, `821d0bc0`) are answered 0 and logged. The
    picture is right through every screen named above with them answered so. That does not prove them on a screen that has not
-   been drawn, and nothing has been compared with the original: there is no answer key on build box A.
+   been drawn, and nothing has been compared with the original: there is no answer key on MAGNUS.
 4. The XMA hardware window `0x7FEA` is touched outside the D3D range (822668a8, 82267140, 8226725c under XAudio2, and 82302670,
    82303460, 82303474, 823034e8 under XACT). The cut above those layers means they do not run. No XMA hardware model.
 5. A second game (Too Human) links another XDK build: its entry table is found the same way, from the stops.

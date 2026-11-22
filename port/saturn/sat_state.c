@@ -128,6 +128,7 @@ static int sat_state_load(const SaveStateIn *in)
     memcpy(&d, sh2 + pend, 4);
     if (d < 1u || d > MAXDEPTH || sh2_len != pend + fixed + (d + 1u) * SAT_ST_FRAME) return 0;
 
+    sat_scsp_sync(); /* a frame of sound on the sound thread ends before its memory is replaced */
     memcpy(sat_ram_h(), b[0], SAT_WRAM_SIZE), memcpy(sat_ram_l(), b[1], SAT_WRAM_SIZE);
     memcpy(sat_v1_vram, b[2], sizeof sat_v1_vram), memcpy(sat_v1_fb, b[2] + sizeof sat_v1_vram, sizeof sat_v1_fb);
     memcpy(sat_v1_reg, b[2] + sizeof sat_v1_vram + sizeof sat_v1_fb, sizeof sat_v1_reg);

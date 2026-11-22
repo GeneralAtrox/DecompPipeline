@@ -90,7 +90,7 @@ def operand(a, i, const, reads):
     if a["sel"][i]:
         # Bit 6 makes the register relative to the loop index aL (COGBox ucode.cpp 231-233, as Xenia), which is 0 outside a loop
         # (COGBox hlsl.cpp 1447, 1302); this converter refuses loops, so it is the register itself. 818 of Too Human's run-time pixel
-        # shaders read one, among them fcc03901, f248feda and fb7a378b, whose draws were skipped (4,000 in 150 s, build box A, 2026-11-07)
+        # shaders read one, among them fcc03901, f248feda and fb7a378b, whose draws were skipped (4,000 in 150 s, MAGNUS, 2026-11-07)
         text = "r%d" % (reg & 0x3F)
         for c in sw:
             reads.add((reg & 0x3F, c))
@@ -387,7 +387,7 @@ class Shader:
         out.append("cbuffer Kit : register(b2) { float4 xb_vte; float4 xb_at; uint4 xb_gam; };   // runtime/xb_gpu.c: viewport off, alpha test, colour exponent bias, gamma textures (.x .y), kills on (.z)")
         # The console's multiplies (MUL, MULADD, the dot products, the scalar MULs) follow Direct3D 9: 0 times anything is 0. Too Human's
         # post passes draw quads with corners at +-infinity through a matrix with zeros: on the host that was NaN, nothing drew, and every
-        # frame after the scene was black (build box A, 2026-11-06)
+        # frame after the scene was black (MAGNUS, 2026-11-06)
         out.append("float4 xm(float4 a, float4 b) { return (a == 0 || b == 0) ? 0 : a * b; }")
         out.append("float xs(float a, float b) { return (a == 0 || b == 0) ? 0 : a * b; }")
         out.append("float xdot(float4 p) { return p.x + p.y + p.z + p.w; }")
@@ -445,7 +445,7 @@ class Shader:
         if self.kind == "vs":
             # Screen-space positions (viewport transform off) are clamped to the guard band, +-8192 pixels, as the console's rasteriser clips them.
             # Too Human's post passes (vertex shaders f5442086, faa61062, f17a7555) draw full-screen quads with corners at +-infinity: the host
-            # dropped every such triangle, each pass drew nothing, and the title, menu and game showed black (build box A, 2026-11-06)
+            # dropped every such triangle, each pass drew nothing, and the title, menu and game showed black (MAGNUS, 2026-11-06)
             out.append("    if (xb_vte.z != 0) o.pos.xy = clamp(o.pos.xy, -8192.0 * abs(o.pos.w), 8192.0 * abs(o.pos.w));")
             out.append("    if (xb_vte.z != 0) { o.pos.x = (o.pos.x + 0.5) * xb_vte.x - o.pos.w; o.pos.y = o.pos.w - (o.pos.y + 0.5) * xb_vte.y; }")
             # xb_vte.w: the viewport's depth range is upside down (Too Human's 1..0), which the host cannot set; the console stores 1 - z/w there, so

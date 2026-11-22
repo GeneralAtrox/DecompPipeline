@@ -11,6 +11,7 @@
 #include "sat_vdp.h"
 #include "sat_walk.h"
 #include "work_count.h"
+#include "sat_gpu.h"
 
 enum { CM_BANK16, CM_LUT16, CM_BANK64, CM_BANK128, CM_BANK256, CM_RGB };
 
@@ -369,12 +370,10 @@ static void draw_cmd(u32 cmd, u32 ctrl)
         g_uy1 = sx13(v1w(cmd + 0x16));
         break;
     case 9: /* system clipping */
-        g_sysx = wr(sx13(v1w(cmd + 0x14)));
-        g_sysy = sx13(v1w(cmd + 0x16));
+        g_sysx = wr(sx13(v1w(cmd + 0x14))), g_sysy = sx13(v1w(cmd + 0x16));
         break;
     case 10: /* local coordinate */
-        g_lx = sx13(v1w(cmd + 0x0c));
-        g_ly = sx13(v1w(cmd + 0x0e));
+        g_lx = sx13(v1w(cmd + 0x0c)), g_ly = sx13(v1w(cmd + 0x0e));
         break;
     default: break;
     }
@@ -383,6 +382,7 @@ static void draw_cmd(u32 cmd, u32 ctrl)
 /* The list's state at its top (sat_vdp1_list.c walks it): the whole screen, no user clip, the origin at 0,0. */
 void sat_v1_begin(u8 *fb)
 {
+    if (sat_v1g_listing) { sat_v1g_begin(); return; } /* drawn on the GPU (sat_v1g.c) */
     g_fb = fb, g_ox = sat_wide_fb_ox(fb), g_sh = g_ox ? 10 : 9, g_sw1 = (int)sat_wide_sw - 1;
     g_sysx = wr(511);
     g_sysy = 255;
@@ -393,7 +393,7 @@ void sat_v1_begin(u8 *fb)
 }
 
 /* one command: a drawing, or a clip or local-coordinate command that sets the state for the ones after it */
-void sat_v1_cmd(u32 cmd, u32 ctrl) { draw_cmd(cmd, ctrl); }
+void sat_v1_cmd(u32 cmd, u32 ctrl) { sat_v1g_listing ? sat_v1g_cmd(cmd, ctrl) : draw_cmd(cmd, ctrl); }
 
 int sat_v1_first_band(void) { return !g_by0 && !g_scan; }
 /* sat_vdp1_list.c: this thread's walk writes rows y0..y1; scan 1: it only finds the lettering (sat_text.c), -1 as it was */

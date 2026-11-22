@@ -1,5 +1,5 @@
 /* session.c's recording buffers, shared with session_other.c (players 2..8 and the right sticks): split from session.c
- * at its 400-line cap; also session_events.c (the sixth section). Only those three include it. */
+ * at its 400-line cap; also session_events.c (the sixth and seventh sections). Only those three include it. */
 #ifndef SESSION_PRIV_H
 #define SESSION_PRIV_H
 
@@ -33,5 +33,8 @@ const u8 *session_take(int s, u32 n);            /* the replay's next n bytes of
 int session_events_any(void);                    /* the sixth section, EVENTS (session_events.c), has entries: the fifth section is written too */
 int session_events_write(FILE *f);
 int session_events_load(FILE *f);                /* 1: read, or the file has none; 0: cut short */
+int session_clock_any(void);                     /* the seventh section, CLOCK (session_events.c), is written: the fifth and sixth are too */
+int session_clock_write(FILE *f);
+int session_clock_load(FILE *f);                 /* as session_events_load */
 
 #endif

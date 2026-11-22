@@ -11,7 +11,7 @@ Checked:
    VA = 0 words stay the byte forms; lane order, saturation and SAT, NJ on inputs and results, and NaN choice for a few
    confirmed ops. TCVMX_SCRIPTS points it at another ghidra_scripts (the fails-before: 11cdbc39 decodes vupkhsb128);
 2. the list: the 130 confirmed ops, the vupk?sb128 pair absent, every row sourced;
-3. the plants (tests/data/x360_vmx_p1_plants.json, for dp_judge --plant on build box B): each (a) pattern applies exactly
+3. the plants (tests/data/x360_vmx_p1_plants.json, for dp_judge --plant on laptop2): each (a) pattern applies exactly
    once to the helper text it targets, so a judge PASS on a planted function means the judge missed a wrong answer.
 usage: python tests/test_x360_vmx_p1.py
 """

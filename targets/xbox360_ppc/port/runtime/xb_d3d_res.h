@@ -479,7 +479,7 @@ static int entry_res(u32 target, const TcArgs *a, u64 *r3)
         D3D_LOG("d3d SetRenderTarget %u := %08x (%s)\n", idx, surf, r ? r->kind : "not a made resource");
         /* replayed, the header as it was when the call was recorded (cb_record keeps its type and size in r6 and r7, marked in r5): Too Human's
          * main thread describes a header again for its next frame's 320x180 pass while the render thread still runs this frame's buffer, and the
-         * final copy and the interface went into a 320x180 surface, a corner of the frame (build box A, 2026-11-06) */
+         * final copy and the interface went into a 320x180 surface, a corner of the frame (MAGNUS, 2026-11-06) */
         s_target_host[idx] = !surf ? 0 : t_replay && (u32)a->r[5] == CB_RT_MARK ? host_tex_as(surf, 0, (u32)a->r[7] >> 16, (u32)a->r[6], (u32)a->r[7] & 0xFFFF)
                                                                                : host_tex(surf, 0);
         if (surf && !r && xb_edram_on()) {   /* XB_EDRAM: the host surface of the tiles the header covers (xb_d3d_edram.h) */

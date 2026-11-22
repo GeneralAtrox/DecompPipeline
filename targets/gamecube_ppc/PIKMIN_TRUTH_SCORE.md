@@ -4,7 +4,7 @@ This run measured DecompPipeline's GameCube route on the whole of Pikmin's main.
 matching decomp. The key was read only by `tools/gc_truth.py` and a scoring script outside the repository, after DP's
 output existed. Nothing from it (code, names, types) went into DP, its catalog, a prompt or a translator. This file
 holds numbers only. Per-function lists stay outside the repository, in the projects folder's `GameCube\Pikmin\.work\score\`.
-Ran 2026-11-07 to 2026-11-08 on build box A (prepare, judge, kill rate); disc check and scoring ran on the main laptop.
+Ran 2026-11-07 to 2026-11-08 on MAGNUS (prepare, judge, kill rate); disc check and scoring ran on the main laptop.
 DP commit 6512c902, DP defaults throughout (no limits raised).
 
 ## Step 0: disc check
@@ -140,7 +140,7 @@ exactly the plant.
 | Stage | Wall | Machine time | Agents |
 |---|---|---|---|
 | disc check | under 1 min | main laptop | $0 |
-| step A: Ghidra import, catalog, decode check | 0.05 h | Build box A, 1 Ghidra | $0 |
+| step A: Ghidra import, catalog, decode check | 0.05 h | MAGNUS, 1 Ghidra | $0 |
 | step B prepare (6,618 functions) | 12.6 h (pilot 0.1, chunks 3.0, 3.0, 5.0, 1.5) | 46.0 slot-hours on 4 slots | $0 |
 | step B translate and judge | 0.85 h at 6 jobs | translate 408 s, judge 4.7 thread-hours | $0 |
 | kill-rate sample (400) | 0.78 h at 6 workers | | $0 |
@@ -148,7 +148,7 @@ exactly the plant.
 Preparation's cost is its tail: median 2.1 s per function, but 162 functions ran over 300 s (most to the oracle's
 ~733 s limit) and took 25.9 of the 46.0 slot-hours (56%).
 
-### Estimates (scaled per function from these figures, build box A, 4 prepare slots)
+### Estimates (scaled per function from these figures, MAGNUS, 4 prepare slots)
 
 | Game | Functions | Prepare | Translate and judge | Readable C (step C), Opus |
 |---|---|---|---|---|

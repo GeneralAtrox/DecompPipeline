@@ -3,8 +3,10 @@
  * window's mouse comes here instead of the layout (input_kbm.c): its mouse sources, the middle-drag look, mouse steer and
  * the menu pointer press nothing. PG_MOUSE_LAYOUT, the default, leaves all of that as it was.
  *   Captured: the game has the mouse. The focus lost, the kit's menu or the title bar open (a modal takes the focus) and
- *   Alt held (host_mouse.cpp) let it go: buttons up, no moves. The next click in the picture takes it back, and that
- *   click is swallowed (never the game's) until its button is let go.
+ *   Alt held (host_mouse.cpp) let it go: buttons up, no moves. In LOOK the next click in the picture takes it back, and
+ *   that click is swallowed (never the game's) until its button is let go. In POINTER the system's pointer is shown and
+ *   aims the click, so the pointer moved over the focused picture takes it back, and a click that takes it back is the
+ *   game's: a refocus never loses the click the player aimed.
  *   Sensitivity is the game's own: the moves are the window's pixels, the Core scales nothing.
  * Taken once per pad read (input.c events_read) and recorded there (session_events.c). No SDL here (tests/kbm_test.c).
  * Nearest existing: input_kbm_steer.c - the mouse turned into the pad's left stick; this hands the game the mouse itself. */
@@ -52,7 +54,9 @@ void kbm_game_button(int which, int down)
         g_swallow &= ~bit, g_m.buttons &= ~bit;
     } else if (!g_m.captured) {
         if (!kbm_window_ok()) return;
-        g_m.captured = 1, g_swallow |= bit; /* taken back; the click itself is not the game's */
+        g_m.captured = 1;
+        if (g_mode == PG_MOUSE_POINTER) g_m.buttons |= bit, g_m.pressed |= bit; /* the shown pointer aimed it: the game's */
+        else g_swallow |= bit;                                                  /* look: taken back, the click not the game's */
         port_log("input: the game's mouse taken back by a click (vertical blank %u)\n", port_vblank_count());
     } else if (!(g_swallow & bit)) {
         g_m.buttons |= bit, g_m.pressed |= bit;
@@ -71,6 +75,10 @@ void kbm_game_wheel(int notches)
 
 void kbm_game_position(float x, float y)
 {
+    if (!g_m.captured && g_mode == PG_MOUSE_POINTER && kbm_window_ok()) { /* the pointer back over the focused picture */
+        g_m.captured = 1;
+        port_log("input: the game's mouse taken back by the pointer (vertical blank %u)\n", port_vblank_count());
+    }
     if (g_m.captured) g_m.x = x, g_m.y = y;
 }
 

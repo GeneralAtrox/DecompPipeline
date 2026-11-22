@@ -278,7 +278,7 @@ static int entry_draw(u32 target, const TcArgs *a, u64 *r3)
          * at +0x5fa0, with bit 0x10 of the 0x70 selection. The host has no copy of depth to give: that resolve is logged and skipped, a known gap */
         /* Bits 26..31 are the exponent bias, a signed power of two the copy scales by: Too Human's 8298f2f8 (under 8299d110) resolves render target 0
          * with ec000000, -5, its bright scene brought into range. Unscaled, every colour over 1/32 was white: the title's background overexposed and the
-         * game's frames all white (build box A, 2026-11-06). The host targets are 16-bit float (xb_d3d.c host_tex) so the scene keeps its range until here */
+         * game's frames all white (MAGNUS, 2026-11-06). The host targets are 16-bit float (xb_d3d.c host_tex) so the scene keeps its range until here */
         resolve_sig('R', fl, (fl & 7) == 4 ? s_depth : s_target[fl & 3], dst);
         if (fl >> 26) {
             static int said;
@@ -288,7 +288,7 @@ static int entry_draw(u32 target, const TcArgs *a, u64 *r3)
         /* Too Human resolves each tile of a predicated-tiling frame under its own mask: SetPredication(3) Resolve, SetPredication(c) the same Resolve
          * (Xenia's call log of the title, vblank 3300). The host draws the whole frame as one tile, so the first resolve copies all of it and its
          * clear (0x100, 0x200) clears all of it. The second then copied the cleared target over the scene: the title's 3D scene was drawn (the stage
-         * picture before it) and the frame went white from frame 170 on (build box A, 2026-11-07). A resolve whose mask names later tiles only is skipped */
+         * picture before it) and the frame went white from frame 170 on (MAGNUS, 2026-11-07). A resolve whose mask names later tiles only is skipped */
         if ((s_predication & 0xffffu) && !(s_predication & 3u)) {
             static int said;
             xb_fcap_resolve_skip("predicated, later tiles only (the host resolved its one tile whole)", dst);
@@ -303,7 +303,7 @@ static int entry_draw(u32 target, const TcArgs *a, u64 *r3)
             /* XB_DEPTH_RESOLVE=1, off by default (see xb_gpu.c xb_depth_resolve_on): the host's depth into the destination. Too Human's intro, menus and
              * game resolve their depth (flags 14, tile mask 3) into a texture its depth-of-field composite (f625a666) and fog (f9fd4dd1, fb4b1c78)
              * sample in a 24_8_FLOAT fetch; with no copy that slot was left unbound and the whole scene blurred (2026-11-14). Earlier notes: Too Human resolves its depth surface (flags 0x14)
-             * to 016c0000, which its fog pass (pixel shader fab6ceb9, DepthBufferTexture) samples. On build box A (bk3, bk4, 2026-11-08) the copy read all zero
+             * to 016c0000, which its fog pass (pixel shader fab6ceb9, DepthBufferTexture) samples. On MAGNUS (bk3, bk4, 2026-11-08) the copy read all zero
              * and the black frames stayed, while the logo intro and the scene draws changed colour, which is not explained yet. Under
              * targets/xbox360_ppc/DESIGN_RESOLVE.md it becomes a named XB_HANDOFF entry, and only after layer 1 (copies keyed by address) is right */
             static int said;

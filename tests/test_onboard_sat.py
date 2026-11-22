@@ -578,7 +578,7 @@ class SaturnController(Base):
 class MenuProbe(Base):
     """The boot stage's menu probe finds the game's own confirm and cancel from frames (onboard_sat.py Prober), writes
     them to game.json "saturn", and gen_saturn.py puts them in sat_game.h, where sat_input.c puts them on host A and B.
-    Saturn Bomberman (build box A, 2026-11-17): on GAME MODE / OPTION, A and C move on and B goes elsewhere; one level in,
+    Saturn Bomberman (MAGNUS, 2026-11-17): on GAME MODE / OPTION, A and C move on and B goes elsewhere; one level in,
     B returns to the menu's picture."""
 
     @staticmethod
@@ -655,7 +655,7 @@ class HeadlessFloor(unittest.TestCase):
         self.assertFalse(SAT.ran_enough("watchdog", 6))
         self.assertFalse(SAT.ran_enough("watchdog", 0))
         self.assertFalse(SAT.ran_enough(None, 5000))
-        self.assertTrue(SAT.ran_enough("watchdog", 1590))  # a busy build box A, 2026-11-16
+        self.assertTrue(SAT.ran_enough("watchdog", 1590))  # a busy MAGNUS, 2026-11-16
 
 
 if __name__ == "__main__":

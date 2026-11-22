@@ -8,7 +8,7 @@ the "Emulated layers in the play path" table and the "Aspect-ratio proof per gam
 
 From "Capped at 144 by default":
 
-- **Measured (build box A, 2026-11-05):** 144.3 shown a second where the old wait gave 128, p99 9.6 ms against 10.6 before and 7.2 uncapped, so capped is still worse than uncapped at p99 (the dated notes are in git history; lessons in `docs/LESSONS.md`).
+- **Measured (MAGNUS, 2026-11-05):** 144.3 shown a second where the old wait gave 128, p99 9.6 ms against 10.6 before and 7.2 uncapped, so capped is still worse than uncapped at p99 (the dated notes are in git history; lessons in `docs/LESSONS.md`).
 
 ## Several games
 
@@ -56,7 +56,7 @@ Spawn 28 frames and Toy Commander 16 frames identical.
 
 The gate by mean gap alone failed Toy Commander's movies on a real window: catch-up lifts them over 40 blanks a second, the mean gap falls
 under 25 ms, the look-ahead turns off and gaps of 50-130 ms underrun. It now also counts long gaps (`LONG_GAP`, over 2 slots): two inside
-about a second are a slow scene too; one is a spike. Build box A, window 1280x960, `--present interp`, opening movies, 100 s, two runs each:
+about a second are a slow scene too; one is a spike. MAGNUS, window 1280x960, `--present interp`, opening movies, 100 s, two runs each:
 
 | Build | Blanks/s in the movies | Underruns | Silent |
 |---|---|---|---|
@@ -64,9 +64,9 @@ about a second are a slow scene too; one is a spike. Build box A, window 1280x96
 | Gate by mean alone, catch-up | 31-53 | 51, 27 | 826, 417 ms |
 | Gate with long gaps, catch-up | 42-57 | 9, 5 | 132, 27 ms |
 
-Power Stone 2's fight is unchanged by it: same build box A, window 1729x973, sound on, new gate with `--sq-fast` 58.7 and 60.0 blanks a second,
+Power Stone 2's fight is unchanged by it: same MAGNUS, window 1729x973, sound on, new gate with `--sq-fast` 58.7 and 60.0 blanks a second,
 frame p99 28.69 and 21.91, against the old gate without it 59.6 and 56.3, frame p99 22.36 and 36.88. No underruns in the fight's windows;
-look-ahead at its 33 ms floor. Build box A's level moved with other load (sound CPU 4.4-5.7 ms). Fixed clock: 234 frames and the sound dump identical.
+look-ahead at its 33 ms floor. MAGNUS's level moved with other load (sound CPU 4.4-5.7 ms). Fixed clock: 234 frames and the sound dump identical.
 
 ## Power Stone 2
 
@@ -108,14 +108,14 @@ Main laptop, headless, thread-CPU time, 2560x1464, the fight (blanks 3000-5855 o
   Spawn 231339 (2,866 frames), 225236 (29,771) and the intro (89,429 frames, 265 MB of sound): 0 differ, sound the same; the old
   helpers make 26 frames differ on 231339. Toy Commander `tc_user` (12,034 blanks, 9,307 frames): 0 differ, sound the same, but the
   old helpers match too, so this recording never reaches the case, and Toy Commander's 8 are covered only by `test_sq_fast` until a
-  recording does. Build box A window (1729x973), median of 3 runs, game code and frame p99 in ms, without against fixed `sq_fast`:
+  recording does. MAGNUS window (1729x973), median of 3 runs, game code and frame p99 in ms, without against fixed `sq_fast`:
   Spawn 231339 2.70/5.88 to 2.46/5.74, 225236 11.18/6.47 to 10.40/6.50, Toy Commander `tc_user` 1.71/14.32 to 1.48/14.08.
 
 ## Toy Commander
 
 ### Toy Commander against 6.94 ms: in-between frames
 
-Build box A, real window, real clock, `--present interp`, scripted route of logos, menus, loading and flying in the training mission, 195 s, candidate
+MAGNUS, real window, real clock, `--present interp`, scripted route of logos, menus, loading and flying in the training mission, 195 s, candidate
 game 3e1b209, kit 9f2f72ce. Draw function against scene blending, two rounds each (round one / round two):
 
 | 1280x960 | Draw function | Scene blending |
@@ -127,7 +127,7 @@ game 3e1b209, kit 9f2f72ce. Draw function against scene blending, two rounds eac
 
 - **Where the time went.** One in-between frame on the draw function in the mission: copy 0.8, game draw 3.7, copy back 1.4 ms, and it runs the game's C. Copying guest
   RAM was over a third of it. The tick itself is cheap in flight: game code p99 3.2-3.7, TA 0.8-2.5, Direct3D 1.5 ms.
-- **It still fails at larger windows.** 1729x973 (the largest window build box A gives): 340.8 / 344.9 shown a second, frame p99 10.37 / 10.48 ms. The longest gap per 5 s stays 7-18 ms.
+- **It still fails at larger windows.** 1729x973 (the largest window MAGNUS gives): 340.8 / 344.9 shown a second, frame p99 10.37 / 10.48 ms. The longest gap per 5 s stays 7-18 ms.
 - **What is left.** Tick frames: they are about 7% of shown frames, so the top of them sets p99. In-between frames can't fill a gap while the tick runs on the presenting thread, so the tick must leave it
   (see "Power Stone 2 against 6.94 ms"). Movies count too: they show 30 frames a second by design, and they are about 0.5% of shown frames here.
 - **`--fps` does not help.** 180 and 240 at 1729x973: gaps stay 11-13 ms, shown 140-177 a second, and with fewer frames the movies alone push p99 to 33-36 ms.
@@ -139,7 +139,7 @@ game 3e1b209, kit 9f2f72ce. Draw function against scene blending, two rounds eac
 
 Live Toy Commander on the user's laptop, launcher path, no window, 2560x1600, 195 s flying route, `--present tick`: mission work p99 3.79 ms, game 2.65, one blank over 6.94 ms. Before the mission work p99 21.24 ms: 896 of 4799 blanks are over, nearly all game code at 16-18 ms in the opening movie ticks. **The shown-frame p99 on that laptop is not measured:** a run with no window has no `play summary`.
 
-Build box A, real window, flying route, frame p99 from `play summary`:
+MAGNUS, real window, flying route, frame p99 from `play summary`:
 
 | Window | Thread on (clean runs) | Thread off (clean runs) |
 |---|---|---|
@@ -148,7 +148,7 @@ Build box A, real window, flying route, frame p99 from `play summary`:
 
 Proof: flying route to blank 14000 on a fixed clock, `--present-thread fixed`, twice on each of three builds, 29240 to 56475 in-between frames a run: 300 frames at 2560x1600 and the 41162944-byte WAV byte-identical to `--present tick`.
 
-Not settled: 3 of 11 thread-on runs and 2 of 7 thread-off runs stalled for seconds, one of them for about 100 s, on a build box A where other jobs were using about 6 cores. The rates are alike, which points away from the thread but does not clear it, and the cause was not found. Stalled runs are left out of the table. The four thread-on runs with lock waits logged did not stall, so they say nothing about it; a stall now leaves `gfx: the game's thread waited` or `frame_extra: an in-between frame took` in the log if the lock or the draw is the cause. Movies stayed shown by the tick at 30 fps with this mode, now `--present-thread hold`; these figures are that mode's.
+Not settled: 3 of 11 thread-on runs and 2 of 7 thread-off runs stalled for seconds, one of them for about 100 s, on a MAGNUS where other jobs were using about 6 cores. The rates are alike, which points away from the thread but does not clear it, and the cause was not found. Stalled runs are left out of the table. The four thread-on runs with lock waits logged did not stall, so they say nothing about it; a stall now leaves `gfx: the game's thread waited` or `frame_extra: an in-between frame took` in the log if the lock or the draw is the cause. Movies stayed shown by the tick at 30 fps with this mode, now `--present-thread hold`; these figures are that mode's.
 
 ## Robo Pit
 

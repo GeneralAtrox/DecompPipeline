@@ -2,7 +2,6 @@
 #ifndef XB_GAME_H
 #define XB_GAME_H
 #define XB_GAME_NAME "Too Human"
-#define XB_GAME_NET 0            /* xb_net*.c are written against Mega Man 10's session code and memory: XB_NET is ignored */
 /* The game's own XMA driver (829fdbc0 reads register 0x1800, 82a06940 register 0x1818) starts under 82773778. For bring-up only, its registers are
  * plain memory, so the driver runs and decodes nothing: no sound. The play path needs a cut above this driver, as Mega Man 10 has above XACT */
 #define XB_XMA_WINDOW 1

@@ -5,20 +5,20 @@
  *   - players 2..8's pads and whether each is connected, and every player's right stick (session_pad_other): kept
  *     only when they change, so a run only player 1 plays, without the right stick, writes the file it always did;
  *   - the SDK timer (Sy_TimerGetCount), the game's own clock: every value, as zigzag varint deltas;
- *   - the RTC (host_local_time) and the save files read (host_save_read), whole;
- *   - the sound chip's blanks mixed ahead of the clock in real-clock play (session_mix_ahead), with the saves as notes;
+ *   - the RTC (host_local_time) and the save files read (host_save_read), whole; the sound chip's blanks mixed ahead of
+ *     the clock in real-clock play (session_mix_ahead), with the saves as notes; what the machine takes from the real clock;
  *   - a game's play options as it reads them (port_play_option), with the saves as notes too.
  * In-between frames (--present interp) are undone afterwards, so what they read is not kept.
  *   --replay FILE   the game gets the recording's values instead, then live ones once it runs out (--live-input on)
  *   --replay-until V  the recording runs out at vertical blank V: resuming a crashed run a little before its end
  *   --record off    keeps nothing
- * Replay with --fixed-clock 1 (as fast as the host allows); the recording checks that each pad change comes at the
- * vertical blank it came at, and logs where a replay first goes out of step.
+ * Replay with --fixed-clock 1 (as fast as the host allows); each pad change must come at its vertical blank: the first that does not is logged.
  * File: "PORTREC1", u32 header length and header text (the version and the arguments), then four sections (pad,
  * timer, RTC, saves), each u32 length and bytes, then u32 pad reads and u32 vertical blanks, then, only when it is not
  * empty, a fifth section the same way: players 2..8 and the right sticks (OtherEntry); then, only when a game took text,
  * its own mouse or menu picks, a sixth, EVENTS (session_events.c: the fifth is then always written, the header has
- * mark=events1). A file without them replays as before: players 2..8 and the right sticks keep what the run gives them. */
+ * mark=events1); then, only when the machine took values from the real clock, a seventh, CLOCK (session_events.c, mark=clock1).
+ * A file without them replays as before: players 2..8 and the right sticks keep what the run gives them. */
 #include <stdlib.h>
 #include <string.h>
 #include "base.h"
@@ -354,9 +354,9 @@ int session_write(const char *path, const char *header)
     for (int s = 0; s < SECTIONS && ok; s++)
         ok = fwrite(&session_rec[s].n, 4, 1, f) == 1 && (!session_rec[s].n || fwrite(session_rec[s].p, session_rec[s].n, 1, f) == 1);
     ok = ok && fwrite(&g_reads, 4, 1, f) == 1 && fwrite(&v, 4, 1, f) == 1;
-    if (ok && (session_rec[OTHERS].n || session_events_any())) /* players 2..8, only when they played (or before EVENTS) */
+    if (ok && (session_rec[OTHERS].n || session_events_any() || session_clock_any())) /* players 2..8, only when they played (or before EVENTS, CLOCK) */
         ok = fwrite(&session_rec[OTHERS].n, 4, 1, f) == 1 &&
-             (!session_rec[OTHERS].n || fwrite(session_rec[OTHERS].p, session_rec[OTHERS].n, 1, f) == 1) && session_events_write(f);
+             (!session_rec[OTHERS].n || fwrite(session_rec[OTHERS].p, session_rec[OTHERS].n, 1, f) == 1) && session_events_write(f) && session_clock_write(f);
     ok = (fclose(f) == 0) && ok;
     return ok && !g_full;
 }
@@ -385,7 +385,7 @@ int session_load(const char *path)
     if (ok && fread(&session_play[OTHERS].n, 4, 1, f) == 1) /* players 2..8, when the file has them */
         ok = session_play[OTHERS].n <= MAX_BYTES && (session_play[OTHERS].p = (u8 *)malloc(session_play[OTHERS].n + 1u)) != NULL &&
              (!session_play[OTHERS].n || fread(session_play[OTHERS].p, session_play[OTHERS].n, 1, f) == 1) &&
-             session_events_load(f); /* the sixth section, EVENTS, when the file has it */
+             session_events_load(f) && session_clock_load(f); /* the sixth section, EVENTS, and the seventh, CLOCK, when the file has them */
     else
         session_play[OTHERS].n = 0;
     fclose(f);

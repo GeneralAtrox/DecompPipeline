@@ -23,6 +23,8 @@ void cpu_present_post(const u32 *xrgb, unsigned w, unsigned h, u32 vb); /* a fin
 /* a frame wider than the console's screen, which is its middle sw dots: the screen is drawn where a frame of sw would be,
  * the sides beside it at the same dot size (a widescreen picture: saturn/sat_wide.c) */
 void cpu_present_post_wide(const u32 *xrgb, unsigned w, unsigned h, u32 vb, unsigned sw);
+/* a frame that is a GPU texture (ID3D11Texture2D, tw x th, RGBA8) for w x h console dots: copied, then as above */
+void cpu_present_post_gpu(void *texture, unsigned tw, unsigned th, unsigned w, unsigned h, u32 vb, unsigned sw);
 void cpu_present_set_fps(unsigned fps);                    /* the menu's frame-rate cap, 0 none */
 void cpu_present_panel(int on); /* a dot whose top byte is 1 + G/2 is shown mixed half and half with grey G (a menu panel) */
 unsigned cpu_present_fps(void);

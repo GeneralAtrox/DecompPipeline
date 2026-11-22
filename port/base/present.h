@@ -129,6 +129,8 @@ int gfx_present_pending(void);        /* a frame whose Present would have waited
 int gfx_present_retry(void);          /* that thread, holding no lock: presents it if it can; 1 if it still waits */
 double gfx_presented_fps(void);       /* the last 5 s readout of frames presented a second */
 void gfx_shutdown(void);
+typedef struct GfxTex { ID3D11Texture2D *tex; ID3D11ShaderResourceView *srv; u32 w, h; } GfxTex;
+int gfx_tex_copy(GfxTex *g, ID3D11Texture2D *src, u32 w, u32 h); /* present_device.c: src into g (made again at another size); 0 on failure */
 
 /* present_device.c: a vertex shader vs_main and a pixel shader ps_main compiled from HLSL source at start-up, with the
  * compiler Windows carries (d3dcompiler_47.dll); 0 (logged) if either fails */

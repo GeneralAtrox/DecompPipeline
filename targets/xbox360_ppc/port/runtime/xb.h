@@ -96,12 +96,6 @@ extern u32 xb_tex_gamma[16];   /* xb_d3d_tex.h: each fetch slot's gamma channels
 extern u32 xb_slot_fetch[16][4];
 extern u32 xb_slot_fetch_w05[16][3];   /* xb_d3d_tex.h: each fetch slot's constant words 0 (clamp x/y/z bits 10..18) and 5 (border colour bits 0..1) at its last bind, then 1 when this draw's texture came from the fetch constant (XB_FETCH_CLAMP) */   /* xb_d3d_tex.h: each fetch slot's constant words 1..3 at its last bind, then 1 decoded or 2 a resolve's host copy (XB_DIAG_REGION) */
 int xb_content_import(unsigned ord, const TcArgs *a, u64 *r3);   /* runtime/xb_content.c: saved content */
-int xb_net_import(unsigned ord, const TcArgs *a, u64 *r3);   /* runtime/xb_net.c: sockets and Live between two players, with XB_NET set; 0 otherwise */
-int xb_net_voice_start(const TcArgs *a, u64 *r3);
-int xb_net_stage_message(const TcArgs *a, u64 *r3);
-void xb_net_game_members_heard(u32 now);   /* runtime/xb_net_game.c: the game's 5-second rule answers to the link */
-void xb_net_test_stall(void);
-void xb_net_check_tick(void);   /* runtime/xb_net_check.c: the players compare what the game decided */
 u32 xb_overlapped_finish(u32 overlapped, u32 error, u32 information);   /* runtime/xb_content.c: what a call that finishes now returns */
 int xb_content_path(const char *name, char *out, unsigned room);
 void xb_content_token_closed(u32 token);

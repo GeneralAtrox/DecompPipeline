@@ -27,7 +27,7 @@ SCRIPTS = X360 / "ghidra_scripts"
 class Oracle(unittest.TestCase):
     """TcExit's lines and seeds and TcFacts' "exit_state" through tests/java/X360ExitStub.java (javac and java against
     the Ghidra jars). A whole prepare with the flag off and on (vectors.txt and expected.txt byte for byte as before
-    with it off) needs a Ghidra project: DESIGN.md "Exit state" gives the build box A commands."""
+    with it off) needs a Ghidra project: DESIGN.md "Exit state" gives the MAGNUS commands."""
 
     def test_lines_and_seeds(self):
         d = tmpdir("x360jxo_")

@@ -354,7 +354,6 @@ int xb_import_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
 {
     (void)f1;
     if (KRNL(imp) && xb_file_import(imp->ord, a, r3)) return 1;
-    if (!KRNL(imp) && xb_net_import(imp->ord, a, r3)) return 1;
     if (!KRNL(imp) && xb_content_import(imp->ord, a, r3)) return 1;
     return KRNL(imp) ? krnl_call(imp, a, r3, f1) || krnl2_call(imp, a, r3) : xam_call(imp, a, r3, f1);
 }

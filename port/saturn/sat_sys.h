@@ -18,7 +18,11 @@ u64 sat_clock_ticks(u32 rate);        /* time since start-up in 1/rate second */
  * sat_sys_speed() times as fast while it is on (the real clock exactly in a run that never sped up), and that speed:
  * 1, 2..4 or PORT_SPEED_FREE. Not for the virtual clock. */
 long long sat_sys_now(void);
+u32 sat_sys_kept(int kind, u32 v); /* a value read from the real clock: kept in a real-clock recording, the recorded one in its replay */
 u32 sat_sys_speed(void);
+long long sat_sys_qpc(void);  /* the computer's clock (QueryPerformanceCounter ticks), and its ticks a second */
+long long sat_sys_qpf(void);
+void sat_sys_hold(long long began, unsigned ms); /* sat_cd.c: hold the picture until ms after began (sat_sys_qpc), unseen by the machine */
 void sat_sys_set(u32 hz, int fast); /* the frame rate and the test-only no-wait mode */
 int sat_sys_det(void);           /* --det: vertical blanks and the timer follow the machine's progress, not the real clock */
 long long sat_inb_due(void);     /* sat_inb.c: when the next in-between frame is due (QueryPerformanceCounter), 0 none */
@@ -28,8 +32,6 @@ u32 sat_det_frt(u32 shift);
 int sat_black_possible(void);    /* a play run with fast loads: black screens may run without waiting */
 void sat_black_frame(int black); /* sat_video.c, each composed picture: black or not */
 int sat_black_fast(void);        /* this blank's picture is black and silent: the next blank comes without waiting */
-void sat_load_frame(int loading, int still); /* sat_video.c: the game is taking a quick disc read; its picture held still */
-int sat_load_fast(void);         /* a still loading picture past its first blanks: the next blank comes sooner, its sound not queued */
 int sat_sys_fast(void);          /* the no-wait test mode: frames are not paced by the real clock */
 void sat_vblank_counted(void);
 void sat_frame_limit_check(void);
@@ -46,9 +48,7 @@ void sat_perf_wait_begin(void);      /* sat_perf.c: the time the thread waits fo
 void sat_perf_wait_end(void);
 void sat_perf_compose(long long ticks);
 void sat_perf_show(long long ticks);
-void sat_sys_kit_work(int on); /* sat_sys.c: the kit's own work at a blank begins (1) or ends (0) */
 void sat_perf_vblank(void);
-void sat_perf_span(u32 back, u32 n, const char *what); /* sat_perf.c: n frames ending `back` before the last, each part's median and worst */
 void sat_perf_v1(long long ticks);
 void sat_perf_audio(long long ticks);  /* the 68000 and the SCSP's voices for one frame */
 void sat_perf_phase(int phase);      /* 1 while the software picture is composed (the --sample thread reads it) */
@@ -69,6 +69,8 @@ void sat_present(void);              /* end of a frame: show the framebuffer (sa
 void sat_video_init(void);
 int sat_video_dump_option(const char *arg, const char *value); /* --dump-frames, --dump-dir (sat_video.c) */
 int sat_video_headless(void);
+int sat_video_black(void);    /* sat_video.c: the composed picture is black */
+int sat_video_picture(void);  /* sat_video.c, once a blank: 2 a still loading picture, 0 a moving one, 1 black or not known */
 void sat_video_options(int headless, u32 shot_vb, const char *shot_path, u32 every); /* --headless, --shot VB FILE [--shot-every N] */
 extern u32 sat_shot_max;                                                             /* --shot-max N (60) */
 void sat_scu_init(void);

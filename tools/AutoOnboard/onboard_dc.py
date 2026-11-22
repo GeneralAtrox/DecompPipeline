@@ -123,11 +123,11 @@ class Extract(S.Built):
                 "next": []}
 
 
-# The one finished Dreamcast project, Toy Commander: what this census finds on its disc (build box B, 2026-11-15) and what
+# The one finished Dreamcast project, Toy Commander: what this census finds on its disc (laptop2, 2026-11-15) and what
 # its finished catalog holds. Of the 146 it lacks, 24 were added by hand (project.json catalog_overrides: 8 entry, 13
 # from the entry table at 8c0a5598; extra_functions: 3) and 122 by catalog rules added while the project ran (batch 2b
 # 81, batch 12 TcRuns 37, batch 13 4), which a fresh run of those rules does not reproduce here. A floor, not the game.
-# Measured on that disc (build box B, 2026-11-15, onboarding phase 3): giving a scratch census the 24 hand entries finds 28 of
+# Measured on that disc (laptop2, 2026-11-15, onboarding phase 3): giving a scratch census the 24 hand entries finds 28 of
 # the 146 (21 hand, 7 of the 122 rule-made); the rule-made ones follow from them only in small part. The automatic source
 # that exists, tools/data_funcs.py (code addresses in the image's data tables), named 13 candidates, all real and all
 # among the 146, but feeding them in found 15 of 146 with 1 false extra and lost 2 the plain census had: not wired in.

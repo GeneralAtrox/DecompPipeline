@@ -59,7 +59,7 @@ A step's `state` is `done`, `now` (the one being worked on; at most one), `part`
 
 ```json
 {"updated": "2026-10-29 16:30", "work": [
- {"name": "junk-out", "state": "running", "where": "Build box B", "started": "2026-10-29 13:50",
+ {"name": "junk-out", "state": "running", "where": "laptop2", "started": "2026-10-29 13:50",
   "games": ["PowerStone2"], "what": "One plain sentence.", "result": "Latest outcome.", "unblocks": "land33"}]}
 ```
 

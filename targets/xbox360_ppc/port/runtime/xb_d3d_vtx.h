@@ -3,7 +3,7 @@
 static XbDecl s_from_fetch;
 static u32 s_from_w1[32], s_from_w2[32], s_from_stream[32];   /* each fetch's second word as the game's Bind patched it: its format and selects are applied here, the converted HLSL reads inputs whole */
 
-/* Developer switches, not player settings. Too Human's gameplay converted vertices for 102 ms of each 210 ms frame (build box A profile, 2026-11-14).
+/* Developer switches, not player settings. Too Human's gameplay converted vertices for 102 ms of each 210 ms frame (MAGNUS profile, 2026-11-14).
  * XB_VTX_REUSE=1 (off unless 1): a draw that reads a bone palette (an indexed fetch) is kept by the palette rows it read (every byte of them,
  * xb_d3d_vconv.h vrows_key), not by every row its index could reach. Measured: 1% fewer vertices converted in gameplay (skinned rows change every
  * frame), so off.
@@ -32,7 +32,7 @@ static __declspec(thread) u32 s_ix_lo[32], s_ix_hi[32], s_ix_absent, s_ix_track;
  * its selects give it; 0x100 | v the constant v (a select of 4 or 5). The index is floored, or rounded to the nearest when the fetch says so
  * (second word bit 15), as Xenia's dxbc_shader_translator_fetch.cc does (data/NOTICE-xenia.txt).
  * On by default since 2026-11-08; XB_VFETCH_INDEX=0 turns it off (the old reads at the vertex index), XB_VFETCH_INDEX_ALT=n turns it on and
- * off every n frames (pictures side by side). Title runs on build box A (2026-11-07/08, 300 s, switching every 5 or 10 frames): with it on the
+ * off every n frames (pictures side by side). Title runs on MAGNUS (2026-11-07/08, 300 s, switching every 5 or 10 frames): with it on the
  * hall's skinned walls and pillars show, the tree reads its bones' rows at indices 0..74, and XB_VFETCH_CHECK=1 found no zero or wild palette
  * row in the title hall (frames 25..499) and no sampled row written between its draw and the Swap. The large white planes are on off frames
  * only (the old reads past the palette). After the title (frames 500 on) some palettes hold 0xffc00000 (NaN) rows the game had not written */
@@ -299,7 +299,7 @@ static XbDecl *draw_decl(const XbShader *vs, u32 p, u32 stride)
 }
 
 /* Converted vertices kept by what they were made from, so a mesh drawn again unchanged is not converted again (Too Human's menu: about 1.3 million
- * vertices a frame, the convert step 15 s of every 20 on build box A, 2026-11-06). The key is a hash of everything the conversion reads: the vertex bytes,
+ * vertices a frame, the convert step 15 s of every 20 on MAGNUS, 2026-11-06). The key is a hash of everything the conversion reads: the vertex bytes,
  * the layout and fetch words, the shader, and for a fetch from another stream its constant and the vertices the draw's indices reach there, with the
  * indices. A draw whose reads cannot all be hashed (past 64 MB, or memory not committed) is converted each time, as before. An entry not used for two
  * frames may be given up for a new one; past 512 MB nothing more is kept until a frame's sweep frees room */

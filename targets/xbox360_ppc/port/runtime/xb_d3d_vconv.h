@@ -140,7 +140,7 @@ static int vtx_conv_new(void)
 
 /* XB_VTX_UNIQUE (on unless 0): an indexed draw whose every input is read by its vertex number (stream 0 at the gather's source, other streams by the
  * draw's indices, an indexed fetch by an earlier input of the same vertex or one index for all) converts each vertex it names once, not once an index
- * entry (line 75 of xb_vconv.c was 10.7 ms of the 19.8 a gameplay frame on build box A, 2026-11-14): the rows of its distinct vertices in first-use order, and the
+ * entry (line 75 of xb_vconv.c was 10.7 ms of the 19.8 a gameplay frame on MAGNUS, 2026-11-14): the rows of its distinct vertices in first-use order, and the
  * host draws them by an index buffer of each entry's row (xb_gpu_draw_indexed). A row there is a function of its vertex number alone, so entry i gets the
  * row of vindex[i] either way. Not taken for quad lists and fans (the host expands those from the rows), draws in order, a gathered block (an element past
  * the stride), XB_VTX_REUSE's tracked rows, or a draw whose entries are all distinct: those convert every entry, as =0 does for all (the path at 734e682e).
@@ -303,7 +303,7 @@ static unsigned long long vx_span(u32 a, u32 n)
 
 /* vcache_key with the per-vertex work taken out. vcache_key hashed the draw's vertex numbers one at a time (a multiply chain a vertex) and walked
  * them again for the lowest and highest once per stream read from another buffer: on Too Human's menu, about 1.3 million vertices a frame, that was
- * vcache_key's 6.9 ms of the game thread (build box A, 2026-11-13). The numbers are fixed by less, so the key stands on that:
+ * vcache_key's 6.9 ms of the game thread (MAGNUS, 2026-11-13). The numbers are fixed by less, so the key stands on that:
  *  - in order (no s_vindex): first + i for i < n, so the first vertex and n;
  *  - an indexed draw whose indices are hashed in s_lazy.hash (every byte, vx_span): that hash and the base vertex (s_vindex[i] = base + index i);
  *  - else (an index span too wide to hash) the numbers one by one, as before.

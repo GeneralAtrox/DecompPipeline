@@ -43,6 +43,7 @@ extern u32 sat_text_v2_bm;     /* the bitmap planes with lettering this picture 
 int sat_text_v2_scan(const SatPlane *planes, const int *act, int nact, u32 w, u32 h, u32 ww, u32 ox); /* sat_vdp2.c, before a
                                  compose: the planes' lettering (1: any) */
 u32 sat_text_v2_tag(int layer, u32 charnum, u32 pal, int hf, int vf); /* the composer: this picture's tag for a cell's name */
+const u32 *sat_text_v2_names(u32 *gen); /* sat_v2p.c: that table (4096 x {key, gen, tag}) and this picture's gen */
 int sat_text_v2_relog(void); /* --clear-text-log ...@N: once, from N: ask about every cell again */
 void sat_text_v2_log(const SatTextCells *c, int tag, u64 key, int x, int y); /* --clear-text-log: a cell or block asked about */
 
@@ -59,6 +60,7 @@ void sat_text_save(const u8 *guest);         /* sat_inb.c: an in-between frame i
 void sat_text_restore(const u8 *guest);
 const u8 *sat_text_spr(const u8 *fb, const u16 **mask, u32 frame_w); /* sat_vdp2.c: the sprite layer to compose */
 extern u32 sat_text_with[]; /* sat_vdp2.c: at a masked dot, the picture's colour with the lettering */
+u32 sat_text_spans(u16 *xa, u16 *xb, u32 pw, u32 ph, u32 pox); /* sat_vdp2.c (--vdp2 gpu): per line the dots sat_text_frame reads */
 void sat_text_frame(u32 *px, u32 w, u32 h, u32 ox); /* sat_vdp2.c: after a compose, this picture's items (an item whose
                                                     image is not made yet shows its original dots in px) */
 void sat_text_warm(int tag, int w, int h, const u32 *dots, const u8 *on); /* a game: make this item's image ahead of time */

@@ -48,6 +48,8 @@ int sat_wide_fb_ox(const u8 *fb) { (void)fb; return 0; }
 int sat_panel_frame(void) { return 0; }
 u32 sat_panel_dot(u32 (*word)(u32 x, u32 y), u32 x, u32 y, u32 rgb, int spr_pr, int pn, u32 under, u32 left) { (void)word, (void)x, (void)y, (void)spr_pr, (void)pn, (void)under, (void)left; return rgb; }
 void port_exit(const char *why, int code) { printf("FAIL: %s\n", why); exit(code ? code : 1); }
+void sat_v2p_standins(const u32 *pos, const u32 *col, u32 n) { (void)pos, (void)col, (void)n; } /* sat_v2p.c: the GPU's (not here) */
+
 int port_option(const char *id) { return strcmp(id, "clear-text") ? -1 : g_opt; }
 int sat_video_headless(void) { return 0; }
 int host_fixed_clock(void) { return 0; }

@@ -13,6 +13,7 @@
  * Nearest existing: sat_vdp2_rot.c - RBG0's coordinates beside the composer the same way; sat_vdp2.c is at the kit's
  * file size limit. */
 #include <string.h>
+#include <stdio.h>
 #include "sat.h"
 #include "sat_sys.h"
 #include "sat_vdp.h"
@@ -136,4 +137,15 @@ int sat_win_span(const SatWinLine *l, int layer, u32 x0, u32 n, int *each)
         if (can[0][m & 1] && can[1][m >> 1]) all &= l->tab[layer][m], any |= l->tab[layer][m];
     *each = l->on[layer] && any;
     return l->on[layer] && all;
+}
+
+extern u32 sat_v2_hist[2048]; /* sat_vdp2.c */
+void sat_v2_hist_report(void)
+{
+    char line[1024];
+    int n = 0;
+    line[0] = 0;
+    for (int i = 0; i < 2048 && n < 900; i++)
+        if (sat_v2_hist[i]) n += snprintf(line + n, sizeof line - (size_t)n, " %x:%u", i, sat_v2_hist[i]);
+    port_log("vdp2 NBG1 colour indexes drawn:%s\n", line);
 }

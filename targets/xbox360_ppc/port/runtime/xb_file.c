@@ -262,7 +262,7 @@ int xb_file_import(unsigned ord, const TcArgs *a, u64 *r3)
             return 1;
         }
         if ((u32)a->r[4] == 6u && (u32)a->r[3] >= 8u) {
-            /* Class 6, FILE_INTERNAL_INFORMATION { u64 index }: Too Human, 8312e80c under 82a6f498 <- 82774cf0, the save files' check after 239 (build box A
+            /* Class 6, FILE_INTERNAL_INFORMATION { u64 index }: Too Human, 8312e80c under 82a6f498 <- 82774cf0, the save files' check after 239 (MAGNUS
              * mn19a). The host's file index, which names one file on its volume as the console's does; a directory is opened for it */
             HANDLE h = f->h;
             if (!h) h = CreateFileA(f->path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
@@ -290,9 +290,9 @@ int xb_file_import(unsigned ord, const TcArgs *a, u64 *r3)
         return 1;
     }
     case 239: {   /* NtQueryVolumeInformationFile(file, io status *, record *, room, class): first stop in Too Human 8312e81c under 82a6f498 <- 82774cf0, room 0x18,
-                   * just after it created saveProfile:\savegame.txt (build box A mn16a, A at vertical blank 2150): the free space before a save. Class 3,
+                   * just after it created saveProfile:\savegame.txt (MAGNUS mn16a, A at vertical blank 2150): the free space before a save. Class 3,
                    * FILE_FS_SIZE_INFORMATION { u64 total units, u64 free units, u32 sectors a unit, u32 bytes a sector }, is the host volume's that holds
-                   * the file, as the console gives its device's. Class 1 (build box A mn17a, the same call on the next file, room 0x18),
+                   * the file, as the console gives its device's. Class 1 (MAGNUS mn17a, the same call on the next file, room 0x18),
                    * FILE_FS_VOLUME_INFORMATION { u64 created, u32 serial, u32 label length, u32 supports objects, char label[] }: the host volume's
                    * serial, the package folder's creation time, no label (the kit names no volumes). Another class stops */
         XbFile *f = file_of((u32)a->r[0]);

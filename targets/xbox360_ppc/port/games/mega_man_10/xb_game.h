@@ -2,7 +2,6 @@
 #ifndef XB_GAME_H
 #define XB_GAME_H
 #define XB_GAME_NAME "Mega Man 10"
-#define XB_GAME_NET 1            /* xb_net*.c are written against this game's session code and memory */
 #define XB_RS_ROWS 0x824B0900u   /* the library's render state rows: xb_state.c */
 #define XB_SS_ROWS 0x824B0DC0u   /* and its sampler state rows */
 /* The case labels of xb_d3d_res.h and xb_d3d_draw.h are this game's addresses, so its calls need no table */

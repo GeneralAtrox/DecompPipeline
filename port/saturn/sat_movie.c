@@ -11,7 +11,9 @@
  * returns, as late: 0 played out, game.json "skipped" when skipped, "close_blanks" after the picture that took the skip.
  * Checks, --det and headless runs keep the emulated path; --movie-native always plays here in any run (a proof),
  * --movie-native off (Display > Native movie player) keeps the emulated one in a play run. A replay plays the way it was
- * recorded. --movie-dump DIR[,N] writes every Nth picture shown as a PNG.
+ * recorded. On the real clock which blank each picture comes in, and the blank it ends at, follow the clock and the sound:
+ * a recording keeps, at each blank, the pictures shown and made so far and whether it ended there (base/session_events.c,
+ * CLOCK kind 4), and a replay of it shows that many in each blank and ends there, so a skip comes at the same blank. --movie-dump DIR[,N] writes every Nth picture shown as a PNG.
  * Nearest existing: sat_cd.c's quick() tells a FILM file by its first sector and the Robo Pit audio check's cpk.py parses
  * one in Python; neither plays a movie. */
 #include <stdio.h>
@@ -28,6 +30,7 @@
 #include "audio_out.h"
 #include "game_log.h"
 #include "session.h"
+enum { CK_MOVIE = 4 }; /* the recording's stream of the movie player's blanks (base/session_events.c, CLOCK) */
 #include "present_cpu.h"
 
 enum { PAD_START = 1u << 3, AHEAD_MS = 200, MAX_W = 704, MAX_H = 512 }; /* START in sat_pad_data's bits (0 = pressed) */
@@ -245,7 +248,9 @@ int sat_movie_play(const TcArgs *a, u32 *ret)
     u32 vb0 = sat_vblank_count(), hz = sat_sys_hz(), shown = 0, next = 0, hash = 2166136261u, slow = 0, nmade = 0, skip_after = 0, i, v;
     u32 spb = sat_cd_data_rate / hz ? sat_cd_data_rate / hz : 1u, rd = vb0 + SAT_MOVIE_OPEN_BLANKS, ko = 0, first, end_vb, stop = 0, reset_at = 0;
     u32 *ready = NULL, *due;
-    int det = !g_play_run || sat_sys_fast() || sat_sys_virtual() || sat_sys_det(), playing = 0;
+    int det = !g_play_run || sat_sys_fast() || sat_sys_virtual() || sat_sys_det(), playing = 0, replay = session_clock_replay(CK_MOVIE);
+    int kept = replay || !det;
+    u32 want_shown = 0, want_made = 0;
     double t0 = wall(), ta = 0, t = 0, end = 0, drained = 0, made_max = 0, *off = NULL;
 #ifdef SAT_MOVIE_SKIP_AFTER_ARG
     skip_after = a->r[SAT_MOVIE_SKIP_AFTER_ARG];
@@ -288,8 +293,10 @@ int sat_movie_play(const TcArgs *a, u32 *ret)
         u32 k = sat_vblank_count(), changed = 0;
         double made_from, now = wall();
         if (det || now - t0 >= (double)(k - vb0 + 1u) / hz) { /* the next blank: each pass in a det run, else on the clock */
+            int ended;
             blank();
             k = sat_vblank_count();
+            if (kept) session_clock(CK_MOVIE, shown, 0), session_clock(CK_MOVIE, nmade, 0); /* the last blank's, at this one */
             if (k >= ko && !playing) playing = 1, ta = now;
 #ifdef SAT_MOVIE_RESET_CALL
             if (reset_at && k == reset_at) { /* the original calls it the blank after the picture */
@@ -298,7 +305,11 @@ int sat_movie_play(const TcArgs *a, u32 *ret)
                 tc_call(SAT_MOVIE_RESET_CALL, &r);
             }
 #endif
-            if (stop ? k >= stop : k >= end_vb && (det || !g_out || t >= end)) break;
+            ended = stop ? k >= stop : k >= end_vb && (det || !g_out || t >= end);
+            if (kept) ended = (int)session_clock(CK_MOVIE, (u32)ended, 0);
+            if (ended) break;
+            if (replay && !(session_clock_peek(CK_MOVIE, 0, 0, &want_shown) && session_clock_peek(CK_MOVIE, 1, 0, &want_made)))
+                replay = 0; /* the recording's run out: the blanks' own rule */
         }
         if (det) t = ((double)k + 1.0 - ko) / hz;
         else if (playing && g_out) {
@@ -313,7 +324,7 @@ int sat_movie_play(const TcArgs *a, u32 *ret)
             const u8 *d;
             double ts = (double)(e->info1 & 0x7fffffffu) / m.base;
             if (e->info1 == 0xffffffffu) { next++; continue; }
-            if (k < ready[shown] || (det ? k < due[shown] : !playing || ts > t)) break;
+            if (k < ready[shown] || (replay ? shown >= want_shown : det ? k < due[shown] : !playing || ts > t)) break;
             if ((d = entry_data(&m, e)) != NULL) cinepak_frame(cp, d, e->len);
             if (off) off[shown] = (t - ts) * 1000.0;
             shown++, next++, changed = 1;
@@ -325,11 +336,12 @@ int sat_movie_play(const TcArgs *a, u32 *ret)
             show(&m, cinepak_pixels(cp), &hash, &dw, &dh);
             ms = (wall() - made_from) * 1000.0;
             nmade++, slow += ms > 6.67, made_max = ms > made_max ? ms : made_max;
+            if (replay) nmade = want_made; /* the real clock's passes made them in this blank */
             dump(shown, dw, dh, canvas);
             if (nmade > skip_after && skip_asked(&reset)) stop = k + SAT_MOVIE_CLOSE_BLANKS, reset_at = reset ? k + 1u : 0u;
             if (stop && stop <= k) break;
         }
-        if (!det) sat_perf_wait_begin(), pace_wait_us(2000), sat_perf_wait_end();
+        if (!det && !replay) sat_perf_wait_begin(), pace_wait_us(2000), sat_perf_wait_end();
     }
     if (g_out) audio_out_clear(g_out);
     i = sat_vblank_count() > rd ? (sat_vblank_count() - rd) * spb : 0u; /* the sectors the original's drive has read by now */

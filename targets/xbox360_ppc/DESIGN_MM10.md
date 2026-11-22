@@ -2,7 +2,7 @@
 
 Mega Man 10 (XBLA, an STFS package, `default.xex` unpacked by `tools/stfs.py`) is the whole game the translator and
 judge are measured on, since Too Human's 86,565 judgeable functions cost about 100 hours to prepare. Workspace
-the workspace `mm10ws` on build box A. Figures are of 2026-10-31 08:40; the run goes on (status below).
+the workspace `mm10ws` on MAGNUS. Figures are of 2026-10-31 08:40; the run goes on (status below).
 
 **The game.** 9,963 catalog functions, 9,759 judgeable. 204 are refused by the catalog: atomic 118, vector estimate 37,
 cache 21, system 11, embedded data 8, vector ABI 6, FPSCR 3. By instruction count the judgeable ones fall into 1,530

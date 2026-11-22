@@ -14,6 +14,7 @@
 #include "sat_vdp2_name.h"
 #include "work_count.h"
 #include "bands.h"
+#include "sat_gpu.h"
 
 u32 sat_frame[SAT_MAX_W * SAT_MAX_H];
 u32 sat_frame_w = 320, sat_frame_h = 224;
@@ -23,7 +24,7 @@ enum { L_SPR, L_NBG0, L_NBG1, L_NBG2, L_NBG3, L_RBG0, L_BACK, NLAYERS };
 
 typedef SatPlane Nbg;
 static Nbg g_n[5]; /* NBG0..NBG3, RBG0 */
-static u32 g_hist[2048]; /* NBG1 colour indexes drawn (a test aid) */
+u32 sat_v2_hist[2048]; /* NBG1 colour indexes drawn (a test aid; sat_vdp2_win.c reports them) */
 static u32 g_spctl, g_ccctl, g_clofen, g_clofsl, g_ramctl, g_tvmd;
 static int g_off[2][3]; /* colour offsets A and B: r, g, b */
 u32 sat_cram[2048], sat_cram_mask; /* colour memory as RGB, made once a frame: it cannot change while the picture is composed */
@@ -39,7 +40,11 @@ typedef struct {
 } Band;
 static Band g_band[BANDS_MAX];
 static u32 g_w, g_h, g_bklines, g_ww, g_ox; /* the screen's size and back screen mode, for the bands; the picture's width, the screen's x in it */
-static int g_act[5], g_nact, g_pan; /* the planes that can show (on, a priority, not masked), in layer order; the panel (sat_panel.c) */
+static u32 *g_out = sat_frame, g_tpx[SAT_MAX_W * SAT_MAX_H], g_tw2[SAT_MAX_W * SAT_MAX_H], g_ppics, g_pchk, g_pbad, g_pbad_dots; /* rows()' picture; part()'s */
+static u16 g_xa[SAT_MAX_H], g_xb[SAT_MAX_H]; /* part(): per line the dots Clearer text reads, [xa, xb) */
+static int g_part;
+static unsigned long long g_pdots, g_pcdots;
+static int g_act[5], g_nact, g_pan, g_gpu; /* the planes that can show (on, a priority, not masked), in layer order; the panel (sat_panel.c); the GPU places the sprite (sat_v2g.c) */
 
 static u32 R(u32 o) { return ((u32)sat_v2_reg[o] << 8) | sat_v2_reg[o + 1]; }
 static u32 vb(u32 a) { return sat_v2_vram[a & 0x7ffffu]; }
@@ -74,10 +79,7 @@ static void spr_setup(void)
 {
     g_spr_fb = sat_wide_spr(sat_v1_display_fb(), &g_spr_sh, &g_spr_ox, &g_spr_mask);
     g_spr_craoff = ((R(0xe6) >> 4) & 7u) * 256u;
-    for (u32 i = 0; i < 8u; i++) {
-        g_spr_prio[i] = (int)((R(0xf0 + (i & 6u)) >> (8 * (i & 1u))) & 7u);
-        g_spr_ratio[i] = (int)((R(0x100 + (i & 6u)) >> (8 * (i & 1u))) & 31u);
-    }
+    for (u32 i = 0; i < 8u; i++) g_spr_prio[i] = (int)((R(0xf0 + (i & 6u)) >> (8 * (i & 1u))) & 7u), g_spr_ratio[i] = (int)((R(0x100 + (i & 6u)) >> (8 * (i & 1u))) & 31u);
 }
 
 static void nbg_setup(int n)
@@ -269,15 +271,6 @@ static u32 add_sat(u32 a, u32 b) /* CCCTL's CCMD: a plus b, each channel held at
 static u32 offset_color(u32 c, int sel)
 { u32 out = 0; for (int i = 0; i < 3; i++) { int s = 16 - 8 * i, v = (int)((c >> s) & 0xffu) + g_off[sel][i]; out |= (u32)(v < 0 ? 0 : v > 255 ? 255 : v) << s; } return out; }
 
-static void load_offsets(void)
-{
-    for (int k = 0; k < 2; k++)
-        for (int i = 0; i < 3; i++) {
-            int v = (int)(R(0x114u + 6u * (u32)k + 2u * (u32)i) & 0x1ffu);
-            g_off[k][i] = v & 0x100 ? v - 0x200 : v;
-        }
-}
-
 /* the top two layers at a dot, as they come in layer order: a later one wins only with a higher priority */
 typedef struct { int best, second, pb, ps, cce, rat; u32 cb, cs; } Top;
 static __inline void top(Top *t, int l, int p, u32 c, int cce, int rat)
@@ -292,6 +285,19 @@ static u32 pick(const Top *t, u32 back) /* the dot's colour: the top layer's, it
     return (g_clofen >> l) & 1u ? offset_color(rgb, (int)((g_clofsl >> l) & 1u)) : rgb;
 }
 
+static void load_offsets(void)
+{
+    for (int k = 0; k < 6; k++) g_off[k / 3][k % 3] = (int)(R(0x114u + 6u * (u32)(k / 3) + 2u * (u32)(k % 3)) & 0x1ffu) ^ 0x100, g_off[k / 3][k % 3] -= 0x100;
+}
+
+/* the GPU's compose (sat_gpu.h): the colour without a sprite, the top plane's (the back screen's), the word that places the sprite */
+static void gpu_put(u32 i, u32 rgb, const Top *t, u32 back, int sa)
+{
+    u32 *s = sat_v2g_stk + i * 4u, n1 = t->best >= 0 ? (u32)t->best - 1u : 0u;
+    s[0] = rgb, s[1] = t->best >= 0 ? t->cb : back, s[3] = (u32)(t->best + 1) | (u32)(t->second + 1) << 3;
+    s[2] = (t->best >= 0 ? (u32)t->pb : 0u) | (t->second >= 0 ? (u32)t->ps << 3 : 0u) | (u32)t->cce << 6 | (u32)t->rat << 7 | ((g_clofen >> n1) & 1u) << 12 | ((g_clofsl >> n1) & 1u) << 13 | (u32)sa << 14;
+}
+
 /* the rows of one band (bands.h) of the picture, with that band's scratch. Per line: the layers that can show there
  * (a window hiding one along the whole line drops it) and RBG0's map dots; per dot the top two layers */
 static void rows(void *ctx, unsigned band, unsigned bands)
@@ -303,19 +309,20 @@ static void rows(void *ctx, unsigned band, unsigned bands)
     b->rot.line = 0xffffffffu;
     memset(b->hist, 0, sizeof b->hist);
     for (u32 y = h * band / bands; y < y1; y++) {
-        u32 back = ((R(0xac) & 7u) << 16 | R(0xae)) * 2u, *out = sat_frame + y * g_ww;
+        u32 back = ((R(0xac) & 7u) << 16 | R(0xae)) * 2u, *out = g_out + y * g_ww, xa = g_part ? g_xa[y] : 0u, xe = g_part ? g_xb[y] : g_ww;
         int act[5], each[6], na = 0, spr;
         SatWinLine wl;
+        if (xa >= xe) continue; /* part(): no lettering on this line */
         back = sat_rgb555(vw(back + (bklines ? y * 2u : 0u)));
         sat_win_line(&wl, y, g_n);
         spr = (sat_layer_mask & 1u) && !sat_win_span(&wl, 0, x0, g_ww, &each[5]);
         for (int i = 0; i < g_nact; i++)
             if (!sat_win_span(&wl, g_act[i] + 1, x0, g_ww, &each[na]) && (g_act[i] < 4 || sat_rbg0_row(&b->rot, y, x0, g_ww, b->rx, b->ry, b->rok))) act[na++] = g_act[i];
-        for (u32 wx = 0, x = 0u - g_ox; wx < g_ww; wx++, x++) { /* x: the screen's, before it when widened */
+        for (u32 wx = xa, x = xa - g_ox; wx < xe; wx++, x++) { /* x: the screen's, before it when widened */
             Top t = {-1, -1, 0, 0, 0, 0, 0u, 0u}, tw = t; /* tw: with the lettering, at a dot clearer text took it from */
             u32 rgb, sf, spx = w > 512u ? x / 2u : x, mk = 0, lt = 0, id;
-            int pr, cce, rat, np, ncc;
-            if (spr && !(each[5] && sat_win_hide(&wl, 0, x))) {
+            int pr, cce, rat, np, ncc, sa = spr && !(each[5] && sat_win_hide(&wl, 0, x));
+            if (sa && !g_gpu) { /* with g_gpu the GPU places the sprite (sat_v2g.c) */
                 if (spr_dot(g_spr_fb, spx, y, &rgb, &pr, &cce, &rat) && pr) top(&t, L_SPR, pr, rgb, cce, rat);
                 if (g_tmask && (mk = g_tmask[((((y << g_spr_sh) + spx + g_spr_ox) * 2u) & g_spr_mask) >> 1]) != 0) {
                     if (spr_dot(g_spr_src, spx, y, &rgb, &pr, &cce, &rat) && pr) top(&tw, L_SPR, pr, rgb, cce, rat);
@@ -341,8 +348,50 @@ static void rows(void *ctx, unsigned band, unsigned bands)
             if (g_pan) /* the menu panel: what is under it, marked for the presenter (sat_panel.c) */
                 rgb = sat_panel_dot(spr_word, w > 512u ? x / 2u : x, y, rgb, t.best == L_SPR ? t.pb : -1, t.best == L_SPR ? (t.second >= 0 ? t.ps : -1) : t.best >= 0 ? t.pb : -1, t.best == L_SPR && t.second >= 0 ? t.cs : back, wx ? out[wx - 1] : 0u);
             out[wx] = rgb;
+            if (g_gpu) gpu_put(y * g_ww + wx, rgb, &t, back, sa);
         }
     }
+}
+
+/* Clearer text's dots (its items' boxes, sat_text_spans) composed by rows() alone, into g_tpx and sat_text_with. With the
+ * planes on the GPU the picture comes into sat_frame a blank late (sat_v2p.c), so Clearer text reads these and nothing
+ * waits for the GPU. With --vdp2 check they are made after the whole picture too, and compared with it. */
+static u32 part(void)
+{
+    u32 d = sat_text_spans(g_xa, g_xb, g_ww, g_h, g_ox);
+    if (d) {
+        g_out = g_tpx, g_part = 1, g_gpu = 0;
+        bands_run(rows, NULL);
+        g_out = sat_frame, g_part = 0;
+    }
+    return d;
+}
+
+static u32 *text_dots(int how, u32 h)
+{
+    u32 n = g_ww * h, d, bad = 0;
+    if (!(how & 2) || !(g_tmask || g_v2on) || sat_v2g_v1()) return sat_frame;
+    if (!(how & 4)) {
+        g_pdots += part(), g_ppics++;
+        return g_tpx;
+    }
+    memcpy(g_tw2, sat_text_with, (size_t)n * 4u);
+    d = part();
+    for (u32 y = 0; d && y < h; y++)
+        for (u32 x = g_xa[y], i = y * g_ww + x; x < g_xb[y]; x++, i++) bad += g_tpx[i] != sat_frame[i] || sat_text_with[i] != g_tw2[i];
+    memcpy(sat_text_with, g_tw2, (size_t)n * 4u);
+    g_pchk++, g_pcdots += d, g_pbad += bad != 0, g_pbad_dots += bad;
+    return sat_frame;
+}
+
+void sat_v2_part_report(void)
+{
+    if (g_ppics)
+        port_log("vdp2 planes: Clearer text's lettering in %u pictures composed on the GPU: its dots made by the CPU (%.0f a picture), not read back\n", g_ppics,
+                 (double)g_pdots / g_ppics);
+    if (g_pchk)
+        port_log("vdp2 check: Clearer text's dots made by the CPU alone in %u pictures (%llu dots), %u differ from the whole picture's (%u dots)\n", g_pchk, g_pcdots,
+                 g_pbad, g_pbad_dots);
 }
 
 void sat_compose(void)
@@ -361,6 +410,7 @@ void sat_compose(void)
     h = vres == 0 ? 224u : vres == 1 ? 240u : 256u;
     sat_frame_w = g_ww = sat_wide_width(w), g_ox = (g_ww - w) / 2u;
     sat_frame_h = h;
+    int how = sat_v2g_begin(sat_v1_display_fb(), w); /* 1 the GPU places the sprite (sat_v2g.c); 2 it composes the planes too (sat_v2p.c), 6 checked */
     if (!(g_tvmd & 0x8000u)) {
         memset(sat_frame, 0, g_ww * h * sizeof(u32)), sat_text_frame(NULL, 0, 0, 0);
         return;
@@ -376,23 +426,22 @@ void sat_compose(void)
     g_bklines = (R(0xac) & 0x8000u) ? 1u : 0u; /* BKCLMD; TVMD bit 8 is the border's mode, not this */
     g_spr_src = g_spr_fb, g_spr_fb = sat_text_spr(g_spr_src, &g_tmask, w);
     g_v2on = sat_text_v2_scan(g_n, g_act, g_nact, w, h, g_ww, g_ox);
-    bands_run(rows, NULL);
-    memset(g_hist, 0, sizeof g_hist);
-    for (unsigned b = 0; b < bands_count(); b++)
-        for (u32 i = 0; i < 2048u; i++) g_hist[i] += g_band[b].hist[i];
-    sat_text_frame(sat_frame, g_ww, h, g_ox); /* clearer text's pictures over this one */
-    sat_game_frame(sat_frame, g_ww, h, g_ox); /* the game's drawing over the picture (sat_hooks.h; none: nothing) */
+    SatV2gFrame f = {sat_cram, sat_cram_mask, g_cram_msb, g_spctl, g_ccctl, g_spr_craoff, g_clofen, g_clofsl, w, h, g_ww, g_ox, g_spr_prio, g_spr_ratio, {{0}},
+                     g_n, g_act, g_nact, g_bklines, g_spr_fb, g_spr_src, g_tmask, g_spr_sh, g_spr_ox, g_spr_mask, g_v2on};
+    memcpy(f.off, g_off, sizeof f.off);
+    if (how & 4) g_gpu = 1, bands_run(rows, NULL); /* --vdp2 check: the CPU's stack first, to compare the GPU's with */
+    if (how != 2) { /* the CPU's planes (with the sprite, or for the GPU to place it: how 1) */
+        g_gpu = how == 1, bands_run(rows, NULL);
+        memset(sat_v2_hist, 0, sizeof sat_v2_hist);
+        for (unsigned b = 0; b < bands_count(); b++)
+            for (u32 i = 0; i < 2048u; i++) sat_v2_hist[i] += g_band[b].hist[i];
+    }
+    if (how == 1) sat_v2g_end(&f);
+    if (how & 2) sat_v2p_draw(&f, how);
+    sat_text_frame(text_dots(how, h), g_ww, h, g_ox); /* clearer text's pictures over this one */
+    sat_v2g_frame(how, g_ww, h, g_ox); /* the game's drawing over the picture (sat_hooks.h frame; sat_v2g.c watches it) */
 }
 
 /* after a compose, for a kit screen (sat_screen.c): plane n's registers (NBG0..NBG3, RBG0); the sprite layer at a dot */
 const SatPlane *sat_v2_plane(int n) { return &g_n[n]; }
 int sat_v2_sprite(u32 x, u32 y, u32 *rgb) { int pr, cc, ratio; return spr_dot(g_spr_fb, x, y, rgb, &pr, &cc, &ratio); }
-
-void sat_v2_hist_report(void)
-{
-    char line[1024];
-    int n = 0;
-    for (int i = 0; i < 2048 && n < 900; i++)
-        if (g_hist[i]) n += snprintf(line + n, sizeof line - (size_t)n, " %x:%u", i, g_hist[i]);
-    port_log("vdp2 NBG1 colour indexes drawn:%s\n", line);
-}

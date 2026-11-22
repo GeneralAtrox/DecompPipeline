@@ -5,10 +5,10 @@ art authoring." dpimg is that tool (`docs/IMGTOOL.md`). This record shows it giv
 
 ## How it was run
 
-`dpimg_vs_pillow.py` ran on build box A with these inputs:
+`dpimg_vs_pillow.py` ran on MAGNUS with these inputs:
 
 - dpimg built there with CMake and Ninja (x64).
-- Build box A's Pillow: basic layout, FreeType 2.14.3, no raqm.
+- MAGNUS's Pillow: basic layout, FreeType 2.14.3, no raqm.
 - 40 real PNG inputs (art that is not tracked).
 - Three fonts: arialbd.ttf (TrueType), FrankRuhlHofshi-Bold.otf (CFF, cubic curves) and DejaVuSansMono.ttf.
 - `--txb` set to Spawn's old numpy texture decoder.

@@ -1,4 +1,4 @@
-"""Runs tools/AutoOnboard/autoonboard.py's build-box stages on build box B or build box A in one ssh call: one script over stdin, a check that
+"""Runs tools/AutoOnboard/autoonboard.py's build-box stages on laptop2 or MAGNUS in one ssh call: one script over stdin, a check that
 no -benchmark process runs there and 4 GB are free, `autoonboard.py --here` in the remote project (its heavy steps under
 the remote tools/jobreg.py and tools/bounded.py), one bounded wait, and one line back: the remote verdict files.
 The log stays on the remote machine; only its last lines come back.
@@ -14,8 +14,8 @@ are copied to the remote project root when missing or of another size. At most t
 update) and two scp calls (bundle, discs). Files land only under the remote project and beside the remote checkout.
 
 Nearest existing: tools/jobreg.py - keys and refuses a job on the machine it runs on but never sends one anywhere;
-tools/bounded.py bounds a local command. No ssh runner existed in DP (the only one found is build box B's live_push.py, for
-live-line pushes); the per-card job scripts per machine are one-off.
+tools/bounded.py bounds a local command. No ssh runner existed in DP (the only one found is laptop2's live_push.py, for
+live-line pushes); the per-card *_magnus.py job scripts are one-off.
 """
 import inspect
 import json

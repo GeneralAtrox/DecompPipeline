@@ -172,7 +172,7 @@ static int create_swap_chain(IDXGIFactory2 *factory)
 
 /* The start-up picture. The window is shown when it is made (host_window_open), and before this the first Present was
  * the game's first frame, after the whole of the game's start-up (loading, the disc, its first tick): for that long the
- * window showed nothing of ours, on build box A and the user's laptop about 2.3 s of an unpainted or stale window. The 1 s
+ * window showed nothing of ours, on MAGNUS and the user's laptop about 2.3 s of an unpainted or stale window. The 1 s
  * forced Present (present.c's show_overdue) could not cover it: it is reached only from present_show, so only once the
  * game hands a frame over; it guards against lost latency counts, it is no keep-alive. So the swap chain's back buffer
  * is cleared to the border colour and presented once, straight after the swap chain is made, with a latency count like
@@ -339,4 +339,22 @@ int gfx_shaders(const char *hlsl, const char *name, ID3D11VertexShader **vs, ID3
     if (v) ID3D10Blob_Release(v);
     if (p) ID3D10Blob_Release(p);
     return SUCCEEDED(hr);
+}
+
+/* a copy of a w x h texture that a shader can read (present_cpu.c keeps posted GPU frames this way) */
+int gfx_tex_copy(GfxTex *g, ID3D11Texture2D *src, u32 w, u32 h)
+{
+    D3D11_TEXTURE2D_DESC d;
+    if (g->w != w || g->h != h) {
+        if (g->srv) ID3D11ShaderResourceView_Release(g->srv);
+        if (g->tex) ID3D11Texture2D_Release(g->tex);
+        memset(g, 0, sizeof *g);
+        ID3D11Texture2D_GetDesc(src, &d);
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE, d.Usage = D3D11_USAGE_DEFAULT, d.CPUAccessFlags = 0, d.MiscFlags = 0;
+        if (FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &d, NULL, &g->tex)) ||
+            FAILED(ID3D11Device_CreateShaderResourceView(g_gfx.dev, (ID3D11Resource *)g->tex, NULL, &g->srv))) return 0;
+        g->w = w, g->h = h;
+    }
+    ID3D11DeviceContext_CopyResource(g_gfx.ctx, (ID3D11Resource *)g->tex, (ID3D11Resource *)src);
+    return 1;
 }

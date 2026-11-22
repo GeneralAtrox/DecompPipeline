@@ -39,11 +39,35 @@ Paths below are relative to the projects folder (DP's parent, config `projects_d
 - Discs on hand: PhantomCrash, Deathrow, NHL Hitz 2003, MechAssault, Jet Set Radio Future.
 
 ## Outside work to read (reference only; never copied, vendored or linked into DP)
+- **Project Gauntlet** (`git.8gramlabs.com/8gramlabs/Project-Gauntlet`, 8gram Labs, **no licence: all rights reserved**,
+  read 2026-11-21 at 0.2.1). It is a static recompilation of Gauntlet: Dark Legacy (Xbox), playable start to finish, and
+  is the closest match to this plan:
+  - `recomp/lift.py` lifts about 228k x86 instructions to C, with the x87 FPU modelled.
+  - A differential oracle checks lifted functions against an emulator run on the original bytes.
+  - `runtime/` holds the kernel, file system, threads, software DirectSound and an NV2A push buffer to D3D11 renderer.
+  - It is built on the player's PC from their own disc, for Windows, Linux (DXVK) and Android.
+  - Limits against our target: it is locked at 60 fps (it says the logic counts whole 60 Hz ticks, so 120/144 Hz is
+    unsupported), and its menus are pillarboxed.
+  - The user's EU disc of the game and a 2002-03-25 PDB build are on hand as **reference only, not a port** (the user,
+    2026-11-21), for answering questions for the Phantom Crash, NHL Hitz 2003 and Deathrow projects. The disc is in
+    `Tools\Xbox\reference\discs\Gauntlet Dark Legacy (Europe)`, next to the PDB set in `Tools\Xbox\reference\symbols`.
+    See `Integrations\Xbox\LOCATIONS.md`.
 - **XboxLLR** (`github.com/mstan/xboxllr`, GPL-3.0) and **BlinxRecomp** (`github.com/mstan/BlinxRecomp`) by Matthew
   Stanley: an ahead-of-time x86 recompiler for original Xbox games with native console services (kernel, FATX
   storage, input, D3D11 graphics, audio) and a launcher; Blinx is its only supported game (playable through World 2,
   2026-10-29). Its output is fast generated C++, not readable C, and it checks by play, not per function. Worth
   reading for how it handles the kernel, the XBE, x87 and the hardware, not for its method.
+- **bw1-decomp** (`github.com/openblack/bw1-decomp`, CC0; read 2026-11-22): Black & White, MSVC 6.0. An openblack fork of
+  decomp-toolkit splits the PE executable into relocatable objects (`config.yml`, `symbols.txt`, `splits.txt`). Units are
+  rewritten one at a time, checked per function with objdiff against the original MSVC compiler, and linked back in. The
+  relinked build's PDB names the functions and class layouts. The user, 2026-11-22, agreed to use this route here when the
+  target starts:
+  - split the XBE with that fork (an XBE is close to PE but not the same, so it needs converting or a small loader first);
+  - use objdiff's per-function scores as an extra check beside the judge;
+  - get a real PDB, either from the relinked build or written from the catalog with `llvm-pdbutil yaml2pdb`.
+
+  DP's GameCube target already uses upstream decomp-toolkit and objdiff (`targets/gamecube_ppc/README.md`), so reuse its
+  wiring (`config.local.json` keys `dtk`, `objdiff_cli`).
 - A JSRF recomp build on the same base is in `JSRFRecomp-windows-x64-2026.10.26.2`.
 - xemu's source (NV2A, the kernel, the APU) for hardware facts.
 

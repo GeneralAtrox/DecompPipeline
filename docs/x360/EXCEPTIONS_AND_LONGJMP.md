@@ -82,7 +82,7 @@ As built, and where the design below proved wrong:
   the unwind map with chains through its first state, handlers are funclets of the group, one parent, the IP map in order and inside
   the group's functions, every continuation inside the parent. A failing group gets no landing and its reason goes into the runtime's
   table (`xb_eh_fn` in `tables.c`), so a throw through it stops with the reason. `python eh_tables.py <ws> <game>` prints the scan.
-- Measured on the retail image (2026-11-12, build box A's workspace): **167 FuncInfo groups, 260 functions, all 167 validate.** The counts
+- Measured on the retail image (2026-11-12, MAGNUS's workspace): **167 FuncInfo groups, 260 functions, all 167 validate.** The counts
   above were per function, funclets included: by group there are **56 parents with try blocks, 68 try blocks, 93 catches** (25 typed,
   68 `catch(...)`); **51 return** (51 continuations in **26 parents**, at most 2 each) and **42 rethrow** (`catch(...) { ...; throw; }`,
   STL growth), so the walker handles a rethrow from a running catch.
@@ -108,7 +108,7 @@ As built, and where the design below proved wrong:
   every vector the parent does not write (it cannot change between its entry and its call), and the ones it writes live in its
   volatile locals, stored before each call and return (`fn_parts.vector_abi`). So the two agree on all that ABI-keeping code reads;
   the earlier note here that they differ was wrong, and no replay of the prologues was built.
-- Tests: `tests/test_x360_eh.py`. Translated and compiled at b218fb45 on build box A: the 260 functions, no errors; all 51 continuations
+- Tests: `tests/test_x360_eh.py`. Translated and compiled at b218fb45 on MAGNUS: the 260 functions, no errors; all 51 continuations
   inside their parents' bodies. Not done: no Too Human build runs it yet.
 
 ### The design, as written before it was built

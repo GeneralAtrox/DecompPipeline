@@ -4,6 +4,14 @@
  * envelope rates. Attack is linear in attenuation here (the chip's curve is steeper at first). Rates and times follow the
  * SCSP's published tables; the output is checked by the WAV a run writes (`--wav`), not by ear alone.
  *
+ * Two ways to make the samples, the same bit for bit: sat_mix_sample makes one sample from all the voices (the answer key,
+ * env DP_SCSP_MIX=0), and sat_mix_block (the default) makes a step's samples a voice at a time, its state held in registers
+ * through the step. Each sample's sum still adds the voices in slot order with the same float operations (the kit builds
+ * with /fp:strict, so nothing is reordered or fused); the block skips only what cannot change a sample: a product with a
+ * gain or a side of 0 (adding it changes at most the sign of a zero, and the sample is converted to an integer), and the
+ * exp2f of a level that has not moved since the last sample. Nothing the voices read changes inside a step: the 68000
+ * runs between steps, and the timers that tick between its samples touch no voice.
+ *
  * Nearest existing: runtime/aica_chan.c (the Dreamcast AICA's voices, a different register layout and the kit's voice model). */
 #include <math.h>
 #include <string.h>
@@ -173,6 +181,47 @@ void sat_mix_sample(s32 *left, s32 *right)
         float m = mv ? exp2f(-0.5f * (float)(15 - (int)mv)) : 0.0f;
         *left = (s32)(l * m);
         *right = (s32)(r * m);
+    }
+}
+
+void sat_mix_block(s16 *out, u32 n)
+{
+    float L[16], R[16], m;
+    u32 mv = sat_scsp_regs[0x401] & 15u;
+    if (n > 16u) n = 16u;
+    for (u32 i = 0; i < n; i++) L[i] = R[i] = 0.0f;
+    for (int k = 0; k < NSLOTS; k++) {
+        Slot *s = &g_slot[k];
+        float last = -1.0f, gain = 0.0f;
+        int loud = s->gl != 0.0f || s->gr != 0.0f;
+        for (u32 i = 0; i < n && s->on; i++) {
+            float total = s->att + (float)s->tl * 4.0f;
+            if (total != last) last = total, gain = total >= 1023.0f ? 0.0f : exp2f(-total / 64.0f);
+            if (loud && gain != 0.0f) {
+                s32 a = fetch(s, s->pos), b;
+                u32 nx = s->pos + 1u;
+                float v;
+                if (s->lpctl && s->lea > s->lsa && nx > s->lea) nx = s->lsa + (nx - s->lea - 1u);
+                b = fetch(s, nx);
+                v = (float)a + (float)(b - a) * ((float)s->frac / 65536.0f);
+                L[i] += v * gain * s->gl;
+                R[i] += v * gain * s->gr;
+            }
+            envelope(s);
+            s->frac += s->inc;
+            s->pos += s->frac >> 16;
+            s->frac &= 0xffffu;
+            if (s->pos > s->lea) {
+                if (s->lpctl && s->lea > s->lsa) s->pos = s->lsa + (s->pos - s->lea - 1u) % (s->lea - s->lsa + 1u);
+                else s->on = 0;
+            }
+        }
+    }
+    m = mv ? exp2f(-0.5f * (float)(15 - (int)mv)) : 0.0f;
+    for (u32 i = 0; i < n; i++) {
+        s32 l = (s32)(L[i] * m), r = (s32)(R[i] * m);
+        out[2 * i] = (s16)(l > 32767 ? 32767 : l < -32768 ? -32768 : l);
+        out[2 * i + 1] = (s16)(r > 32767 ? 32767 : r < -32768 ? -32768 : r);
     }
 }
 

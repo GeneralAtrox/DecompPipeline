@@ -1,5 +1,5 @@
 """Leg B of the instruction vote: Ghidra's p-code emulation of every case's words, with the oracle's Xenon
-corrections and vector unit (vote_ghidra/TcVote.java). For build box A or build box B (ghidra_home and java_home in
+corrections and vector unit (vote_ghidra/TcVote.java). For MAGNUS or laptop2 (ghidra_home and java_home in
 config.local.json); never on the main laptop. tools/x360_vote.py leg-b drives it:
 
   prepare  writes <work>/vote_code.bin (every distinct word sequence at its own address from 0x82010000, after 64 KB

@@ -42,6 +42,7 @@
 #include "sat_game.h"
 #include "present.h"
 #include "present_cpu.h"
+#include "sat_gpu.h"
 
 enum { WS = 1024, ROWS = 256, WBYTES = WS * ROWS * 2, OX_MAX = 256 };
 
@@ -117,6 +118,7 @@ void sat_wide_erase(const u8 *guest, u32 data, u32 x0, u32 y0, u32 x1, u32 y1)
 {
     u8 *w = sat_wide_fb(guest);
     u32 ox = (u32)sat_wide_ox, a = x0 ? x0 + ox : 0, b = x1 + ox;
+    sat_v1g_erase(guest, data, x0, y0, x1, y1); /* the GPU's target too (sat_v1g.c) */
     if (!w) return;
     if (x1 >= sat_wide_sw && b < sat_wide_sw + 2u * ox) b = sat_wide_sw + 2u * ox;
     if (b > WS) b = WS;
@@ -139,6 +141,7 @@ void sat_wide_save(const u8 *guest, u8 *save)
     u8 *w = sat_wide_fb(guest);
     memcpy(save, guest, 0x40000);
     if (w) memcpy(g_save, w, WBYTES);
+    sat_v1g_save(guest);
 }
 
 void sat_wide_restore(u8 *guest, const u8 *save)
@@ -146,6 +149,7 @@ void sat_wide_restore(u8 *guest, const u8 *save)
     u8 *w = sat_wide_fb(guest);
     memcpy(guest, save, 0x40000);
     if (w) memcpy(w, g_save, WBYTES);
+    sat_v1g_restore(guest);
 }
 
 /* ---- VDP2 (sat_vdp2.c) ---- */
@@ -177,7 +181,7 @@ void sat_wide_post(const u32 *px, u32 w, u32 h, u32 vb)
             break;
         }
     sat_text_post(px); /* its clearer text (sat_text.c), drawn over it */
-    cpu_present_post_wide(px, w, h, vb, sw);
+    if (!sat_v2g_post(px == sat_frame, w, h, vb, sw)) cpu_present_post_wide(px, w, h, vb, sw); /* a GPU picture (sat_v2g.c) */
 }
 
 /* sat_video.c, after each blank's picture: a lit one composed at another width than the last lit one is logged */

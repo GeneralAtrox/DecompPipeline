@@ -352,7 +352,7 @@ class PerFunction(unittest.TestCase):
         self.assertEqual(wave_game.recorded(self.ws, r2.st, 300), set(s))
         self.assertEqual(r2.summary()["prepare_given_up"], {"timeout": 1})
 
-    def test_ram_guard_waits_then_goes_on(self):  # Build box A shared, 2026-11-15: one guard kill ended the whole run
+    def test_ram_guard_waits_then_goes_on(self):  # MAGNUS shared, 2026-11-15: one guard kill ended the whole run
         s, lists, waits = self.SCOPE, [], []
 
         def one(cmd, limit):

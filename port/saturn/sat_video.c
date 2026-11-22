@@ -21,6 +21,8 @@
 #include "present_cpu.h"
 #include "sat_screen.h"
 #include "sat_cd.h"
+#include "sat_gpu.h"
+#include "host.h"
 
 static int g_headless, g_shot_pending;
 static u32 g_shot_vb, g_shot_every, g_shots_taken;
@@ -73,9 +75,11 @@ int sat_video_dump_option(const char *arg, const char *value)
 
 void sat_video_init(void)
 {
-    if ((!g_headless || g_work_on) && !cpu_present_open())
+    int dev = !g_headless || g_work_on || sat_v1g_wanted() || sat_v2p_wanted(); /* --vdp1 gpu, --vdp2 gpu draw on the device, window or not */
+    if (sat_v2p_wanted()) sat_gpu_warm();
+    if (dev && !cpu_present_open())
         port_log("video: no window; the run goes on without a picture\n");
-    else if (!g_headless || g_work_on)
+    else if (dev)
         cpu_present_thread_start(!g_headless && !host_fixed_clock()); /* a play run's frames are shown by a thread of their own */
 }
 
@@ -116,6 +120,8 @@ void sat_video_pacing_report(void)
     port_log("pacing: presents a picture was held for 1..9+: %u %u %u %u %u %u %u %u %u\n", g_held[1], g_held[2], g_held[3], g_held[4], g_held[5], g_held[6], g_held[7], g_held[8], g_held[9]);
     cpu_present_report();
     sat_inb_report();
+    sat_v1g_report();
+    sat_v2p_report();
 }
 
 /* With --present-thread the frame is posted to the thread that shows it, which counts the shown frames and their draw for
@@ -128,17 +134,50 @@ static int frame_black(void)
     return sat_frame_w && p == end;
 }
 
-/* the composed picture is the one composed at the blank before (a still loading picture, sat_sys.c sat_load_frame); asked
- * only while the game takes a quick disc read */
-static int frame_still(void)
+static int g_black_was; /* the last picture was black */
+
+/* --vdp1/--vdp2 gpu with the GPU's picture not at 1x (a window): sat_frame then holds the planes without the sprites
+ * (sat_v2p.c late, g_s0), so a black or still verdict from it alone is wrong wherever the sprites are the picture (DF's
+ * map on black planes ran without waiting, 10010 blanks in 30 s). Such a verdict is checked against the picture as shown,
+ * read back at its size (sat_v2g_shot); only then, so a normal picture costs nothing more. The instant drive's loading-screen
+ * test (sat_video_picture) reads that picture while a read is going (sat_cd_reading). */
+static int shown_partial(void)
 {
-    static u32 prev[SAT_MAX_W * SAT_MAX_H], pw, ph, pvb;
-    u32 n = sat_frame_w * sat_frame_h, vb = sat_vblank_count();
-    int same = pvb + 1u == vb && pw == sat_frame_w && ph == sat_frame_h && !memcmp(prev, sat_frame, (size_t)n * 4u);
-    memcpy(prev, sat_frame, (size_t)n * 4u);
-    pw = sat_frame_w, ph = sat_frame_h, pvb = vb;
-    return same;
+    u32 w, h;
+    return sat_v2g_pic(&w, &h) != NULL && (w != sat_frame_w || h != sat_frame_h);
 }
+
+static int shown_black(void)
+{
+    const u32 *px;
+    u32 w, h;
+    if (!frame_black()) return 0;
+    if (!shown_partial()) return 1;
+    sat_v2g_shot(&px, &w, &h);
+    for (const u32 *p = px, *end = px + (size_t)w * h; p < end; p++)
+        if (*p & 0xffffffu) return 0;
+    return 1;
+}
+
+/* the picture as shown, read back at its size (shown_partial), and a key of it */
+static unsigned long long shown_key(const u32 **px, u32 *w, u32 *h)
+{
+    unsigned long long k = 1469598103934665603ull;
+    sat_v2g_shot(px, w, h);
+    for (size_t i = 0, n = (size_t)*w * *h; i < n; i++) k = (k ^ (*px)[i]) * 1099511628211ull;
+    return k;
+}
+
+/* A play run's picture with VDP1 or VDP2 on the GPU (--vdp1, --vdp2 gpu or check): its device work, composing it to posting
+ * it, under one take of gfx_lock (base gfx_batch), not one a step (begin, planes, readback, hold, the post's copy): each
+ * take could meet the thread that shows frames. The soft path takes none; a run with no showing thread has no lock. */
+int sat_gpu_batch(void)
+{
+    int b = cpu_present_threaded() && (sat_v1g_wanted() || sat_v2p_wanted());
+    if (b) gfx_batch(1);
+    return b;
+}
+void sat_gpu_batch_end(int taken) { if (taken) gfx_batch(0); }
 
 void sat_present(void)
 {
@@ -151,6 +190,7 @@ void sat_present(void)
     sat_perf_phase(1);
     sat_wide_frame(); /* the picture's width this blank (sat_wide.c) */
     sat_inb_vblank();
+    int bt = sat_gpu_batch();
     sat_compose();
     sat_perf_phase(0);
     QueryPerformanceCounter(&t1);
@@ -158,12 +198,10 @@ void sat_present(void)
     sat_perf_compose(t1.QuadPart - t0.QuadPart);
     pacing_note(t1.QuadPart);
     {
-        int wide = console_widens(), black = sat_black_possible() || wide ? frame_black() : 0;
-        if (sat_black_possible()) {
-            int loading = sat_cd_loading();
-            sat_black_frame(black);
-            sat_load_frame(loading, loading && !black && frame_still());
-        }
+        int wide = console_widens(), black;
+        if (sat_black_possible() && (g_black_was || sat_cd_reading())) sat_frame_now_for(4); /* exact while a load or black lasts (--vdp2 gpu: else a blank late) */
+        g_black_was = black = sat_black_possible() || wide ? shown_black() : 0;
+        if (sat_black_possible()) sat_black_frame(black);
         if (wide) sat_wide_seen(black); /* the log's "widescreen: shown" lines (sat_wide.c) */
     }
     pw = sat_frame_w, ph = sat_frame_h;
@@ -174,12 +212,14 @@ void sat_present(void)
         g_shot_pending = g_shot_every != 0 && ++g_shots_taken < sat_shot_max;
         g_shot_vb += g_shot_every;
         sat_vdp_report();
+        if (!scr) sat_v2g_shot(&pic, &pw, &ph); /* the GPU's picture at its size (sat_v2g.c), or sat_frame */
         if (sat_png_write(path, pic, pw, ph))
             port_log("shot: %s (%ux%u) at vertical blank %u\n", path, pw, ph, sat_vblank_count());
     }
     if (g_dump_next < g_dump_n && sat_vblank_count() >= g_dump_at[g_dump_next]) {
         char path[300];
         snprintf(path, sizeof path, "%s/frame_%06u.png", g_dump_dir, g_dump_at[g_dump_next++]);
+        if (!scr) sat_v2g_shot(&pic, &pw, &ph);
         if (sat_png_write(path, pic, pw, ph)) port_log("dump: %s (%ux%u) at vertical blank %u\n", path, pw, ph, sat_vblank_count());
         if (sat_text_shots()) snprintf(path, sizeof path, "%s/frame_%06u_clear.png", g_dump_dir, g_dump_at[g_dump_next - 1]), sat_text_png(path, pic, pw, ph);
         if (g_dump_ram) {
@@ -198,6 +238,7 @@ void sat_present(void)
     } else if (!g_headless || g_work_on) {
         sat_wide_post(sat_frame, sat_frame_w, sat_frame_h, sat_vblank_count());
     }
+    sat_gpu_batch_end(bt);
     if (own) play_stats_draw(0);
     QueryPerformanceCounter(&t2);
     sat_sec = SAT_SEC_GAME;
@@ -205,4 +246,50 @@ void sat_present(void)
     game_log_poll(sat_vblank_count());
     scene_dump_poll(sat_vblank_count());
     if (own) play_stats_shown();
+}
+
+/* sat_cd.c: the composed picture is black (a read that begins on it is not a loading picture's). Not when Clearer text
+ * took the lettering out of it to draw it over (Dragon Force's NOW LOADING: its words and dots are all the picture has) */
+int sat_video_black(void) { return shown_black() && !sat_text_mark(); }
+
+/* sat_cd.c, once a blank with the instant drive on: 2 a loading screen's picture (lettering on black: not black, under an
+ * eighth of its dots lit, the same as at the two blanks before; Dragon Force's NOW LOADING), 0 one that moves (not black, changed at each of the last two blanks: a battle's troops marching in,
+ * its dialogue typing; the game streaming while it plays), 1 black or not yet known. Copies the picture only when it
+ * changed. While a quick read is going (sat_cd_reading) with --vdp1/--vdp2 gpu, the verdict is from this picture
+ * (sat_frame_now), and when the GPU's is not at 1x (a window: sat_frame is then the planes without the sprites) black and
+ * still are confirmed against the picture as shown, read back at its size: black only if it is all black, still only if
+ * it too held for two blanks, the lit share counted in it. A change in it alone (sprites, or a picture the CPU composed
+ * between GPU ones) is "not yet known", never "moving", so it cannot end a loading screen's pacing. Soft: as before. */
+int sat_video_picture(void)
+{
+    static u32 prev[SAT_MAX_W * SAT_MAX_H], pw, ph, pvb, same_n, diff_n, kvb, ks_n;
+    static unsigned long long pk; /* the picture as shown: its key at blank kvb, held for ks_n blanks */
+    u32 n, vb = sat_vblank_count();
+    int known = pvb + 1u == vb, same, reading = sat_cd_reading();
+    if (reading) sat_frame_now_for(4); /* --vdp2 gpu: this picture, not the last one's */
+    n = sat_frame_w * sat_frame_h;
+    same = known && pw == sat_frame_w && ph == sat_frame_h && !memcmp(prev, sat_frame, (size_t)n * 4u);
+    same_n = same ? same_n + 1u : 0u;
+    diff_n = known && !same ? diff_n + 1u : 0u;
+    if (!same) memcpy(prev, sat_frame, (size_t)n * 4u);
+    pw = sat_frame_w, ph = sat_frame_h, pvb = vb;
+    if (reading && shown_partial()) {
+        const u32 *px, *p, *end;
+        u32 w, h, lit = 0;
+        unsigned long long k = shown_key(&px, &w, &h);
+        ks_n = kvb + 1u == vb && k == pk ? ks_n + 1u : 0u;
+        pk = k, kvb = vb;
+        for (p = px, end = px + (size_t)w * h; p < end; p++) lit += (*p & 0xffffffu) != 0u;
+        if (!lit && !sat_text_mark()) return 1;
+        if (same_n >= 2u && ks_n >= 2u) return (size_t)lit * 8u < (size_t)w * h ? 2 : 1;
+        return diff_n >= 2u ? 0 : 1;
+    }
+    if (frame_black() && !sat_text_mark()) return 1;
+    if (same_n >= 2u) { /* still: a loading screen's if it is mostly black */
+        const u32 *p = sat_frame, *end = sat_frame + n;
+        u32 lit = 0;
+        for (; p < end; p++) lit += (*p & 0xffffffu) != 0u;
+        return lit * 8u < n ? 2 : 1;
+    }
+    return diff_n >= 2u ? 0 : 1;
 }

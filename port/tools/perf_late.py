@@ -39,7 +39,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import perf_report as pr  # noqa: E402
 
 SLOT_US = 1000000 / 144
-MAIN_LAPTOP = os.environ.get("DP_MAIN_LAPTOP", os.environ.get("DP_TARGET_MACHINE", ""))  # the user's laptop: only the final confirm runs there
+MAIN_LAPTOP = os.environ.get("DP_MAIN_LAPTOP", "ALIENWARE_AW51")  # the user's laptop: only the final confirm runs there
 PACING = "wait: pacing to the blank"
 
 
@@ -329,7 +329,7 @@ def main(argv):
         if not a.a or not (a.state or a.replay):
             ap.error("--a and --state (or --replay) are needed")
         if platform.node().upper() == MAIN_LAPTOP and os.environ.get("MAIN_LAPTOP_OK") != "final-timing":
-            sys.exit("refused: the user's laptop runs only the final confirm, as MAIN_LAPTOP_OK=final-timing; compare on build box A or build box B")
+            sys.exit("refused: the user's laptop runs only the final confirm, as MAIN_LAPTOP_OK=final-timing; compare on MAGNUS or laptop2")
         cmd = build_cmd(a, out) + ["--seconds", str(a.timeout)]  # the kit's own watchdog, under the tool's
         if a.signed_in:
             rc = run_signed_in(cmd, out, a.timeout + 120)

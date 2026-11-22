@@ -6,7 +6,9 @@ first pause (the user's launcher run, 2026-11-04). Fast loads (the user's black 
 asked. The NetLink modem's window at 0x25895001 is not CD registers: Saturn Bomberman's modem probe cleared HIRQ
 through it and took the exit to the CD player (2026-11-16). The boot ROM's hand-over (game.json boot_dir): with the
 image started at /BOMSS/0KRNL.BIN instead of the loader /0, its file system read the root, did not find PROGRAM.BIN and
-took the same exit; the CD block now holds the folder above and names the boot folder's file id (2026-11-16). tests/sat_cd_play_test.c builds the file at /W4 /WX in
+took the same exit; the CD block now holds the folder above and names the boot folder's file id (2026-11-16). The
+instant drive paces a big read only on a loading screen, once: Dragon Force's battle read on the battlefield took a second
+of its own (2026-11-22). tests/sat_cd_play_test.c builds the file at /W4 /WX in
 32-bit MSVC and writes the commands to the registers as the game does.
 Controls: the check must fail on each planted copy of a wrong behaviour. Skips when no 32-bit MSVC is installed here.
 Run: python -W error tests/test_sat_cd_play.py.
@@ -36,6 +38,10 @@ PLANTS = {
     "the boot folder's id counted without . and ..": ("            fid = i;", "            fid = i - 2;"),
     "a nested boot folder leaves the root current": ("            if (fid) read_dir((u32)fid);", "            if (0) read_dir((u32)fid);"),
     "a file taken as the boot folder": ("while (i < g_ndir && !((g_dir[i].attr & 2) &&", "while (i < g_ndir && !((1) &&"),
+    "a moving picture's read paced": ("(pic == 0 || vb - g_play_vb >= DECIDE_BLANKS ||", "(vb - g_play_vb >= DECIDE_BLANKS ||"),
+    "a second loading screen right after one": ("pic == 2 && (!g_screen || vb - g_screen_vb >= SCREEN_GAP)", "pic == 2"),
+    "the status asks not held to the share": ("g_asks++ >= g_pace)", "g_asks++ >= ~0u)"),
+    "a black read paced for good": ("vb - g_play_vb >= DECIDE_BLANKS ||", "vb - g_play_vb >= 100000u ||"),
 }
 
 

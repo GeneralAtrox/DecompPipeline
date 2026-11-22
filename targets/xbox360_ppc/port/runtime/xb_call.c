@@ -9,7 +9,9 @@
 #include "xb_game.h"
 #if __has_include("perf.h")   /* the Core's sampler (perf_thread_stack, perf_thread): not in the Core yet (the perf toolkit's round); */
 #include "perf.h"              /* Too Human's own kit line carries it, and this kit's hook below is built only where it is there */
+#ifdef PERF_ANY            /* only the perf.h that has the multi-thread sampler (Too Human's kit line); master's has PERF_GAME/PERF_SHOW only */
 #define XB_PERF 1
+#endif
 #endif
 
 __declspec(thread) u32 tc_sp;

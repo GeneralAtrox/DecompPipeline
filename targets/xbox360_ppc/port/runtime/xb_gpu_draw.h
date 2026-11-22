@@ -202,7 +202,7 @@ const float *xb_gpu_constants(int pixel) { return s_const[pixel ? 1 : 0]; }
  * 72/76/80 source, destination, operation, 84/88/92 the same for alpha; blend 0 zero, 1 one, 4 source colour, 5 its inverse, 6 source alpha, 7 its inverse, 8 destination
  * colour, 9 its inverse, 10 destination alpha, 11 its inverse, 12 the constant colour (render state 68, the blend factor), 13 its inverse, 14 the
  * constant's alpha, 15 its inverse. Direct3D 11 has one factor colour for both: blend_factor gives it (a, a, a, a) when the colour factors take
- * the constant's alpha. Too Human: 14, first on A at Start Campaign (build box A mn12a, vertical blank 1306) */
+ * the constant's alpha. Too Human: 14, first on A at Start Campaign (MAGNUS mn12a, vertical blank 1306) */
 static D3D11_BLEND host_blend(u32 v)
 {
     switch (v) {
@@ -224,7 +224,7 @@ static D3D11_BLEND host_blend(u32 v)
 }
 
 /* XB_DEPTH=1: the blend state of a draw with no pixel shader, every colour write masked. Direct3D 11 leaves a target's colour undefined
- * under a draw with no pixel shader. With these drawn unmasked, 3 of 31 depth-on title frames on build box A had a white rectangle at the bottom
+ * under a draw with no pixel shader. With these drawn unmasked, 3 of 31 depth-on title frames on MAGNUS had a white rectangle at the bottom
  * left; masked (and skipped when z is off), none of 31 (2026-11-07) */
 static ID3D11BlendState *no_colour_blend(void)
 {
@@ -251,7 +251,7 @@ static ID3D11BlendState *no_colour_blend(void)
  * On by default again since 2026-11-14; XB_DEPTH_WORD=0 turns it off and reads render states 40, 44 and 48 instead. It was off from 2026-11-13
  * (go-live of x360-th-menu-gfx), when with the word (and the words below) on the title's hall drew as corrupted, skewed planes at title frame 600
  * (.work\menu-gfx sheets golive_title600b.png, golive_menu.png). With the upside-down depth range's z = w - z (XB_ZFLIP_VS) and the fog pass no
- * longer given a white colour copy as its depth (XB_ZVIEW_COLOUR), the words-on title and menu draw right on build box A (2026-11-14,
+ * longer given a white colour copy as its depth (XB_ZVIEW_COLOUR), the words-on title and menu draw right on MAGNUS (2026-11-14,
  * .work_pic\zv\sheet_zv.png: title 250/320/600 and menu 481 drawn, the tree, hall and Norn, no green squares, and 6 of 6 title runs at vblank 280
  * with no pale-blue frame). The word is kept and recorded in frame captures (xb_gpu_depth_word, s_dc) whatever the switch says */
 static __declspec(thread) u32 s_dc;   /* each thread's: set and read by the thread that draws (xb_d3d.c draw_entry_state) */
@@ -319,7 +319,7 @@ static ID3D11DepthStencilState *depth_for_draw(void)
         if (!depth_word_on() && xb_rs(44) > 7) xb_stop("d3d_state", "a z comparison past the hardware's eight", xb_rs(44));
         /* A viewport with its depth range upside down (Too Human sets 1..0 and clears depth to 0): the comparison mirrored (less-equal tests as
          * greater-equal). Unmirrored, every depth-tested draw of the title (z on, write off, less-equal; nothing in the frame writes depth) failed
-         * against the clear's 0 and frames went dark where they drew; mirrored, the same moments match XB_DEPTH=0 (build box A, 2026-11-07). How the
+         * against the clear's 0 and frames went dark where they drew; mirrored, the same moments match XB_DEPTH=0 (MAGNUS, 2026-11-07). How the
          * console passes them is not traced: the library's setter (8274c938) puts the value in its depth-control word unchanged. XB_DEPTH_FLIP=0
          * keeps the comparison as the state says, for a check */
         if (flip < 0) { const char *e = getenv("XB_DEPTH_FLIP"); flip = !(e && e[0] == '0'); }
@@ -383,7 +383,7 @@ static ID3D11RasterizerState *raster_for_draw(void)
     static ID3D11RasterizerState *cache[8];
     unsigned v;
     if (!xb_depth_on()) return s_raster;
-    /* XB_CULL_WORD=1: the cull mode from the mode control word (8299a5f8 writes 2 or 6 there per material). Off by default: on (build box A build i,
+    /* XB_CULL_WORD=1: the cull mode from the mode control word (8299a5f8 writes 2 or 6 there per material). Off by default: on (MAGNUS build i,
      * 2026-11-13) the menu's frame 481 drew the rune ring and lost the centre's shape, the title's frame 281 lost its hall, with either winding
      * (XB_CULL_FLIP); neither matches Xenia, so it waits for the host's winding to be traced */
     static int cw = -1;
@@ -1133,7 +1133,7 @@ void xb_gpu_resolve(XbHostTex *src, XbHostTex *dst, int exp_bias)
             float k[4] = {xenos_exp_bias_factor(exp_bias), xb_cogbox_7e3() ? XENOS_7E3_MAX : 0.0f, src->depth && getenv("XB_DEPTH_RESOLVE_FLIP") ? 1.0f : 0.0f, 0};   /* k.z: XB_DEPTH_RESOLVE_FLIP=1, a diagnostic, a depth resolve gives 1 - z */   /* COGBox's colour rules, xb_xenos_colour.h */
             static int said_7e3;
             if (k[1] > 0 && !said_7e3++) port_log("d3d resolve (XB_COGBOX_7E3=1): the source clamped to the 7e3 range 0..%g before the exponent bias %d\n", k[1], exp_bias);
-            /* the copy leaves the pipeline as it found it: the game's next draw may not set everything again (build box A, 2026-11-06: with this copy's state
+            /* the copy leaves the pipeline as it found it: the game's next draw may not set everything again (MAGNUS, 2026-11-06: with this copy's state
              * left behind, the whole frame came out in the 160x90 corner its last viewport covered) */
             ID3D11RenderTargetView *o_rtv[4] = {0, 0, 0, 0};
             ID3D11DepthStencilView *o_dsv = 0;

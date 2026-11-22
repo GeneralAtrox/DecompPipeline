@@ -194,7 +194,7 @@ class PlayStats(unittest.TestCase):
     def test_a_restart_inside_a_draw(self):
         s = self.summary("restart")
         self.assertEqual(s["judged"], 400)  # counted from the restart
-        self.assertLess(s["make_ms"][2], 5.0)  # the open draw counts from the restart: before, from 0 (3008 s on build box A)
+        self.assertLess(s["make_ms"][2], 5.0)  # the open draw counts from the restart: before, from 0 (3008 s on MAGNUS)
 
     def test_missed_slots_and_loading_screens(self):
         s = self.summary("gap")

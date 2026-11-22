@@ -1,7 +1,7 @@
 /* A large file read behind its reader: the sectors come in on a thread of their own, a chunk at a time, behind a fill
  * mark that the reader waits on for the bytes it needs next (disc_fill_wait). A 90 MB movie then starts at once
  * instead of holding the tick while the whole file comes in (a 92 MB movie held it 217 ms on the user's laptop,
- * 1.7 s on build box A). The reader sees the same bytes in the same order; only when they arrive moves.
+ * 1.7 s on MAGNUS). The reader sees the same bytes in the same order; only when they arrive moves.
  *
  * The read is counted when it is asked for, on the asking thread, as host_disc_read counts it, so the work counts and
  * the play log's loading marks do not move; the thread reads with host_disc_read_quiet. Only the kit's own readers

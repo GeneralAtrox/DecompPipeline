@@ -76,7 +76,7 @@ void xb_databp_frame(unsigned frame)
 static LONG WINAPI on_fault(EXCEPTION_POINTERS *e)
 {
     /* 256: the guest fault's line below runs to about 140 characters, and sprintf_s past 128 ended the run as fail-fast 0xC0000409 (invalid
-     * argument) with no line in the log: Too Human's first tries at 2560x1600, caught under a debugger on build box A 2026-11-07 */
+     * argument) with no line in the log: Too Human's first tries at 2560x1600, caught under a debugger on MAGNUS 2026-11-07 */
     char d[256];
     if (e->ExceptionRecord->ExceptionCode == EXCEPTION_SINGLE_STEP && s_databp && (e->ContextRecord->Dr6 & 1u)) {
         char calls[160];
@@ -124,7 +124,7 @@ static LONG WINAPI on_fault(EXCEPTION_POINTERS *e)
  * sets a page's bit after VirtualAlloc commits it, and xb_mem_uncommit clears the bits before it decommits. Nothing else in the kit commits,
  * decommits or re-protects guest pages (no protection calls, no guard pages); a block the game frees (xb_free_block) stays committed and zeroed, as
  * before, so it still reads as readable, as VirtualQuery says too. Too Human's gameplay asked VirtualQuery about 24 ms a frame through guest_readable's
- * 16 regions kept for the frame (build box A profile, 2026-11-14) */
+ * 16 regions kept for the frame (MAGNUS profile, 2026-11-14) */
 static volatile LONG64 s_page_bits[(0x100000000ull >> 12) / 64u];
 
 static void pages_mark(u32 lo, u32 size, int on)
@@ -379,7 +379,7 @@ u32 xb_alloc_block_large(u32 size, u32 align) { return alloc_in(size, align, 1);
  * free pages, whoever freed its neighbours. So a freed span joins the free spans it touches, in its own line, and one that reaches the line's next
  * address gives it back there. Xenia, read for behaviour only, does the same (BaseHeap::Release puts the pages back in its free-run tracker,
  * joined with the runs beside them). Kept apart, Too Human's level loads cut the line into pieces too small for its 3 MB blocks and it stopped
- * out of memory in the opening (build box A h5, vertical blank 2118, 2026-11-09). XB_MEM_FREE=split selects the old way: each span kept on its own */
+ * out of memory in the opening (MAGNUS h5, vertical blank 2118, 2026-11-09). XB_MEM_FREE=split selects the old way: each span kept on its own */
 static void free_span(u32 at, u32 size)
 {
     static int split = -1;
@@ -459,7 +459,7 @@ void xb_scan_fill(u32 word)
 #endif
     if (!word) return;
     /* Only committed pages: the line has holes (a block's 64 KB rounding, line 190), and a read in one faulted inside the fault's own stop, whose
-     * second stop then waited for ever (Too Human at 2560x1600 reached the watchdog instead of ending on its fault; build box A, 2026-11-07) */
+     * second stop then waited for ever (Too Human at 2560x1600 reached the watchdog instead of ending on its fault; MAGNUS, 2026-11-07) */
     u64 ok_to = 0;   /* where the committed stretch holding at ends */
     for (; at <= top; at += 4) {
         int in = at < top, hole = 0;
@@ -496,7 +496,7 @@ void *xb_host_object(u32 guest, unsigned size)
 {
     /* Open addressing that grows at three quarters full. It was a fixed 4096 with no way out of the probe: nothing is ever removed, and Too Human's menu
      * makes its 4097th object (a texture, an event, a lock) about frame 120 to 180, after which the probe circled forever holding the lock and every thread
-     * that made or looked up one stopped (build box A, 2026-11-05: the render thread inside a draw at 829fcfc0, then inside SetDepthStencilSurface 8274ebf0).
+     * that made or looked up one stopped (MAGNUS, 2026-11-05: the render thread inside a draw at 829fcfc0, then inside SetDepthStencilSurface 8274ebf0).
      * The objects are allocated apart from the table, so a pointer handed out stays good when it grows */
     typedef struct { u32 guest, size; void *obj; } Slot;
     static Slot *tab;

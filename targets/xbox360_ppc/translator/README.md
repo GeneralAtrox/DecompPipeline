@@ -19,7 +19,7 @@ only as reference and for comparison: see [REFERENCES.md](REFERENCES.md).
 | Of the 86,565 functions DP's phase 1 can judge (not refused) (earlier run) | 86,537 build (99.97%) |
 | Vector (VMX128 + AltiVec) instructions lifted (earlier run) | 83,116 of 83,210 (99.89%): 144 of the 146 vector ops in the game |
 | Functions with vector code that build (earlier run) | 1,345 of 1,353 |
-| Time for the whole game (build box B, 3 workers) | 37 min to translate, about 27 min to compile. The slowest function, 8237bd08 (22,655 instructions), takes 37 s alone (96 s beside two other workers); it took over 15 minutes before |
+| Time for the whole game (laptop2, 3 workers) | 37 min to translate, about 27 min to compile. The slowest function, 8237bd08 (22,655 instructions), takes 37 s alone (96 s beside two other workers); it took over 15 minutes before |
 
 Why the other 593 functions do not build in the judge form:
 

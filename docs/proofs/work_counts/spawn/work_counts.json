@@ -2,7 +2,7 @@
  "game": "spawn",
  "args": [
   "--disc",
-  "<projects>/DreamCast/Spawn In the Demon's Hand/Spawn - In the Demon's Hand (Europe)/Spawn - In the Demon's Hand (Europe).cue",
+  "C:/Projects/DreamCast/Spawn In the Demon's Hand/Spawn - In the Demon's Hand (Europe)/Spawn - In the Demon's Hand (Europe).cue",
   "--fixed-clock",
   "1",
   "--headless",

@@ -34,7 +34,7 @@ Real near miss: `x86-lck_regress/novmu/frame_001500` differs from its golden by 
 The new limits are `MAX_MEAN` 1.0 and `MAX_CLUSTER` 12 (most changed pixels in any 8x8 window).
 
 **Not proven:** a real frame from another GPU. Every non-identical real pair on hand fails anyway, so the new limits
-could still fail a clean cross-machine run. A run on build box A would settle it.
+could still fail a clean cross-machine run. A run on MAGNUS would settle it.
 
 ## regress.py (`port/tools/regress.py`)
 
@@ -185,5 +185,5 @@ Ranked by what depends on them.
 These items were found by a subagent with synthetic plants; it found no real wrong answer passing. Some proof scripts and
 `lockstep_watch.py` were not read, and `verdicts_translator*.txt` were not tallied.
 
-Recomputed and held: pre-wave 3802 to 3874 with 0 lost, gccatch, x360 1054 to 1055, build box A (only timings differ). No proof
+Recomputed and held: pre-wave 3802 to 3874 with 0 lost, gccatch, x360 1054 to 1055, Magnus (only timings differ). No proof
 has been sampled by anyone but its author, which the rule asks for.

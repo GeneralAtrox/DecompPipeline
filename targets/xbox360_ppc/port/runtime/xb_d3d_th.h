@@ -136,7 +136,7 @@ skip:
  * recorder's. Written at the run too, the render thread's replay of the last frame's buffer put that buffer's last stream 0 into the device while
  * the game recorded the next one; the game sets a mesh's stream once for all its instances, so the instances recorded after it read another mesh's
  * positions: the menu's stone ring and pillars (ffb6e14b/fcceb41e, 41 of 78 draws) drew from 18475b6c, a mesh drawn 170 draws later, where Xenia's
- * trace has each mesh's own buffer (build box A, 2026-11-13, captures q5/q6). XB_REPLAY_STREAM_STORE=1 gives the old behaviour */
+ * trace has each mesh's own buffer (MAGNUS, 2026-11-13, captures q5/q6). XB_REPLAY_STREAM_STORE=1 gives the old behaviour */
 static void th_state_store(u32 entry, const TcArgs *a, int replaying)
 {
     u32 dev = (u32)a->r[0], s = (u32)a->r[1], b = (u32)a->r[2], data;

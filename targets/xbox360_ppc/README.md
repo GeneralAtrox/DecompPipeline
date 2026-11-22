@@ -78,5 +78,5 @@ python tests/test_x360_readable.py
 ```
 
 Readable C runs as on the other targets (`refine.py --project WS run ADDR...`); the agent's Bash runs `python
-check.py`, so `python` must be on the PATH of the machine that runs the agents (build box A has only the `py` launcher on
+check.py`, so `python` must be on the PATH of the machine that runs the agents (MAGNUS has only the `py` launcher on
 it: put the Python 3.12 folder first).

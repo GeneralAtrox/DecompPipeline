@@ -240,27 +240,6 @@ static void sections(void)
     }
 }
 
-/* n frames ending `back` frames before the last: the median and worst of each part (sat_sys.c: a load's blanks) */
-void sat_perf_span(u32 back, u32 n, const char *what)
-{
-    static float v[6][4096];
-    float *src[6] = {g_work, g_tick, g_draw, g_v1, g_audio, g_show};
-    static const char *const name[6] = {"work", "tick", "VDP2", "VDP1", "audio", "show"};
-    char buf[400];
-    int at = 0;
-    if (back >= g_n) return;
-    if (n > g_n - back) n = g_n - back;
-    if (n > 4096u) n = 4096u;
-    if (!n) return;
-    at += snprintf(buf + at, sizeof buf - (size_t)at, "%s: %u frames, median/worst ms:", what, n);
-    for (int k = 0; k < 6; k++) {
-        for (u32 i = 0; i < n; i++) v[k][i] = src[k][g_n - back - n + i];
-        qsort(v[k], n, sizeof v[k][0], cmp);
-        at += snprintf(buf + at, sizeof buf - (size_t)at, " %s %.2f/%.2f", name[k], v[k][n / 2], v[k][n - 1]);
-    }
-    port_log("%s\n", buf);
-}
-
 static void line(const char *name, float *v, u32 n)
 {
     qsort(v, n, sizeof v[0], cmp);

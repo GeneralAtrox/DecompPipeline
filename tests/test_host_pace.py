@@ -115,7 +115,7 @@ class HostPaceTests(unittest.TestCase):
 
     def test_a_tick_far_over_never_waits(self):
         """7.5 slots each, past the debt's limit every tick: 80 ticks in 600 slots with no wait; the old rule waited for the next
-        boundary each time (8 slots a tick, 75), the 8.2 ms in every Too Human gameplay frame on build box A (2026-11-14)."""
+        boundary each time (8 slots a tick, 75), the 8.2 ms in every Too Human gameplay frame on MAGNUS (2026-11-14)."""
         self.assertEqual(self.out["crawl"], "80 75")
 
     def test_the_read_filter(self):

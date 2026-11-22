@@ -2,7 +2,7 @@
  "game": "toycommander",
  "args": [
   "--disc",
-  "<projects>/DreamCast/ToyCommander/Toy Commander/Toy Commander (Europe) (En,Fr,De,Es).cue",
+  "C:/Projects/DreamCast/ToyCommander/Toy Commander/Toy Commander (Europe) (En,Fr,De,Es).cue",
   "--fixed-clock",
   "1",
   "--headless",

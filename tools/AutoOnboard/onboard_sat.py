@@ -316,7 +316,7 @@ SDL3_TRIPLET = "x86-windows"
 
 def sdl3_ready(project, exe_dir, triplet=SDL3_TRIPLET):
     """Puts an installed SDL3 beside the exe so build_saturn never runs vcpkg install there: that waits on the vcpkg
-    root's lock, which another card's build may hold (20 minutes on build box A, 2026-11-16). Takes the first found: the
+    root's lock, which another card's build may hold (20 minutes on MAGNUS, 2026-11-16). Takes the first found: the
     exe's own vcpkg_installed, this project's cache (.work/onboard/sdl3), an earlier build under port/build or under a
     moved-aside */port/build. Returns where it came from, or None (build_saturn installs it, once)."""
     lib = pathlib.Path(triplet) / "lib" / "SDL3.lib"
@@ -481,7 +481,7 @@ LAUNCH_FILE = "launch.json"
 def launch_of(project):
     """The build folder and arguments the last ok boot proved (boot.json "launch": dir, files, args), else Boot's default
     build with no arguments. Dragon Force, 2026-11-16: the bat named port\\build\\onboard and no flags while the build was
-    proven on build box A with --fallback on and copied here by hand; the windowed launch nobody had run crashed."""
+    proven on MAGNUS with --fallback on and copied here by hand; the windowed launch nobody had run crashed."""
     try:
         v = json.loads((project / S.STATE_DIR / "boot.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -573,7 +573,7 @@ class Project(S.Scaffold):
     def local(self, ctx):
         """What autoonboard.py --host writes here, in the local project, on every run: the launcher files. A remote run's
         project and boot stages write them only in the remote copy, where no game folder is above it (2026-11-16, Dragon
-        Force: no Start Game.bat at the game's root because every run after fb9794f94 ran on build box A)."""
+        Force: no Start Game.bat at the game's root because every run after fb9794f94 ran on MAGNUS)."""
         return launcher_files(ctx.project, ctx.name, getattr(ctx, "disc", None)) + [f"{GAME_SRC}/{n}" for n in sync_game_src(ctx.project)]
 
     def calls(self, ctx):
@@ -629,7 +629,7 @@ VS = "C:/Program Files/Microsoft Visual Studio/2022/*"
 MACHINE_KEYS = (  # key, check, known places, what it is, what supplies it
     ("ghidra_home", _ghidra_ok, ("C:/ghidra*", "C:/Tools/ghidra*", "D:/ghidra*"), "Ghidra (the census)",
      "Ghidra 11 (support/analyzeHeadless.bat inside)"),
-    # Build box A, 2026-11-19: a new checkout got ghidra_home but not java_home, and the census stopped on it
+    # MAGNUS, 2026-11-19: a new checkout got ghidra_home but not java_home, and the census stopped on it
     ("java_home", _java_ok, (os.environ.get("JAVA_HOME") or "C:/no-java-home", "C:/Program Files/Eclipse Adoptium/jdk-*",
                              "C:/Program Files/Java/jdk-*", "C:/Program Files/Microsoft/jdk-*", "C:/Tools/jdk-*"),
      "a Java 17+ JDK (Ghidra runs on it)", "a JDK 17 or later (bin/java.exe inside)"),
@@ -700,7 +700,7 @@ def sig_zips(ctx):
 
 class Machine(S.Built):
     """The first check of a Saturn onboarding, on the machine that builds: this checkout's config.local.json has working
-    paths for Ghidra, 32-bit MSVC and vcpkg (Saturn Bomberman's build box A clone needed "vcpkg" set by hand, from Toy
+    paths for Ghidra, 32-bit MSVC and vcpkg (Saturn Bomberman's MAGNUS clone needed "vcpkg" set by hand, from Toy
     Commander's copy), and the FLIRT signature library the symbols stage reads is there (Integrations\\SegaSaturn\\
     reference\\symbols was copied by hand from Robo Pit's). A missing key is taken from another checkout or a known
     place and written; a missing library is unpacked from saturnsigs100.zip when a checked copy is here; else the

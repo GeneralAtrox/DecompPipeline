@@ -1,6 +1,6 @@
 # Dreamcast symbol sets: where to find which versions
 
-A lookup table of the 7 Dreamcast development symbol sets we hold (ELF files with DWARF 1, Hitachi, GNU and CodeWarrior link maps, `.sym` files, and one Windows CE executable), so you can find the sets that match your game's Sega SDK build and middleware, and that hold the data you need. Made with `targets/gamecube_ppc/tools/symbol_inventory.py --console dreamcast` (readers in `tools/symset_sega.py`, table writer in `tools/symset_consoles.py`) on 2026-11-19.
+A lookup table of the 7 Dreamcast development symbol sets we hold (ELF files with DWARF 1, Hitachi, GNU and CodeWarrior link maps, `.sym` files, and one Windows CE executable), so you can find the sets that match your game's Sega SDK build and middleware, and that hold the data you need. Made with `targets/gamecube_ppc/tools/symbol_inventory.py --console dreamcast` (readers in `tools/symset_sega.py`, table writer in `tools/symset_consoles.py`) on 2026-11-19. Below the table is an **Our ports** section: the retail build of every Dreamcast game we port, with where each fact came from.
 
 **What this is made from.** Only facts read from the contents of the files: the library build stamps in the binaries, compiler and linker strings, the link-map kind, library and object names, symbol counts and section names. Nothing is taken from file names except the set's own name (which carries its date). A field that could not be read says "not known". **It contains no symbol files, no name lists and no game code.** The same facts are published as `DREAMCAST_SYMBOL_SETS.csv` and `DREAMCAST_SYMBOL_SETS.json` (stable field names, one row per set).
 
@@ -96,3 +96,25 @@ Notes on single sets, read from the files:
 | dolby | Ecco_the_Dolphin_Defender_of_the_Future_2000_06_01_DWARF_MAP |
 | miles | Heroes_of_Might_and_Magic_III_The_Restoration_of_Erathia_2000_08_11 |
 <!-- /indexes -->
+
+## Our ports
+
+<!-- ports -->
+Retail builds of the games we port (paths are under `C:/Projects/Phangrade`). **Source** names where each fact was read: a project's own docs, or a header or string read of the game's executable on our disk. "n.r." means not recorded anywhere we looked; no value is guessed. Nothing here is copied from a disc: only version numbers, build dates and library names.
+
+**Caution on the stamp source.** The Shinobi and KAMUI versions for Toy Commander, Power Stone 1 and 2, Spawn and Vigilante 8 below come from `Tools/DreamCast/reference/symbols/library_stamps_vs_symbol_sets.txt`; `Integrations/DreamCast/LOCATIONS.md` says that file was made from dc-redump extracted-data lists, and it does not say which region's disc was read. Our project discs are European. Re-read the strings in each project's own `1ST_READ.BIN` before relying on a version for a decompile.
+
+| Game | Retail build | SDK build | Compiler | Middleware | Source |
+|---|---|---|---|---|---|
+| Toy Commander | Europe (En,Fr,De,Es), executable `1GUTH.BIN` | Shinobi 1.61 (Build Jul 23 1999), syStart 1.13, gdFs 1.08, pd 1.50; KAMUI 2 Ver 16,3,0,0 | Hitachi SHC | CRI ADX and Sofdec named in the project's SDK brief; none in the stamp list | stamp file (TC section); `Integrations/DreamCast/PowerStone2/port/PORT_PLAN.md`; `Integrations/DreamCast/ToyCommander/decomp/README.md`, `decomp/readable/SDK_BRIEF.md` |
+| Spawn: In the Demon's Hand | Europe (Japan disc also held) | Shinobi 1.62 (Build Aug 30 1999), KAMUI 1.11.0.0 (Jul 1999), syStart 1.15, gdFs 1.08 | SHC runtime helpers (`Shc_*`); version n.r. | CRI ADXT 5.66, mwPly/mwSfd/mwMng 1.30, SFD 1.14, mwRna 1.26 | stamp file (Spawn section); `Integrations/DreamCast/Spawn In the Demon's Hand/RESUME.md`, `port/PORT_PLAN.md` |
+| Power Stone 2 | Europe (Japan also held) | Shinobi 1.62 (Build Aug 30 1999), KAMUI 2 Ver 16,3,2,0, KAMUI-Darkness kmdk 1,3,0, syStart 1.15 | SHC helpers (`Shc_DivLs` and others); version n.r. | CRI ADXT 5.66, ADXF 5.53, mwRna 1.26 | `Integrations/DreamCast/PowerStone2/port/PORT_PLAN.md`; stamp file (PS2 section) |
+| Power Stone 1 | Europe | Shinobi 1.42 (Build Apr 2 1999), syStart 1.07, gdFs 1.07, pd 1.46; KAMUI n.r. | n.r. | CRI ADXT 5.32, ADXF 5.30, mwRna 1.04 (ADX v3 data) | stamp file (PS1 section); `Integrations/DreamCast/PowerStone1/IMPORT_SURVEY.md` |
+| Vigilante 8: 2nd Offense | Europe | Shinobi 1.43 (Build Jul 23 1999), syStart 1.04, gdFs 1.07, pd 1.46; the project's LOCATIONS names KAMUI 2 but the stamp list has no KAMUI line | n.r. | CRI mwPly 2.01, mwSfd 2.19, SFD 1.21, ADXF 5.53, SFA 5.67 | stamp file (V8 section); `Integrations/DreamCast/LOCATIONS.md` |
+| Speed Devils | Europe (En,Fr,De,Es,It) | n.r.; LOCATIONS names the nearest symbol set as Shinobi 1.43 | n.r. | n.r. | `Integrations/DreamCast/LOCATIONS.md` |
+| Record of Lodoss War | Europe | n.r. | n.r. | CRI Sofdec (13 movie files), ADX (121 files in `AXDSOUND.AFS`) | `Integrations/DreamCast/Lodoss/docs/EUROPE_BASELINE.md`, `docs/FORMATS.md` |
+| Tech Romancer, PenPen | Europe (PenPen also Japan Rev A) | n.r. | n.r. | n.r. | folder contents only; no notes |
+
+Not recorded: KAMUI versions for Power Stone 1, Vigilante 8, Speed Devils, Tech Romancer and PenPen, and the compiler of every game but Toy Commander. Read the `KAMUI Ver` / `kamui2 Ver` and `Shinobi Ver` strings of each game's `1ST_READ.BIN`, and look for Hitachi or GNU strings.
+
+<!-- /ports -->

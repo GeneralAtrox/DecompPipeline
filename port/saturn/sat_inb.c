@@ -23,6 +23,7 @@
 #include "present_cpu.h"
 #include "sat_net.h"
 #include "sat_screen.h"
+#include "sat_gpu.h"
 
 int sat_inb_on = -1; /* --in-between on|off, the menu's; -1 not set: on in a play run */
 static int g_allowed = -1, g_live, g_drawing;
@@ -70,6 +71,7 @@ static int shooting(u32 vb) { return g_shot_vb && g_shot[0] && vb >= g_shot_vb &
 static void shot(const u32 *px, u32 w, u32 h, u32 vb, int k)
 {
     if (!shooting(vb) || g_nshots >= 96 || !(g_shots[g_nshots].px = malloc((size_t)w * h * 4u))) return;
+    if (px == sat_frame) sat_frame_now(); /* --vdp2 gpu: the picture itself, not the last one's */
     memcpy(g_shots[g_nshots].px, px, (size_t)w * h * 4u);
     g_shots[g_nshots].w = w, g_shots[g_nshots].h = h, g_shots[g_nshots].vb = vb, g_shots[g_nshots++].k = k;
 }
@@ -131,7 +133,7 @@ void sat_inb_vblank(void)
     Pic *p;
     int want;
     if (g_allowed < 0) decide();
-    want = sat_inb_on > 0 && g_allowed > 0 && !sat_screen_on() && sat_sys_speed() == 1u && !sat_load_fast(); /* not a kit screen, nor fast */
+    want = sat_inb_on > 0 && g_allowed > 0 && !sat_screen_on() && sat_sys_speed() == 1u; /* not a kit screen, nor fast */
     if (g_live != want) { /* switched: start clean */
         g_live = want;
         g_npic = g_has_held = 0;
@@ -143,8 +145,7 @@ void sat_inb_vblank(void)
     memcpy(p->cram, sat_v2_cram, sizeof p->cram);
     memcpy(p->reg, sat_v2_reg, sizeof p->reg);
     p->v1 = g_fb_buf[fbi(sat_v1_display_fb())];
-    p->vb = sat_vblank_count();
-    if (g_npic < 2) g_npic++;
+    p->vb = sat_vblank_count(), g_npic += g_npic < 2;
     g_paired_for = -1;
 }
 
@@ -154,9 +155,9 @@ void sat_inb_post(void)
     LARGE_INTEGER now;
     unsigned fps = cpu_present_fps() ? cpu_present_fps() : 144u, hz = sat_sys_hz() ? sat_sys_hz() : 50u;
     if (g_has_held) sat_wide_post(g_held, g_held_w, g_held_h, g_held_vb), shot(g_held, g_held_w, g_held_h, g_held_vb, 0);
-    memcpy(g_held, sat_frame, (size_t)sat_frame_w * sat_frame_h * 4u), sat_text_held(g_held); /* and its clearer text */
-    g_held_w = sat_frame_w, g_held_h = sat_frame_h, g_held_vb = sat_vblank_count();
-    g_has_held = 1;
+    if (shooting(sat_vblank_count())) sat_frame_now(); /* --in-between-shot: this picture, not the last one's (--vdp2 gpu) */
+    memcpy(g_held, sat_frame, (size_t)sat_frame_w * sat_frame_h * 4u), sat_text_held(g_held), sat_v2g_hold(); /* its clearer text, the GPU's picture (sat_v2g.c) */
+    g_held_w = sat_frame_w, g_held_h = sat_frame_h, g_held_vb = sat_vblank_count(), g_has_held = 1;
     now.QuadPart = sat_sys_now(); /* the machine's clock, which sat_sys.c's wait and polls compare with */
     g_t0 = now.QuadPart;
     g_n = (int)((fps + hz - 1u) / hz) - 1;
@@ -346,11 +347,10 @@ static void draw(int k, int t)
     sat_v1_fb_flip(); /* VDP1 draws into the framebuffer VDP2 shows */
     fb = sat_v1_draw_fb();
     sat_wide_save(fb, g_save->fb), sat_text_save(fb); /* and its wide twin (sat_wide.c), its clearer text copy */
-    sat_v1_erase_draw();
-    sat_v1_draw();
+    sat_v1_erase_draw(), sat_v1_draw();
+    int bt = sat_gpu_batch(); /* the picture's device work under one take of gfx_lock (sat_video.c) */
     sat_v1_fb_flip();
-    sat_compose();
-    sat_wide_post(sat_frame, sat_frame_w, sat_frame_h, n->vb);
+    sat_compose(), sat_wide_post(sat_frame, sat_frame_w, sat_frame_h, n->vb), sat_gpu_batch_end(bt);
     shot(sat_frame, sat_frame_w, sat_frame_h, o->vb, k);
     sat_wide_restore(fb, g_save->fb), sat_text_restore(fb);
     memcpy(sat_v1_vram, g_save->v1, sizeof sat_v1_vram);

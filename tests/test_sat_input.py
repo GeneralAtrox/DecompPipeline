@@ -1,7 +1,7 @@
 """The Saturn pad on the host's (port/saturn/sat_input.c): game.json "confirm" and "cancel" (sat_game.h SAT_CONFIRM,
 SAT_CANCEL; AutoOnboard's menu probe finds them) put the game's own move-on and back-out buttons on the host's A and B
 (keyboard Z and X), and the buttons they displace take the host buttons confirm and cancel had, so all thirteen Saturn
-actions keep one host button each. Saturn Bomberman confirms with C and cancels with B (the probe on build box A, 2026-11-17).
+actions keep one host button each. Saturn Bomberman confirms with C and cancels with B (the probe on MAGNUS, 2026-11-17).
 A game.json without them keeps today's table (Robo Pit, Dragon Force).
 tests/sat_input_test.c builds the file at /W4 /WX in 32-bit MSVC with a sat_game.h written here and prints the table.
 Skips when no 32-bit MSVC is installed here. Run: python -W error tests/test_sat_input.py.

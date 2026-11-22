@@ -100,6 +100,25 @@ static void look_checks(u32 *vb)
     input_kbm_mouse_motion(3.0f, 4.0f); /* two moves before a read add up */
     input_kbm_game_mouse(&m);
     check(m.captured && m.dx == 6.0f && m.dy == 8.0f && !input_kbm_capture_wanted(), "pointer: taken by a click, moves add up, the pointer stays shown");
+    input_kbm_mouse_button(0, 0);
+    input_kbm_option("--kbm-inject", "FOCUSLOST@1060");
+    for (*vb = 1055; *vb < 1065; (*vb)++) input_kbm_read(NULL, &k), input_kbm_game_mouse(&m);
+    check(!m.captured, "pointer: focus lost lets it go");
+    input_kbm_mouse_position(90.0f, 40.0f);
+    input_kbm_game_mouse(&m);
+    check(!m.captured, "pointer: moves while unfocused take nothing");
+    input_kbm_focus_gained();
+    input_kbm_mouse_button(0, 1);
+    input_kbm_game_mouse(&m);
+    check(m.captured && m.pressed == 1u && m.buttons == 1u, "pointer: the click that takes it back after a refocus is the game's");
+    input_kbm_mouse_button(0, 0);
+    input_kbm_menu_open(1);
+    input_kbm_game_mouse(&m);
+    check(!m.captured, "pointer: the menu open lets it go");
+    input_kbm_menu_open(0);
+    input_kbm_mouse_position(100.0f, 50.0f);
+    input_kbm_game_mouse(&m);
+    check(m.captured && m.x == 100.0f && m.y == 50.0f && !m.pressed, "pointer: moved over the picture, taken back with no press");
     pg_native_mouse_mode(PG_MOUSE_LAYOUT);
     check(!input_kbm_game_mouse(&m) && !input_kbm_game_captured(), "layout: the mouse the layout's again");
 }

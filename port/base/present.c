@@ -258,14 +258,7 @@ static void note_presented(void)
     shown = 0;
     worst = 0;
     g_present_worst = 0;
-    static unsigned waits0;
-    static unsigned long long us0;
-    unsigned n;
-    unsigned long long us;
-    gfx_lock_waits(&n, &us);
-    if (n != waits0)
-        port_log("gfx: the game's thread waited %u time(s) for the device context in those %.1f s, %.1f ms in all\n", n - waits0,
-                 secs, (double)(us - us0) / 1000.0);
+    gfx_lock_report(secs); /* the game's thread's waits for the device context and takes of it (host_gfx_lock.cpp) */
     static unsigned ww0;
     if (g_nowait && g_would_wait != ww0)
         port_log("gfx: %u Present(s) in those %.1f s would have waited for the display; made again with gfx_lock let go\n",
@@ -277,10 +270,12 @@ static void note_presented(void)
         port_log("gfx: the 250 ms fallback fired %u time(s) in those %.1f s, held the device context %.1f ms in all\n",
                  g_fallbacks - fb0, secs, (double)(g_fallback_held - fbh0) * 1000.0 / (double)freq.QuadPart);
     fb0 = g_fallbacks, fbh0 = g_fallback_held;
-    waits0 = n, us0 = us;
 }
 
-/* --present-nowait (on by default) with --present-thread and vsync: a Present that would wait for the display (a buffer to
+/* --present-nowait (on by default) with --present-thread and vsync (gfx_present_nowait(1): the thread of in-between frames),
+ * or vsync on or off (2: the thread that shows a CPU console's frames, present_cpu.c; the user's laptop, 2026-11-20, Dragon
+ * Force, vsync off, a 1920x1344 window: every Present blocked up to 7.1 ms, a refresh, and the game's thread waited 346 times
+ * in 5 s, 1.5 s in all, for the lock it was made under): a Present that would wait for the display (a buffer to
  * draw into, its next refresh) comes back at once instead (DXGI_PRESENT_DO_NOT_WAIT); the frame stays in the back buffer
  * and the thread of in-between frames presents it again holding no lock between tries (gfx_present_retry). On the user's
  * laptop (2026-11-13, 144 Hz) each such Present waited up to a refresh, 7 ms, holding gfx_lock on that thread, every
@@ -304,8 +299,8 @@ static void present_made(void)
     QueryPerformanceCounter(&before);
     QueryPerformanceFrequency(&f);
     if (!g_pending) g_pending_at = before.QuadPart;
-    nowait = g_nowait && g_gfx.vsync && !test && before.QuadPart - g_pending_at < f.QuadPart * PENDING_MAX_MS / 1000;
-    fallback = g_pending && g_nowait && g_gfx.vsync && !test && !nowait; /* logged only (note_presented) */
+    nowait = g_nowait && (g_gfx.vsync || g_nowait > 1) && !test && before.QuadPart - g_pending_at < f.QuadPart * PENDING_MAX_MS / 1000;
+    fallback = g_pending && g_nowait && (g_gfx.vsync || g_nowait > 1) && !test && !nowait; /* logged only (note_presented) */
     /* VSync off presents at once, tearing where the swap chain allows it (variable refresh). While the window cannot
      * be seen, a synced present can block far longer than a refresh, so only a test present is made then. */
     if (gfx_present_stall_us() && !test && !nowait) pace_sleep_us(gfx_present_stall_us()); /* --present-stall-us */
@@ -314,6 +309,9 @@ static void present_made(void)
     else
         hr = IDXGISwapChain1_Present(g_gfx.swap, test ? 0u : g_gfx.vsync ? 1u : 0u,
                                      test ? DXGI_PRESENT_TEST : flags | (nowait ? DXGI_PRESENT_DO_NOT_WAIT : 0u));
+    if (hr == DXGI_ERROR_INVALID_CALL && nowait && !g_gfx.vsync) /* a driver that refuses it unsynced: the old way from now on */
+        port_log("gfx: a Present that does not wait was refused with vsync off; it waits from now on\n"), g_nowait = 1,
+        hr = IDXGISwapChain1_Present(g_gfx.swap, 0u, flags);
     QueryPerformanceCounter(&after), perf_timer_since(PERF_T_PRESENT, (u64)before.QuadPart); /* base/perf.c, when on */
     if (gfx_on_present_thread()) g_split_present += after.QuadPart - before.QuadPart; /* gfx_lock_split */
     if (hr == DXGI_ERROR_WAS_STILL_DRAWING) { /* nothing queued, no count used: tried again with gfx_lock let go */

@@ -4,7 +4,7 @@
  * On the console a render target header only describes a window onto EDRAM: a base and a layout (pitch, multisampling, format) over tiles of
  * 80x16 samples. Two headers whose windows cover the same tiles see the same contents, and a resolve copies whatever those tiles hold. The kit
  * gave each header its own host texture, so a header that only reads tiles another header wrote read its own empty texture. Too Human at the
- * in-game opening (build box A bk5, bk6, 2026-11-08): the scene target 4046fa70 (640 wide, 2x, base 0, 736 tiles) is resolved with a clear (flags
+ * in-game opening (MAGNUS bk5, bk6, 2026-11-08): the scene target 4046fa70 (640 wide, 2x, base 0, 736 tiles) is resolved with a clear (flags
  * 0x100); then 400fe910 (1280 wide, 1x, base 0, 720 tiles), never drawn into, is resolved over the same texture memory and drawn on by the fog
  * pass. On the console that second copy reads the cleared tiles; on the host it read a texture nothing had written, and the frames went black.
  *

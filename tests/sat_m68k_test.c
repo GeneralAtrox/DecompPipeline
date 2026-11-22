@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 #include "sat_m68k_i.h"
+u8 sat_sound_ram_bytes[0x80000];            /* stand-ins for what the kit's sound RAM and log give sat_m68k.c */
+void port_log(const char *fmt, ...) { (void)fmt; }
 static u8 ram[0x10000];
 u32 sat_snd_rd(u32 a, int sz){ u32 v=0; a&=0xffff; for(int i=0;i<sz;i++) v=v<<8|ram[(a+i)&0xffff]; return v; }
 void sat_snd_wr(u32 a, int sz, u32 v){ a&=0xffff; for(int i=0;i<sz;i++) ram[(a+i)&0xffff]=(u8)(v>>(8*(sz-1-i))); }

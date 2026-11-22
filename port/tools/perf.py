@@ -180,7 +180,7 @@ def do_report(a, out, state):
         rep["meta"]["machine_state"]["run_mhz"] = [min(mhz), max(mhz)]
     notes.append("**Rows marked [caller uncertain] are time a thread spent busy inside the system. On a 32-bit build the sampler "
                  "can give that time to the wrong function, so they are never in the swap list; the named timers below measure "
-                 "the Core's own system calls instead. Sampled sizes: on build box A a planted 3.0 ms function read 3.04 ms "
+                 "the Core's own system calls instead. Sampled sizes: on MAGNUS a planted 3.0 ms function read 3.04 ms "
                  "against 3.01 ms by its own timer in one run, and 3.83 ms in an earlier, busier run (not explained): check the "
                  "machine load of each run before trusting a size.**")
     every = state.get("bench_runs", []) + state.get("profile_runs", []) + state.get("small_runs", [])

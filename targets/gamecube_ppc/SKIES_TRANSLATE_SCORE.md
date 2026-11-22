@@ -5,7 +5,7 @@ translate and judge for every catalogued function. It is shorter than `PIKMIN_TR
 matching decomp to score against: the one public project, a static recompilation, has close to no matched C.
 The kill-rate sample and gc_truth scoring were left out on purpose. This file holds numbers only; per-function lists
 stay in the Skies project folder.
-Ran 2026-11-08 on build box B (8 prepare slots, 8 judge jobs). DP master 1d115d87, DP defaults throughout (no limits
+Ran 2026-11-08 on laptop2 (8 prepare slots, 8 judge jobs). DP master 1d115d87, DP defaults throughout (no limits
 raised). The one deviation: 801f6120 has an oracle hint, described below.
 
 ## Step A: function list (main.dol, 6,751 DP functions)
@@ -113,7 +113,7 @@ per the Pikmin scorecard) would affect at most 27 functions here.
 
 ## The 26 failures, 2026-11-09: all PASS
 
-DP commits e937dd5a, 527e8e85 and 2ca394b6, judged in a clean clone on build box B (DP defaults, no limits raised, no
+DP commits e937dd5a, 527e8e85 and 2ca394b6, judged in a clean clone on laptop2 (DP defaults, no limits raised, no
 waivers). On the 297-function regress set (the 26, the 271 of `regress/skies_all.json`) no verdict went PASS to FAIL.
 The causes were both sides':
 
@@ -145,19 +145,19 @@ Not modelled on either side: Dolphin's Force25Bit, which rounds fC to 25 bits in
 
 The old translator's C fails the round-2 oracle for 19 of the 22 functions without paired singles (planted2,
 2026-11-09); the other 3 (801231f8, 8019dba8, 801e203c) were oracle-side and have the plants above. Pikmin, judged
-with the same translator (2ca394b6, build box A, 6,618 functions): no PASS became FAIL, 9 FAIL became PASS.
+with the same translator (2ca394b6, MAGNUS, 6,618 functions): no PASS became FAIL, 9 FAIL became PASS.
 
 ## Cost and time per stage
 
 | Stage | Wall | Machine time | Agents |
 |---|---|---|---|
-| setup: gcdisc, Ghidra import, catalog | 65 s | Build box B, 1 Ghidra | $0 |
+| setup: gcdisc, Ghidra import, catalog | 65 s | laptop2, 1 Ghidra | $0 |
 | prepare, opcode set (1,170) | 0.84 h | 8 slots | $0 |
 | prepare, the rest (5,581) | 3.6 h (legs 3.0 and 0.6) | 8 slots | $0 |
 | prepare, all (6,751) | 4.5 h | 35.2 slot-hours on 8 slots | $0 |
 | translate and judge, whole catalog | 0.46 h at 8 jobs | translate 387 s, judge 3.4 thread-hours | $0 |
 | expression harvest for the 801f6120 hint | minutes | main laptop | $0 |
-| side workspace (4 seeds, setup to judge) | minutes | Build box B | $0 |
+| side workspace (4 seeds, setup to judge) | minutes | laptop2 | $0 |
 
 Preparation's cost is again its tail: median 1.5 s per function, 90th percentile 18.6 s. 109 functions ran over
 300 s (up to 764 s), and the slowest 10% took 87% of the slot-hours.

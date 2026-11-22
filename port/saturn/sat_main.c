@@ -46,7 +46,9 @@
 #include "sat_part.h"
 #include "sat_game.h"
 #include "sat_scsp.h"
+#include "sat_m68k.h"
 #include "sat_vdp.h"
+#include "sat_gpu.h"
 #include "console.h"
 #include "game_log.h"
 #include "scene_dump.h"
@@ -90,6 +92,10 @@ void port_exit(const char *why, int code)
     work_count_report();
     game_log_end(end_words(why, code), code, code != 0);
     sat_profile_report();
+    sat_scsp_sync(); /* the last frame of sound on the sound thread, into the WAV */
+#ifdef SAT_SOUND_CPU
+    m68k_report();
+#endif
     sat_perf_report();
     sat_perf_sample_report();
     sat_video_pacing_report();
@@ -298,7 +304,7 @@ int port_main(int argc, char **argv)
                    (used = game_log_option(a, v)) == 0 && (used = play_stats_option(a, v)) == 0 && (used = work_count_option(a, v)) == 0 &&
                    (used = host_window_option(a, v)) == 0 && (used = sat_video_dump_option(a, v)) == 0 && (used = cpu_present_option(a, v)) == 0 &&
                    (used = autoload_option(a, v)) == 0 && (used = sat_movie_option(a, v)) == 0 && (used = sat_net_option(a, v)) == 0 &&
-                   (used = bands_option(a, v)) == 0 && (used = sat_level_option(a, v)) == 0 &&
+                   (used = bands_option(a, v)) == 0 && (used = sat_level_option(a, v)) == 0 && (used = sat_v1g_option(a, v)) == 0 &&
                    (used = port_menu_pick_option(a, v)) == 0 && (used = save_state_test_option(a, v)) == 0) {
             used = 1; /* unknown: skipped */
         }

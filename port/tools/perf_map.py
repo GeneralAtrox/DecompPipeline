@@ -5,7 +5,7 @@ says whether it is translated C (raw C), readable C, the kit, the Core (port/bas
 carries the original address in its name. No debug file and no game-specific table is read.
 
 Nearest existing: port/tools/symbolize.py - names an offset (its load_map is used here) but gives no object, tier,
-layer or original address, and the per-game agg2.py that did (Power Stone 2, build box A only) was never committed.
+layer or original address, and the per-game agg2.py that did (Power Stone 2, MAGNUS only) was never committed.
 """
 import bisect
 import pathlib

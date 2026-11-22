@@ -78,7 +78,7 @@ static void nap_to_slot(u64 nap)
  * waits for the display holding gfx_lock (--present-nowait, base/present.c), so the game's thread waits at most for an
  * in-between frame's draw and copy. The pacing it replaced (--present-pace, game.json present_pace: stay off the device
  * around renders, the tick's own frames shown by this thread) cost 60% of the in-between frames for 40 ms of waits in 5 s
- * (build box A, a battle replay with a 7 ms Present, 2026-11-14), and was one game's switch; removed in contract 2.14.0. */
+ * (MAGNUS, a battle replay with a 7 ms Present, 2026-11-14), and was one game's switch; removed in contract 2.14.0. */
 /* Every 5 s of real time, beside gfx's own line: how long this thread held gfx_lock, and on what: the copy into the back
  * buffer and the Present (base/present.c, gfx_lock_split; the Present holds --present-stall-us too), and the draw, which
  * is the rest. A retry (gfx_present_retry) holds it only for its Present. A measurement only. */

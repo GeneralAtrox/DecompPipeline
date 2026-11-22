@@ -1,6 +1,6 @@
 # Spawn: any aspect ratio, the proof
 
-`docs/RUNTIME_TARGET.md`, "Aspect-ratio proof per game". Candidate build: kit 9c16aaa, game 827de2c, on build box B (16:10, 16:9, 21:9). 4:3, 32:9 and 3:4 ran on the build before it
+`docs/RUNTIME_TARGET.md`, "Aspect-ratio proof per game". Candidate build: kit 9c16aaa, game 827de2c, on laptop2 (16:10, 16:9, 21:9). 4:3, 32:9 and 3:4 ran on the build before it
 with the same game code, kit db738a3 before the merge of live-Spawn.
 
 The same scripted run to blank 7000, from boot through a skipped intro movie, the menus and character select into an
@@ -17,7 +17,7 @@ is the game's default):
 | 3:4 | 720x960 | db07d827ad7929fb |
 
 The game logs of the 4:3, 32:9 and 3:4 runs match but for the arguments, the log's own cost and the end's seconds, so the
-game ran the same. The frames checked by eye (kept out of this public copy): title, menu, character select and play at every
+game ran the same. `spawn_shapes.jpg` holds the frames checked by eye: title, menu, character select and play at every
 shape. Nothing is stretched. The fight fills every shape with no holes, and shows more at the sides or above and below.
 That last sentence of the first proof read "needs no culling change". It was wrong: see "Across motion" below.
 
@@ -32,7 +32,7 @@ What stays as it is:
 
 The first proof looked at still frames. A still frame can't show a pop, which only exists between two frames, or a part
 cut at the old edge, which only shows when a fighter stands there. Four things passed it and were wrong, all found in
-play. Candidate exe: kit and game branches `spawn-logos`, on build box B.
+play. Candidate exe: kit and game branches `spawn-logos`, on laptop2.
 
 | What the player saw | Cause | Fix |
 |---|---|---|

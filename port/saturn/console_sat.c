@@ -20,6 +20,7 @@ const PortMenuItem *sat_logos_menu(void); /* sat_logos.c */
 #include "scene_json.h"
 #include "scene_dump.h"
 #include "present_cpu.h"
+#include "sat_gpu.h"
 
 #if defined(SAT_NETPLAY) && !defined(SAT_NET_IN_GAME)
 #define SAT_CONSOLE_FLAGS (PORT_CONSOLE_FPSCAP | PORT_CONSOLE_ONLINE | PORT_CONSOLE_SPEED) /* online play (sat_net.c): the Online menu */
@@ -83,6 +84,7 @@ int console_capture_bmp(const char *path)
     FILE *f;
     u8 *line;
     if (!w || !h) return 0;
+    sat_frame_now();
     if (fopen_s(&f, path, "wb")) return 0;
     line = (u8 *)calloc(1, row);
     if (!line) {
@@ -169,11 +171,15 @@ static void shadows_set(int choice) { sat_v1_ground_shadows = choice == 0; }
 static int inb_get(void) { return sat_inb_on > 0; }
 static void inb_set(int on) { sat_inb_on = on != 0; } /* applied at the next vertical blank (sat_inb.c) */
 
+static const char *const k_v1s_labels[] = {"&Original (as on the Saturn)", "&2x", "&4x", "&Screen (the window's)"};
+static const char *const k_v1s_values[] = {"1", "2", "4", "screen"};
+
 static const PortMenuItem k_menu[] = {
     {"Display", "Fast &disc loads (from the next start)", PORT_MENU_CHECK, "cd-fast-loads", fast_get, fast_set, NULL, NULL, 0, alone},
     {"Display", "&In-between frames", PORT_MENU_CHECK, "in-between", inb_get, inb_set, NULL, NULL, 0, NULL},
     {"Display", "&Shadows", PORT_MENU_CHOICE, "ground-shadows", shadows_get, shadows_set, k_shadow_labels, k_shadow_values, 2, NULL},
     {"Display", "Native mo&vie player (from the next start)", PORT_MENU_CHECK, "movie-native", sat_movie_get, sat_movie_set, NULL, NULL, 0, alone},
+    {"Display", "VDP1 &resolution", PORT_MENU_CHOICE, "vdp1-scale", sat_v1g_scale_get, sat_v1g_scale_set, k_v1s_labels, k_v1s_values, 4, sat_v1g_on},
 };
 
 /* The plug-in backup memory cartridge (sat_bup.c device 1): a kit-wide option because it is console hardware, not one game's
@@ -187,10 +193,11 @@ const PortOptions port_console_options = {k_options, 1u};
 
 const PortMenuItem *console_menu_extra(unsigned *count)
 {
-    static PortMenuItem menu[8];
+    static PortMenuItem menu[9];
     unsigned n = 0;
     menu[n++] = k_menu[0];
     menu[n++] = k_menu[1];
+    if (sat_v1g_wanted()) menu[n++] = k_menu[4]; /* --vdp1 gpu (sat_v1g.c) */
 #ifdef SAT_GROUND_SHADOW_PMOD
     menu[n++] = k_menu[2];
 #endif

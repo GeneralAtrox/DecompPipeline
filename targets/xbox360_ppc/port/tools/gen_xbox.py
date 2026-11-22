@@ -62,7 +62,7 @@ from xenontranslate import keeps, returns, workspace  # noqa: E402
 from xenontranslate.translate import Signature, TranslateError, translate_function  # noqa: E402
 
 BASE = REPO / "port" / "base"                 # the port base every kit stands on (window, device, log, pads, pacing)
-KIT_RUNTIME = [KIT / "runtime" / n for n in ("xb_mem.c", "xb_call.c", "xb_imports.c", "xb_file.c", "xb_flow.c", "xb_prof.c", "xb_xact.c", "xb_sound.c", "xb_sound_out.c", "xb_xma_dll.c", "xb_xma_hw.c", "xb_state.c", "xb_content.c", "xb_net.c", "xb_net_sock.c", "xb_net_game.c", "xb_net_stage.c", "xb_net_check.c", "xb_net_session.c", "xb_d3d.c", "xb_vconv.c", "xb_gpu.c", "xb_main.c", "console_x360.c")]
+KIT_RUNTIME = [KIT / "runtime" / n for n in ("xb_mem.c", "xb_call.c", "xb_imports.c", "xb_file.c", "xb_flow.c", "xb_prof.c", "xb_xact.c", "xb_sound.c", "xb_sound_out.c", "xb_xma_dll.c", "xb_xma_hw.c", "xb_state.c", "xb_content.c", "xb_d3d.c", "xb_vconv.c", "xb_gpu.c", "xb_main.c", "console_x360.c")]
 SHARED_RUNTIME = [X360 / "runtime" / "tc_ppc.c"]
 # Kit files built /O2 (with /fp:strict like the rest): the vertex conversion's loop, 45 ms of a Too Human gameplay frame at /O1 (2026-11-14). The
 # rest of the kit stays at the judge's /O1 (docs/RUNTIME_TARGET.md)
@@ -381,9 +381,9 @@ class Kit:
         rsp.write_text("\n".join(["/nologo", f"/Fe{self.out / 'xbox_run.exe'}", *map(str, objs), *BASE_LIBS, str(sdl / "lib" / "SDL3.lib")]),
                        encoding="utf-8")
         # The linker's options on the command line: inside the response file cl ignored /link and every option after it (D9002), so no
-        # build had the map, the 64 MB stack or /LARGEADDRESSAWARE (build box A, 2026-11-07)
+        # build had the map, the 64 MB stack or /LARGEADDRESSAWARE (MAGNUS, 2026-11-07)
         rc, log, reason = paths.run_bounded([cl, f"@{rsp}", "/link", f"/MAP:{self.out / 'xbox_run.map'}", "/LARGEADDRESSAWARE", "/STACK:67108864"],
-                                            int(os.environ.get("XB_LINK_SEC", "600")), cwd=self.out, env=env)   # XB_LINK_SEC: a loaded machine links 88,000 objects in over 600 s (build box A at 100% CPU, 2026-11-08)
+                                            int(os.environ.get("XB_LINK_SEC", "600")), cwd=self.out, env=env)   # XB_LINK_SEC: a loaded machine links 88,000 objects in over 600 s (MAGNUS at 100% CPU, 2026-11-08)
         if rc != 0 or reason:
             return False, [ln for ln in log.splitlines() if "error" in ln][:20] or log.splitlines()[-15:], len(stale)
         shutil.copy2(sdl / "bin" / "SDL3.dll", self.out / "SDL3.dll")

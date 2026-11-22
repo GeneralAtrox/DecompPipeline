@@ -68,6 +68,8 @@ static int g_async = -1;
 static CRITICAL_SECTION g_jcs;
 static CONDITION_VARIABLE g_jcv, g_jdone;
 static Img *g_shape[SHAPES];
+static u32 g_sp_pos[SAT_MAX_W * SAT_MAX_H], g_sp_col[SAT_MAX_W * SAT_MAX_H], g_sp_n, g_stand_every, g_stand_k; /* stand-ins over a picture not in sat_frame */
+static int g_sp_rec;
 
 int sat_text_wanted(void)
 {
@@ -394,27 +396,36 @@ static void show(u32 *px, u32 pw, u32 pox, int X0, int Y0, int w, int h, int tag
 {
     u64 key;
     Img *m;
-    if ((m = image(X0 - (int)pox, Y0, w, h, tag, k, g_dots, g_on, 0)) != NULL) {
-        g_shape[m->skey % SHAPES] = m;
-        add((float)X0, (float)Y0, (float)w, (float)h, m);
-        return;
-    }
-    item_key(tag, k, w, h, g_on, g_dots, &key);
-    if ((m = g_shape[key % SHAPES]) != NULL && m->skey == key && m->ready) {
-        add((float)X0, (float)Y0, (float)w, (float)h, m), *older = 1;
-        return;
+    if (!g_stand_every || ++g_stand_k % g_stand_every) { /* --clear-text-stand N (a test aid): every Nth item stands in */
+        if ((m = image(X0 - (int)pox, Y0, w, h, tag, k, g_dots, g_on, 0)) != NULL) {
+            g_shape[m->skey % SHAPES] = m;
+            add((float)X0, (float)Y0, (float)w, (float)h, m);
+            return;
+        }
+        item_key(tag, k, w, h, g_on, g_dots, &key);
+        if ((m = g_shape[key % SHAPES]) != NULL && m->skey == key && m->ready) {
+            add((float)X0, (float)Y0, (float)w, (float)h, m), *older = 1;
+            return;
+        }
     }
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++)
-            if (g_on[y * w + x]) px[(u32)(Y0 + y) * pw + (u32)(X0 + x)] = sat_text_with[(u32)(Y0 + y) * pw + (u32)(X0 + x)];
+            if (g_on[y * w + x]) {
+                u32 p = (u32)(Y0 + y) * pw + (u32)(X0 + x);
+                px[p] = sat_text_with[p];
+                if (g_sp_rec) g_sp_pos[g_sp_n] = p, g_sp_col[g_sp_n++] = px[p]; /* for sat_frame (sat_v2p_standins) */
+            }
     *stand = 1;
 }
 
-/* after a compose: each item's dots to its image; the sprites' (the slot's mask) and the planes' (sat_text_v2.c's map) */
+/* after a compose: each item's dots to its image; the sprites' (the slot's mask) and the planes' (sat_text_v2.c's map).
+ * px is sat_frame, or (--vdp2 gpu, sat_vdp2.c) the items' dots made by the CPU alone: then the stand-ins go into
+ * sat_frame through sat_v2p_standins, which reads this picture from the GPU first. */
 void sat_text_frame(u32 *px, u32 pw, u32 ph, u32 pox)
 {
     const Slot *sl = g_used;
     int k, stand = 0, older = 0;
+    g_sp_n = 0, g_sp_rec = px && px != sat_frame;
     if (!px) g_used = NULL, g_cur_n = 0; /* a blank picture */
     if ((!sl && !sat_text_v2_n) || !px) return;
     k = sat_text_scale();
@@ -444,10 +455,40 @@ void sat_text_frame(u32 *px, u32 pw, u32 ph, u32 pox)
             }
         if (lit) show(px, pw, pox, t->x, t->y, t->w, t->h, t->tag, k, &stand, &older);
     }
+    if (g_sp_n) sat_v2p_standins(g_sp_pos, g_sp_col, g_sp_n);
     g_n_frames++, g_n_stand += stand, g_n_older += older;
     if (g_async > 0 && g_n_frames % 1000u == 0)
         port_log("clear text: %u pictures: %u images made (%u ahead of time), %u pictures with an original standing in, %u with an older colour\n",
                  g_n_frames, g_n_made, g_n_warm, g_n_stand, g_n_older);
+}
+
+static void span(u16 *xa, u16 *xb, int X0, int Y0, int w, int h)
+{
+    for (int y = Y0 < 0 ? 0 : Y0; y < Y0 + h; y++) {
+        if (xa[y] > (u16)(X0 < 0 ? 0 : X0)) xa[y] = (u16)(X0 < 0 ? 0 : X0);
+        if (xb[y] < (u16)(X0 + w)) xb[y] = (u16)(X0 + w);
+    }
+}
+
+/* --vdp2 gpu (sat_vdp2.c): per line of the picture the dots sat_text_frame reads, [xa, xb) (its items' boxes); their count */
+u32 sat_text_spans(u16 *xa, u16 *xb, u32 pw, u32 ph, u32 pox)
+{
+    const Slot *sl = g_used;
+    u32 d = 0;
+    for (u32 y = 0; y < ph; y++) xa[y] = (u16)pw, xb[y] = 0;
+    for (int i = 0; sl && i < sl->n; i++) {
+        const Item *t = &sl->it[i];
+        int X0 = t->x0 + (int)pox, Y0 = t->y0, w = t->w, h = t->y1 - t->y0 + 1;
+        if (!(X0 < 0 || Y0 < 0 || X0 + w > (int)pw || Y0 + h > (int)ph)) span(xa, xb, X0, Y0, w, h);
+    }
+    for (int i = 0; i < sat_text_v2_n; i++) {
+        const SatTextV2Item *t = &sat_text_v2_it[i];
+        if (!(t->x + t->w > (int)pw || t->y + t->h > (int)ph)) span(xa, xb, t->x, t->y, t->w, t->h);
+    }
+    for (u32 y = 0; y < ph; y++)
+        if (xb[y] > xa[y]) d += xb[y] - xa[y];
+        else xa[y] = xb[y] = 0;
+    return d;
 }
 
 void sat_text_held(const u32 *held)
@@ -482,6 +523,7 @@ int sat_text_option(const char *arg, const char *value)
 {
     if (!value) return 0;
     if (!strcmp(arg, "--clear-text-shot")) g_shot_k = atoi(value) < 0 ? 0 : atoi(value) > 12 ? 12 : atoi(value);
+    else if (!strcmp(arg, "--clear-text-stand")) g_stand_every = (u32)atoi(value);
     else if (!strcmp(arg, "--clear-text-log")) g_log = !strncmp(value, "hex", 3) ? 2 : !strcmp(value, "on"), g_log_from = strchr(value, '@') ? (u32)atoi(strchr(value, '@') + 1) : 0;
     else return 0;
     return 2;
@@ -517,7 +559,7 @@ void sat_text_v2_log(const SatTextCells *c, int tag, u64 key, int x, int y)
 void sat_text_png(const char *path, const u32 *px, u32 w, u32 h)
 {
     u32 k = (u32)g_shot_k, W = w * k, H = h * k, *big;
-    if (!k || px != sat_frame || !(big = (u32 *)malloc((size_t)W * H * 4u))) return;
+    if (!k || w != sat_frame_w || h != sat_frame_h || !(big = (u32 *)malloc((size_t)W * H * 4u))) return;
     for (u32 y = 0; y < H; y++)
         for (u32 x = 0; x < W; x++) big[y * W + x] = px[(y / k) * w + x / k];
     for (unsigned i = 0; i < g_cur_n; i++) {

@@ -7,6 +7,7 @@
 #include "sat.h"
 #include "sat_sys.h"
 #include "sat_vdp.h"
+#include "sat_gpu.h"
 #include "sat_part.h"
 
 u8 sat_v1_vram[0x80000], sat_v1_fb[2][0x40000], sat_v2_vram[0x80000], sat_v2_cram[0x1000];
@@ -28,9 +29,10 @@ static void put(u8 *m, u32 o, u32 size, u32 value)
 
 static u32 v1vram_r(u32 p, u32 s) { return get(sat_v1_vram, p - 0x05c00000u, s); }
 static void v1vram_w(u32 p, u32 s, u32 v) { put(sat_v1_vram, p - 0x05c00000u, s, v); }
-static u32 v1fb_r(u32 p, u32 s) { return get(sat_v1_fb[1 - g_fb_swapped], (p - 0x05c80000u) & 0x3ffffu, s); }
+static u32 v1fb_r(u32 p, u32 s) { sat_v1g_fb_touched(0); return get(sat_v1_fb[1 - g_fb_swapped], (p - 0x05c80000u) & 0x3ffffu, s); }
 static void v1fb_w(u32 p, u32 s, u32 v)
 {
+    sat_v1g_fb_touched(1);
     put(sat_v1_fb[1 - g_fb_swapped], (p - 0x05c80000u) & 0x3ffffu, s, v);
     sat_wide_cpu(sat_v1_fb[1 - g_fb_swapped], (p - 0x05c80000u) & 0x3ffffu, s, v); /* and its wide twin (sat_wide.c) */
     sat_inb_fb_written(sat_v1_fb[1 - g_fb_swapped]); /* its picture is no longer its list's alone (sat_inb.c) */
@@ -222,7 +224,6 @@ void sat_vdp_report(void)
 void sat_vblank_in(void)
 {
     g_vblank_flag = 1;
-    sat_sys_kit_work(1); /* the kit's own work at the blank: the machine's clock at its normal pace (sat_sys.c) */
     sat_perf_vblank();
     sat_sample();
     sat_vblank_counted();
@@ -232,7 +233,6 @@ void sat_vblank_in(void)
     sat_cd_frame();
     sat_part_frame();
     sat_scsp_frame();
-    sat_sys_kit_work(0);
     g_vblank_flag = 0;
     sat_scu_raise(0u); /* VBlank-in */
     sat_scu_raise(1u); /* VBlank-out */

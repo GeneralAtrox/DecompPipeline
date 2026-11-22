@@ -13,12 +13,11 @@
  * time they have at normal speed between two blanks; the game only gets them sooner. As fast as it goes: no wait, the
  * clock jumps to the blank instead.
  * A black loading screen runs without waiting (play runs with Display > Fast disc loads on, sat_black_frame): the game
- * gets the same blanks, sooner. A long still loading picture runs faster (sat_load_frame). */
+ * gets the same blanks, sooner. */
 #include <string.h>
 #include <windows.h>
 #include "sat.h"
 #include "sat_sys.h"
-#include "console.h"
 #include "work_count.h"
 #include "sat_cd.h"
 #include "sat_scsp.h"
@@ -26,6 +25,7 @@
 #include "sat_vdp.h"
 #include "host.h" /* port_menu_pick_poll: --menu-pick FRAME is the vertical blank here */
 #include "save_state.h"
+#include "session.h"
 
 enum { VIRTUAL_STEP_US = 1000, READ_STEP_US = 5 }; /* the virtual clock's step at each safe point (a poll for an interrupt) */
 enum { MIN_GAME_US = 5000 }; /* the real clock: the game's least time between one vertical blank's work and the next */
@@ -39,52 +39,35 @@ static int g_virtual;
 static LONGLONG g_vnow;
 static int g_in_service[14]; /* a source whose handler is running is not delivered again until it returns */
 static PortSpeedClock g_clk;   /* fast forward: the machine's clock against the real one */
-static u32 g_speed = 1u, g_eff = 1u, g_ff_vb; /* g_eff: the clock's speed since its last reading (fast forward's, or a sped loading blank's) */
+static u32 g_speed = 1u, g_ff_vb;
 static LONGLONG g_ff_at;
+static LONGLONG g_hold_until, g_hold_t0; /* a loading picture held until then (sat_sys_hold) */
+static void hold(void);
 
 u32 sat_vblank_count(void) { return g_vblanks; }
 
 static void next_deadline(void) { g_next.QuadPart += (LONGLONG)g_period_us * g_freq.QuadPart / 1000000; }
 
-enum { LOAD_FULL = 20, LOAD_SPEED = 12 }; /* a still loading picture's blanks: the first LOAD_FULL at their pace, then LOAD_SPEED x */
-static int g_load_fast; /* this blank is one of a still loading picture's sped blanks (sat_load_frame) */
-static int g_kit_work; /* the kit's own work at a blank (sat_vblank_in): never sped, so the game keeps its frame's time */
-
 /* the machine's time: the virtual clock's, else the computer's (fast forward's: port_speed_clock) */
 static LONGLONG clock_now(void)
 {
     LARGE_INTEGER now;
-    LONGLONG m;
-    u32 s, e;
+    u32 s;
     if (g_virtual) return g_vnow;
     QueryPerformanceCounter(&now);
     s = port_speed();
-    e = s == 1u && g_load_fast && !g_kit_work ? (u32)LOAD_SPEED : s;
-    m = port_speed_clock(&g_clk, now.QuadPart, g_eff); /* the time since the last reading went at the old speed */
-    g_eff = e;
-    if (s != g_speed) {
+    if (s != g_speed) { /* the time since the last reading went at the old speed */
+        LONGLONG m = port_speed_clock(&g_clk, now.QuadPart, g_speed);
         if (g_speed == 1u) g_ff_vb = g_vblanks, g_ff_at = m;
         else if (s == 1u && g_vblanks > g_ff_vb)
             port_log("speed: the machine's clock went %.2f ms a vertical blank while fast (%.2f at normal speed), %u blanks\n",
                      (double)(m - g_ff_at) * 1000.0 / (double)g_freq.QuadPart / (g_vblanks - g_ff_vb), 1000.0 / g_hz, g_vblanks - g_ff_vb);
         g_speed = s;
     }
-    if (g_load_fast && m > g_next.QuadPart) { /* a sped loading blank: the clock stops at the blank until it is delivered */
-        g_clk.ahead -= m - g_next.QuadPart;
-        m = g_next.QuadPart;
-    }
-    return m;
+    return port_speed_clock(&g_clk, now.QuadPart, s);
 }
 
 long long sat_sys_now(void) { return clock_now(); }
-/* sat_vdp.c sat_vblank_in: the kit's own work at a blank (the picture, the drive's frame, the sound) begins (1) or ends (0).
- * In a still loading picture's sped blanks the machine's clock runs LOAD_SPEED x only outside it: at that speed the kit's
- * couple of milliseconds would take most of the game's frame, and a drive that delivers by time would give it less. */
-void sat_sys_kit_work(int on)
-{
-    clock_now(); /* the time so far at the speed it went */
-    g_kit_work = on;
-}
 u32 sat_sys_speed(void) { return g_speed; }
 
 void sat_sys_init(void)
@@ -124,54 +107,6 @@ void sat_black_frame(int black)
     g_black_fast = black && sat_audio_silent() && !sat_cdda_playing();
     g_black_fast_n += (u32)g_black_fast;
 }
-
-/* The user (2026-11-17), of Dragon Force's NOW LOADING between the map and a battle (257 and 384 blanks, 4-6 s): "it should
- * be about 1 second long", not instant. The game takes one sector of DF.BIN or FIELD0.BIN a frame there, whatever the
- * drive's speed, and spins in its wait between them until the blank. While the game takes sectors of a quick data play
- * (sat_cd_loading) and its picture holds still from one blank to the next, the first LOAD_FULL blanks keep their pace,
- * then the machine's clock runs LOAD_SPEED times as fast as the real one (clock_now, as fast forward's; not in the kit's
- * own work at the blank, sat_sys_kit_work) and stops at each blank until it is delivered: the game runs the same blanks and sees at most a frame's time in each (its timer, the
- * drive), only sooner, and the sound made in them is not queued. A sped blank takes a LOAD_SPEED-th of a frame or its
- * work's real time (about 2.5 ms on build box A): 257 blanks about 0.9 s, 384 about 1.2 s. Only for a game with the option
- * "fast-loading-screens" on (fast_loading_screens), with Display > Fast disc loads as the black screens; never in a check
- * or a headless or fixed-clock run. A picture that moves (a game streaming while it plays) is never sped. */
-static int g_loading;
-static u32 g_load_from, g_load_fast_n, g_load_last;
-static LARGE_INTEGER g_load_t0;
-static double g_load_fast_ms; /* real time from the blank before a sped blank to the next blank */
-int sat_load_fast(void) { return g_load_fast; }
-/* the game's option (console.h PortOption "fast-loading-screens", Dragon Force's df_dialogue.c): 1 on; a game without it
- * never has its loading screens sped */
-static int fast_loading_screens(void)
-{
-    static int at = -2;
-    if (at == -2) at = port_option_find("fast-loading-screens");
-    return at >= 0 && port_option_at(at) == 1;
-}
-void sat_load_frame(int loading, int still)
-{
-    static LARGE_INTEGER prev;
-    LARGE_INTEGER now;
-    QueryPerformanceCounter(&now);
-    if (g_load_fast) g_load_fast_ms += (double)(now.QuadPart - prev.QuadPart) * 1000.0 / (double)g_freq.QuadPart;
-    prev = now;
-    if (g_loading && g_vblanks != g_load_last + 1u) g_loading = 0, g_load_fast = 0; /* the blanks jumped (a save state): not one load */
-    g_load_last = g_vblanks;
-    if (loading && !g_loading) {
-        g_load_from = g_vblanks, g_load_fast_n = 0, g_load_fast_ms = 0;
-        g_load_t0 = now;
-    }
-    if (!loading && g_loading)
-        port_log("loading: %u blanks while the game took a quick disc read (vertical blanks %u..%u) in %.0f ms; %u of them "
-                 "%dx sooner (a still picture), in %.0f ms\n", g_vblanks - g_load_from, g_load_from, g_vblanks,
-                 (double)(now.QuadPart - g_load_t0.QuadPart) * 1000.0 / (double)g_freq.QuadPart, g_load_fast_n, LOAD_SPEED,
-                 g_load_fast_ms),
-        sat_perf_span(g_load_fast_n, g_vblanks - g_load_from - g_load_fast_n, "loading: its blanks at full pace"),
-        sat_perf_span(0, g_load_fast_n, "loading: its sped blanks");
-    g_loading = loading;
-    g_load_fast = fast_loading_screens() && loading && still && g_vblanks - g_load_from >= LOAD_FULL && !g_black_fast && !sat_cdda_playing();
-    g_load_fast_n += (u32)g_load_fast;
-}
 int sat_sys_det(void) { return g_det; }
 void sat_sys_set_det(int on) { g_det = on; if (on) g_fast = 1; }
 
@@ -186,6 +121,21 @@ u32 sat_det_frt(u32 shift)
 }
 
 int sat_sys_virtual(void) { return g_virtual; }
+
+/* A real-clock run's recording keeps what the machine took from the clock (base/session_events.c, CLOCK): where each vertical
+ * blank came, as the safe points (sat_irq_poll calls, not an in-between frame's) since the last one (kind 1), the
+ * free-running timer's reads (2) and the raster's (3), each against the stream's last value. A replay of such a recording
+ * delivers each blank at its count instead of by its own clock, and gives the reads the recorded values, so a frame that
+ * did not wait for its blank (boot, a loading screen) gets it at the same place. Nothing is kept on the fixed clock or
+ * --det: those repeat by themselves, and their recordings stay as they were. */
+enum { CK_BLANK = 1, CK_FRT = 2, CK_RASTER = 3 };
+static u32 g_polls, g_kept_last[SESSION_CLOCK_KINDS];
+static int clock_kept(int kind) { return session_clock_replay(kind) || (!g_virtual && !g_det && !g_fast); }
+u32 sat_sys_kept(int kind, u32 v)
+{
+    if (!clock_kept(kind)) return v;
+    return g_kept_last[kind] = session_clock(kind, v, g_kept_last[kind]);
+}
 
 /* Time since start-up in units of 1/rate second (the free-running timer reads it). On the virtual clock each read is
  * itself a few microseconds of the machine's time, so a loop that waits on the timer ends. */
@@ -212,6 +162,7 @@ void sat_irq_poll(void)
     static const u8 vec[14] = {0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d};
     static const u8 lvl[14] = {15, 14, 13, 12, 11, 10, 9, 8, 8, 6, 6, 5, 3, 2};
     LONGLONG now;
+    if (g_hold_until) hold(); /* a loading picture's second (sat_sys_hold): its waits poll here as well as in sat_spin */
     if (g_det) {
         if (++g_det_polls >= DET_POLLS) {
             g_det_polls = 0;
@@ -224,9 +175,19 @@ void sat_irq_poll(void)
             sat_inb_poll(t.QuadPart, sat_net_next());
         }
     } else {
+        int due, counted = session_clock_replay(CK_BLANK);
+        u32 want = 0;
         if (g_virtual) g_vnow += (LONGLONG)VIRTUAL_STEP_US * g_freq.QuadPart / 1000000;
         now = clock_now();
-        if (now >= g_next.QuadPart) {
+        if (!port_extra_drawing()) g_polls++;
+        due = counted ? session_clock_peek(CK_BLANK, 0, 0, &want) && g_polls >= want : now >= g_next.QuadPart;
+        if (due) {
+            if (clock_kept(CK_BLANK)) session_clock(CK_BLANK, g_polls, 0);
+            g_polls = 0;
+            if (counted && now < g_next.QuadPart) { /* the recording's blank comes first: the clock goes to it */
+                if (g_virtual) g_vnow = g_next.QuadPart;
+                now = g_next.QuadPart;
+            }
             while (now >= g_next.QuadPart) next_deadline();
             sat_vblank_in();
             if (!g_virtual) { /* a picture that took the whole frame must not leave the game without time: the frame runs late instead */
@@ -234,7 +195,7 @@ void sat_irq_poll(void)
                 now = clock_now();
                 if (g_next.QuadPart < now + least) g_next.QuadPart = now + least;
             }
-        } else if (!g_virtual) {
+        } else if (!g_virtual && !counted) {
             sat_inb_poll(now, g_next.QuadPart); /* an in-between frame that is due (sat_inb.c) */
         }
     }
@@ -268,8 +229,41 @@ u32 sat_scanline(u32 total, u32 *along)
     into = clock_now() - start;
     if (into < 0) into = 0;
     if (into >= len) into = len - 1;
-    if (along) *along = (u32)((into * total * 256 / len) & 255);
-    return (u32)(into * total / len);
+    {
+        u32 at = sat_sys_kept(CK_RASTER, (u32)(into * total * 256 / len)); /* line * 256 + along, kept in a real-clock recording */
+        if (along) *along = at & 255u;
+        return at / 256u;
+    }
+}
+
+/* The user (2026-11-20), of Dragon Force's NOW LOADING: "1 second minimum, does not need to be less". With the drive
+ * answering at once (sat_cd.c's instant drive, a game's option fast-loading-screens) a load that took 4-6 s ends in a
+ * few blanks; a big read whose picture is not black is then held on the screen until a second has passed since its play
+ * began. The machine does not see the hold: its clock is moved back by the time held, so no blank, timer or tick is
+ * added and a run's blanks are the same with or without it. On the real clock with a window only. */
+long long sat_sys_qpc(void)
+{
+    LARGE_INTEGER q;
+    QueryPerformanceCounter(&q);
+    return q.QuadPart;
+}
+long long sat_sys_qpf(void) { return g_freq.QuadPart; }
+void sat_sys_hold(long long began, unsigned ms)
+{
+    if (g_virtual || g_det || g_fast || sat_video_headless()) return; /* not g_black: the game may blank the picture as the read ends */
+    g_hold_t0 = began, g_hold_until = began + (LONGLONG)ms * g_freq.QuadPart / 1000;
+}
+static void hold(void)
+{
+    LONGLONG a = sat_sys_qpc(), b;
+    if (a < g_hold_until) {
+        pace_wait_us((u64)((g_hold_until - a) * 1000000 / g_freq.QuadPart));
+        b = sat_sys_qpc();
+        g_clk.ahead -= b - a; /* the machine's clock does not move while it is held */
+        port_log("loading: the picture held %.0f ms at vertical blank %u, %.0f ms after the read began\n",
+                 (double)(b - a) * 1000.0 / (double)g_freq.QuadPart, g_vblanks, (double)(b - g_hold_t0) * 1000.0 / (double)g_freq.QuadPart);
+    }
+    g_hold_until = 0;
 }
 
 void sat_spin(void)
@@ -281,12 +275,14 @@ void sat_spin(void)
     } else if (g_virtual) {
         if (g_vnow < g_next.QuadPart) g_vnow = g_next.QuadPart; /* no waiting: the time is simply later */
     } else if (!g_fast && !g_black_fast) {
-        LONGLONG until = g_next.QuadPart, due = sat_inb_due(); /* wakes for an in-between frame that is due first */
+        LONGLONG until, due;
+        if (g_hold_until) hold(); /* a loading picture's second (sat_sys_hold) */
+        until = g_next.QuadPart, due = sat_inb_due(); /* wakes for an in-between frame that is due first */
         if (due && due < until) until = due;
         sat_perf_wait_begin();
         now.QuadPart = clock_now(); /* the machine's: fast forward waits a speed's part of it on the real clock */
         if (now.QuadPart < until && g_speed == PORT_SPEED_FREE) g_clk.ahead += until - now.QuadPart; /* as fast as it goes: no wait */
-        else if (now.QuadPart < until) pace_wait_us((u64)((until - now.QuadPart) * 1000000 / g_freq.QuadPart / g_eff)); /* g_eff: a sped loading blank's too */
+        else if (now.QuadPart < until) pace_wait_us((u64)((until - now.QuadPart) * 1000000 / g_freq.QuadPart / g_speed));
         sat_perf_wait_end();
     } else {
         g_next.QuadPart = clock_now();

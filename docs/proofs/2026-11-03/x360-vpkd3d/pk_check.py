@@ -1,13 +1,13 @@
-r"""Cross-check: the translator's xv_vpkd3d (vmx_unpack.py) against the oracle's TcVmxFloat.vpkd3d, on build box A. Bounded.
+r"""Cross-check: the translator's xv_vpkd3d (vmx_unpack.py) against the oracle's TcVmxFloat.vpkd3d, on MAGNUS. Bounded.
 Run from a DP checkout with DECOMP_PROJECT set: py -3.12 docs\proofs\2026-11-03\x360-vpkd3d\pk_check.py; PK_MUTATE=tie, trunc or lane
-plants a known error. Writes only into its own folder; K and JDK are build box A's paths.
+plants a known error. Writes only into its own folder; K and JDK are MAGNUS's paths.
 
 Nearest existing: tools/vabi_state.py - it checks vector register dataflow, not a helper's values against the oracle's executor.
 """
 import os, pathlib, subprocess, sys
-K = pathlib.Path(r"<projects>\DecompPipeline\.work\th-kit")
+K = pathlib.Path(r"C:\Projects\DecompPipeline\.work\th-kit")
 W = pathlib.Path(__file__).resolve().parent
-JDK = pathlib.Path(r"<tools>\dp\jdk-21.0.12.1+1\bin")
+JDK = pathlib.Path(r"C:\Tools\dp\jdk-21.0.12.1+1\bin")
 sys.path[:0] = [str(K), str(K / "targets/xbox360_ppc/translator")]
 from core import check as core_check, paths  # noqa: E402
 from xenontranslate import vmx  # noqa: E402

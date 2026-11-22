@@ -51,4 +51,21 @@ void op_gb(u32 op);
 void op_gc(u32 op);
 void op_ge(u32 op);
 
+/* The translated blocks of a game's sound driver (tools/m68k_translate.py, compiled with the game): each runs from its pc
+ * while its code in sound RAM is the code it was made from (else it returns 0 and runs nothing), and returns 1 with the
+ * 68000 where the interpreter would be. Entries are sorted by pc; several may share one (different code at that pc). */
+typedef struct {
+    u32 pc;
+    int (*fn)(void);
+} M68kNativeEntry;
+typedef struct {
+    u32 n;
+    const M68kNativeEntry *e;
+} M68kNative;
+extern const M68kNative sat_m68k_native;
+void m68k_exec(u32 op);           /* one instruction by the interpreter, its opcode already fetched */
+extern u32 m68k_rs, m68k_rc;      /* the run's start clock and its clocks (a block stops where the run loop would) */
+extern u32 m68k_blk_lo, m68k_blk_len; /* the running block's code, and whether a write hit it */
+extern int m68k_hit;
+
 #endif

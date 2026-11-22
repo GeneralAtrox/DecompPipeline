@@ -18,6 +18,7 @@ static u32 g_ticks, g_reload, g_shift;
 void port_log(const char *fmt, ...) { (void)fmt; }
 void sat_map(u32 lo, u32 hi, const char *name, SatRead rd, SatWrite wr) { (void)lo, (void)hi, (void)name, (void)rd, (void)wr; }
 u32 sat_vblank_count(void) { return 0; }
+u32 session_clock(int kind, u32 v, u32 nominal) { (void)kind, (void)nominal; return v; }
 u32 sat_sys_hz(void) { return 60; }
 long long sat_sys_now(void) { return 0; }
 int sat_sys_fast(void) { return 1; }

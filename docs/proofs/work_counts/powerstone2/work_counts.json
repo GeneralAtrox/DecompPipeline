@@ -2,7 +2,7 @@
  "game": "powerstone2",
  "args": [
   "--disc",
-  "<projects>/DreamCast/PowerStone2/Power Stone 2 (Europe)/Power Stone 2 (Europe)/Power Stone 2 (Europe).cue",
+  "C:/Projects/DreamCast/PowerStone2/Power Stone 2 (Europe)/Power Stone 2 (Europe)/Power Stone 2 (Europe).cue",
   "--fixed-clock",
   "1",
   "--headless",

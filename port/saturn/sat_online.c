@@ -14,7 +14,7 @@
  *             in a fight, on a line of their own (show "notice"). A host that turned away a player with another version
  *             of the game says so in its status line only (the joiner's copy writes the same cells then: its own words).
  *   Leaving   This player holding the buttons of game.json netplay "leave" (A+B+C+START in Robo Pit, the game's own soft
- *             reset, for 1 s) anywhere, a fight too, or the host's STOP HOSTING: the other copy is told (M_LEAVE) and this
+ *             reset, for 1 s) anywhere, a fight too, or the host's STOP HOSTING: the other copy is told (np_leave) and this
  *             one goes back to its own game's menu saying YOU LEFT THE GAME (HOSTING STOPPED). The hub is the host's pad's
  *             on both copies, so player 2's way out is the buttons. A joiner told the host left goes back the same way (THE HOST LEFT THE GAME); a host told player 2
  *             left keeps hosting (PLAYER 2 LEFT). The game's own reset runs on both copies alike (the pads are shared).
@@ -109,26 +109,18 @@ void sat_online_hub(u32 x, u32 y, int on) { (void)x, (void)y, (void)on; }
 void sat_online_call(u32 fn) { (void)fn; }
 #endif
 
-/* this copy's game ends: the link closes once what was sent has gone, then the game again on its own, saying why */
-static void end_match(const char *note, const char *why) /* lock held; does not return */
+/* this player leaves: the other copy is told and has it (np_leave), then this one goes back to its own game, saying why */
+static void leave(const char *how)
 {
-    net_udp_unlock();
-    net_udp_finish(2000);
-    sat_game_lobby_back(note);
-    port_exit(why, 0);
+    game_log_line("online: %s: %s leaves the game%s", how, sat_net.host ? "the host" : "player 2", sat_net.host && g_port2 ? "; player 2 is told" : "");
+    np_leave(sat_net.s, 2000);
+    sat_game_lobby_back(sat_net.host && !strcmp(how, "STOP HOSTING") ? "stopped" : "left");
+    port_exit(sat_net.host ? "online: hosting stopped" : "online: player 2 left", 0);
     for (;;) pace_wait_us(1000000); /* another thread is ending the run */
 }
 
-/* this player leaves (lock held): the other copy is told, then this one ends */
-static void leave(const char *how)
-{
-    u8 m = M_LEAVE;
-    game_log_line("online: %s: %s leaves the game%s", how, sat_net.host ? "the host" : "player 2", sat_net.host && g_port2 ? "; player 2 is told" : "");
-    net_udp_send(1, &m, 1);
-    end_match(sat_net.host && !strcmp(how, "STOP HOSTING") ? "stopped" : "left", sat_net.host ? "online: hosting stopped" : "online: player 2 left");
-}
-
-/* sat_net.c, lock held: at each frame with this player's pad, and after each wait for the other copy (SAT_NET_NO_PAD) */
+/* sat_net.c: at each frame, this player's pad. A goodbye from the other copy, a player gone and a caller turned away come
+ * through the framework (sat_net.c's np_tick and event) */
 void sat_online_watch(u32 f, u32 pad)
 {
 #ifdef SAT_NET_LEAVE
@@ -138,21 +130,8 @@ void sat_online_watch(u32 f, u32 pad)
         leave("the leave buttons");
     }
 #else
-    (void)pad;
+    (void)f, (void)pad;
 #endif
-    if (sat_net.host && pad != SAT_NET_NO_PAD) { /* a caller with another version turned away (the link listens on) */
-        static u32 refused;
-        u32 r = net_udp_stats()->refused;
-        if (r > refused) game_log_line("netplay: frame %u: a caller with another version of the game was turned away", f), sat_online_refused();
-        refused = r;
-    }
-    if (!sat_net.left) return;
-    if (!sat_net.host) {
-        game_log_line("netplay: frame %u: the host left the game", f);
-        end_match("they-left", "netplay: the host left the game");
-    }
-    game_log_line("netplay: frame %u: player 2 said goodbye; port 2 is empty from here, and the game stays hosted", f);
-    sat_net.left = 0, sat_net.j0 = 0, sat_net.ready_from = 0;
 }
 
 /* the hub's line under its items was chosen (sat_menus.c): STOP HOSTING on the host's copy */
@@ -162,7 +141,6 @@ void sat_online_choose(void)
         game_log_line("online: HOSTED GAME: the host's line; nothing on player 2's copy");
         return;
     }
-    net_udp_lock();
     leave("STOP HOSTING");
 }
 

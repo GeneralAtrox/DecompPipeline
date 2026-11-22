@@ -37,6 +37,8 @@ int sat_wide_fb_ox(const u8 *fb) { (void)fb; return 0; }
 void sat_wide_back(u8 *guest) { (void)guest; }
 void sat_panel_mark(u32 pmod, u32 colr) { (void)pmod, (void)colr; }
 void port_exit(const char *why, int code) { (void)why, (void)code; }
+void sat_v2p_standins(const u32 *pos, const u32 *col, u32 n) { (void)pos, (void)col, (void)n; } /* sat_v2p.c: the GPU's (not here) */
+
 int port_option(const char *id) { return strcmp(id, "clear-text") ? -1 : g_opt; }
 int sat_video_headless(void) { return 0; }
 int host_fixed_clock(void) { return 0; }

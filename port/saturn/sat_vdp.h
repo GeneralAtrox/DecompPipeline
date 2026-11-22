@@ -11,6 +11,11 @@ extern u8 sat_v1_reg[0x20], sat_v2_reg[0x200];
 #define SAT_MAX_H 256
 
 extern u32 sat_frame[SAT_MAX_W * SAT_MAX_H]; /* the composed picture, 0x00RRGGBB (sat_vdp2.c) */
+int sat_frame_now(void); /* sat_v2p.c: --vdp2 gpu may leave sat_frame the last picture's (a blank late); this one's from now (1 whole) */
+int sat_frame_now_for(int why); /* the same, counted for the log by who asks: 4 black or loading (sat_video.c), 6 others */
+void sat_v2p_standins(const u32 *pos, const u32 *col, u32 n); /* sat_text.c: Clearer text's stand-ins, over this picture (read now) */
+int sat_v2p_text_cpu(void); /* sat_frame is this picture with Clearer text's stand-ins: it is shown as the CPU's */
+void sat_v2_part_report(void); /* sat_vdp2.c: the log's lines on Clearer text's dots made by the CPU */
 extern u32 sat_frame_w, sat_frame_h;
 
 void sat_v1_draw(void);         /* VDP1: run the command list in VRAM into the drawing framebuffer (sat_vdp1.c) */

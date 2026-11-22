@@ -33,7 +33,7 @@ PLANTS = {
     "the staircase kept on the grid": ("sat_text_a3.c", "zig[i] = sg[i * 5 + 4] == 1 &&", "zig[i] = 0 &&"),
     "the option ignored": ("sat_text.c", 'port_option("clear-text") == 1', 'port_option("clear-text") >= 0'),
     "the image made on the frame that shows it": ("sat_text.c", "    if (!async()) {\n        SatTextItem", "    if (1) {\n        SatTextItem"),
-    "nothing standing in": ("sat_text.c", "if (g_on[y * w + x]) px[", "if (0) px["),
+    "nothing standing in": ("sat_text.c", "px[p] = sat_text_with[p];", "(void)p;"),
     "a plane's lettering left in the shown picture": ("sat_vdp2.c", "sat_text_v2_layer[id] == (u8)n) {", "sat_text_v2_layer[id] == (u8)n && 0) {"),
     "the planes taken apart with the option off": ("sat_text_v2.c", "if (!SAT_G(text_cells) || !sat_text_wanted() ||", "if (!SAT_G(text_cells) ||"),
     "a cell's flip ignored": ("sat_text_v2.c", "nm->hf ? cs - 1u - x : x", "x"),

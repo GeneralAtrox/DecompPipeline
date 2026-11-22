@@ -1,4 +1,4 @@
-/* The session recording's sixth section, EVENTS (session.c's file comment): what a game takes from the window beside its
+/* The session recording's sixth section, EVENTS (session.c's file comment), and its seventh, CLOCK (below): what a game takes from the window beside its
  * pads, at the tick's pad read (input.c events_read; native_game.h): the text typed into the game's own field, the mouse
  * given straight to the game (PG_MOUSE_POINTER, PG_MOUSE_LOOK) and the picks of the game's own menu commands.
  *   Each entry: u32 pad read, u8 kind, u8 length, then the payload: TEXT the UTF-8 bytes (a longer tick's text is two
@@ -110,7 +110,8 @@ int session_events_any(void) { return g_rec.n != 0; }
 
 int session_events_write(FILE *f)
 {
-    return !g_rec.n || (fwrite(&g_rec.n, 4, 1, f) == 1 && fwrite(g_rec.p, g_rec.n, 1, f) == 1);
+    if (!g_rec.n) return !session_clock_any() || fwrite(&g_rec.n, 4, 1, f) == 1; /* empty: written only before CLOCK */
+    return fwrite(&g_rec.n, 4, 1, f) == 1 && fwrite(g_rec.p, g_rec.n, 1, f) == 1;
 }
 
 int session_events_load(FILE *f)
@@ -118,8 +119,104 @@ int session_events_load(FILE *f)
     u32 n = 0;
     if (fread(&n, 4, 1, f) != 1) return 1; /* none: a recording from before the section, or without events */
     if (n > MAX_BYTES || (g_play.p = (u8 *)malloc(n + 1u)) == NULL || (n && fread(g_play.p, n, 1, f) != 1)) return 0;
-    g_play.n = n, g_play.at = 0, g_has = 1;
-    port_log("session: replay uses text/mouse events (%u bytes): the window's text, mouse and menu picks are ignored\n", n);
+    g_play.n = n, g_play.at = 0, g_has = n != 0; /* an empty one comes before CLOCK */
+    if (n) port_log("session: replay uses text/mouse events (%u bytes): the window's text, mouse and menu picks are ignored\n", n);
+    return 1;
+}
+
+/* ---- the seventh section, CLOCK ----
+ * What a console's machine takes from the real clock, which a fixed-clock run makes from its own count instead, in streams
+ * by kind (SESSION_CLOCK_KINDS), each in the order the machine takes them. The Saturn's (sat_sys.c, sat_scsp.c, sat_cd.c):
+ * 0 a blank's samples of sound (its 68000 runs that many samples' clocks, so blanks of black screen that come without
+ * waiting, or a late frame, move the sound driver on less or more) and its CD audio's sectors; 1 where each vertical blank
+ * came (the safe points since the last: a frame that did not wait got it wherever the clock ran out); 2 the free-running
+ * timer's reads; 3 the raster position's; 4 the native movie player's blanks (sat_movie.c). Each value is kept as a zigzag varint of its difference from the nominal value the
+ * caller names, the same in a run and its replay (the fixed clock's, or the stream's last value): mostly a byte. A run that
+ * kept nothing past kind 0's nominal values (a fixed-clock run) writes the file it always did; otherwise the fifth and sixth
+ * sections are written too, empty if need be, then this one (u32 length, u32 kinds, then each kind's u32 length and bytes), and the
+ * header says mark=clock1. A replay of a file with it gives the recorded values until a stream runs out
+ * (session_clock_replay), on either clock, and keeps them in its own recording; a file without it (older, or fixed-clock)
+ * gives the run's own. Nearest existing: session_mix_ahead (session.c), a note in the saves section per blank of sound mixed
+ * ahead, 48 bytes and read in order with the saves; these come every blank and many times in a frame. */
+static Buf g_crec[SESSION_CLOCK_KINDS], g_cplay[SESSION_CLOCK_KINDS];
+static int g_clive, g_chas;
+
+int session_clock_replay(int kind) { return g_chas && session_replaying() && kind >= 0 && kind < SESSION_CLOCK_KINDS && g_cplay[kind].at < g_cplay[kind].n; }
+
+/* the replay's next value of a stream, from its position at; at moved past it */
+static u32 clock_next(const Buf *b, u32 *at, u32 nominal)
+{
+    u32 z = 0, shift = 0;
+    while (*at < b->n && shift < 35u) {
+        u8 c = b->p[(*at)++];
+        z |= (u32)(c & 0x7fu) << shift;
+        shift += 7u;
+        if (!(c & 0x80u)) break;
+    }
+    return nominal + ((z >> 1) ^ (0u - (z & 1u)));
+}
+
+int session_clock_peek(int kind, u32 nth, u32 nominal, u32 *v)
+{
+    u32 at;
+    if (port_extra_drawing() || !session_clock_replay(kind)) return 0;
+    at = g_cplay[kind].at;
+    for (u32 i = 0; i <= nth; i++) {
+        if (at >= g_cplay[kind].n) return 0;
+        *v = clock_next(&g_cplay[kind], &at, nominal);
+    }
+    return 1;
+}
+
+u32 session_clock(int kind, u32 v, u32 nominal)
+{
+    u32 d, z, n = 0;
+    u8 b[5];
+    if (port_extra_drawing() || kind < 0 || kind >= SESSION_CLOCK_KINDS) return v;
+    if (session_clock_replay(kind)) v = clock_next(&g_cplay[kind], &g_cplay[kind].at, nominal);
+    d = v - nominal, z = (d << 1) ^ (0u - (d >> 31));
+    do {
+        b[n++] = (u8)((z & 0x7fu) | (z > 0x7fu ? 0x80u : 0u));
+        z >>= 7;
+    } while (z);
+    if ((d || kind) && !g_clive) g_clive = 1, session_mark("clock1");
+    session_put(&g_crec[kind], b, n);
+    return v;
+}
+
+int session_clock_any(void) { return g_clive; }
+
+int session_clock_write(FILE *f)
+{
+    u32 total = 4, kinds = SESSION_CLOCK_KINDS;
+    int ok = 1;
+    if (!g_clive) return 1;
+    for (int k = 0; k < SESSION_CLOCK_KINDS; k++) total += 4u + g_crec[k].n;
+    ok = fwrite(&total, 4, 1, f) == 1 && fwrite(&kinds, 4, 1, f) == 1;
+    for (int k = 0; k < SESSION_CLOCK_KINDS && ok; k++)
+        ok = fwrite(&g_crec[k].n, 4, 1, f) == 1 && (!g_crec[k].n || fwrite(g_crec[k].p, g_crec[k].n, 1, f) == 1);
+    return ok;
+}
+
+int session_clock_load(FILE *f)
+{
+    u32 total = 0, at = 4, kinds = 0;
+    u8 *p = NULL;
+    if (fread(&total, 4, 1, f) != 1) return 1; /* none: a fixed-clock recording, or one from before the section */
+    if (total < 4u || total > MAX_BYTES || (p = (u8 *)malloc(total + 1u)) == NULL || fread(p, total, 1, f) != 1) return 0;
+    memcpy(&kinds, p, 4); /* a later kit's further kinds are left */
+    for (u32 k = 0; k < kinds && k < SESSION_CLOCK_KINDS && at + 4u <= total; k++) {
+        u32 n;
+        memcpy(&n, p + at, 4);
+        at += 4u;
+        if (n > total - at) return 0;
+        g_cplay[k].p = p + at, g_cplay[k].n = n, g_cplay[k].at = 0;
+        at += n;
+        g_chas |= n != 0;
+    }
+    port_log("session: replay takes what the recorded run took from the real clock: %u, %u, %u, %u and %u bytes (sound and CD audio a blank, "
+             "where each blank came, the free-running timer, the raster, the movie player's blanks)\n", g_cplay[0].n, g_cplay[1].n, g_cplay[2].n,
+             g_cplay[3].n, g_cplay[4].n);
     return 1;
 }
 

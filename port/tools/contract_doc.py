@@ -291,6 +291,10 @@ SATURN_KEYS = {
                   "goes to the wave device and, with `--wav FILE`, to a WAV file. `sound_clear` and `sound_stream` "
                   "are then unused. Emulated hardware: for bring-up and as the answer key for a native sound "
                   "driver, not the play path to keep (RUNTIME_TARGET.md)"),
+    "sound_thread": ("With `sound_cpu`: absent or `true`, each frame's sound (the 68000 and the SCSP) runs on a worker "
+                     "thread beside the game's next tick, the same as in step: the SH-2 side waits for it wherever it "
+                     "reaches sound RAM, the SCSP's registers, SNDON/SNDOFF or a save state (`sat_scsp.c`). `false`: "
+                     "in step on the game's thread, the answer key. Env `DP_SOUND_THREAD=0` or `1` overrides it for a run"),
     "sound_clear": "Sound-RAM mailbox bytes the missing 68K driver would clear",
     "sound_stream": ("The driver's stream-progress report: `start_addr`, `start_cmd`, `status_addr`, "
                      "`status_count`, `status_step`, `block`, `rate`"),
@@ -330,6 +334,8 @@ SATURN_KEYS = {
               "(`tools/gen_saturn_menus.py` `menus_h`)"),
     "menu_panel": ('Optional: `{"pmod", "color"}`, the menus\' half-transparent panel drawn by the presenter '
                    "(`sat_panel.c`, `--menu-panel`)"),
+    "vdp2": ('Optional: `"gpu"` or `"soft"` (the default), where VDP2\'s planes are composed by default '
+             "(`sat_v2p.c`, `--vdp2 gpu|soft|check`); `\"gpu\"` only once the game's check and shot proofs pass"),
     "part_choice": ('Optional: a model part the player picks (`sat_part.c`, `--part-choice`): `{"title", "object", '
                     '"pdata", "points", "polygons", "drop_points", "max_points", "original", "choices": [[value, '
                     "label, edits], ...]}` (`tools/gen_saturn_heads.py` `part_choice_h`)"),

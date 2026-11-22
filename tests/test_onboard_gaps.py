@@ -458,7 +458,7 @@ class Resume(Tmp):
     def test_flags_not_given_are_not_passed_to_the_remote_run(self):
         self.assertTrue(hasattr(onboard, "remote_args"))
         d = self.tmp()
-        a = types.SimpleNamespace(host="Build box A", remote_dp="D:/dp", remote_project="D:/p", disc=None, inputs=None,
+        a = types.SimpleNamespace(host="magnus", remote_dp="D:/dp", remote_project="D:/p", disc=None, inputs=None,
                                   only="boot", seconds=100, late_seconds=None, changed=None, here=False, dry_run=False)
         ctx = onboard.Ctx(a, d, "saturn", "G")
         import onboard_remote as R

@@ -1,6 +1,6 @@
 # Original Xbox symbol sets: where to find which versions
 
-A lookup table of the 5 original Xbox development symbol sets we hold (PDB, MAP and debug executable sets: Halo three times, Gauntlet Dark Legacy, Kelly Slater's Pro Surfer), so you can find the sets that match your game's XDK build and middleware, and that hold the data you need. Made with `targets/gamecube_ppc/tools/symbol_inventory.py --console xbox` (readers in `tools/symset_xbox.py`, table writer in `tools/symset_consoles.py`) on 2026-11-19.
+A lookup table of the 5 original Xbox development symbol sets we hold (PDB, MAP and debug executable sets: Halo three times, Gauntlet Dark Legacy, Kelly Slater's Pro Surfer), so you can find the sets that match your game's XDK build and middleware, and that hold the data you need. Made with `targets/gamecube_ppc/tools/symbol_inventory.py --console xbox` (readers in `tools/symset_xbox.py`, table writer in `tools/symset_consoles.py`) on 2026-11-19. Below the table is an **Our ports** section: the retail build of every Xbox game we port, with where each fact came from.
 
 **What this is made from.** Only facts read from the contents of the files: the library version records in each XBE header, the PDB and MAP contents, PE (Rich) header tool builds, library and object names, symbol counts, and middleware strings. Nothing is taken from file names except the set's own name. A field that could not be read says "not known" or "n/r". **It contains no symbol files, no name lists and no game code, and nothing from an XBE certificate except the title ID and version** (the signing and LAN keys are never read). The same facts are published as `XBOX_SYMBOL_SETS.csv` and `XBOX_SYMBOL_SETS.json` (stable field names, one row per set).
 
@@ -82,3 +82,21 @@ Notes on single sets, read from the files:
 | nvl_xbox lib | KellySlaterProSurfer_beta_2002-07-14_PDB |
 | zlib | GauntletDarkLegacy_2002-03-25_PDB; Halo_2001-01-14_PDB; Halo_2001-09-25_MAP; Halo_2276_2001-10-12_debug_executables |
 <!-- /indexes -->
+
+## Our ports
+
+<!-- ports -->
+Retail builds of the games we port (paths are under `C:/Projects/Phangrade`). **Source** names where each fact was read: a project's own docs, or a header or string read of the game's executable on our disk. "n.r." means not recorded anywhere we looked; no value is guessed. Nothing here is copied from a disc: only version numbers, build dates and library names.
+
+| Game | Retail build | SDK build | Compiler | Middleware | Source |
+|---|---|---|---|---|---|
+| Deathrow | Europe disc; XBE linked 2002-09-08, debug path name `BlitzFinal.exe` | XDK 4721 (XAPILIB, D3DX8, XGRAPHC, DSOUND, XNETS, LIBCMT, D3D8LTCG, WMVDEC, XBOXKRNL) | n.r. (`d3d8ltcg.lib` is the link-time-code-generation build of Direct3D) | WMV and WMA decoders from the XDK; no third-party name found | `Integrations/Xbox/Deathrow/docs/GHIDRA_TOOLING.md` (the XBE links XDK 4721); XBE header read of `Integrations/Xbox/Deathrow/artifacts/europe/files/default.xbe` |
+| NHL Hitz 2003 | Europe disc; title ID 4D57000B, XBE linked 2002-07-31 | XDK 4531 (XAPILIB, D3D8, D3DX8, XGRAPHC, DSOUND, XBOXKRNL, LIBCMT) | n.r. | WMADEC and a DOLBY section; no third-party name found | XBE header read of `Integrations/Xbox/NHL Hitz 2003/artifacts/europe/files/default.xbe`; `Integrations/Xbox/LOCATIONS.md` |
+| Phantom Crash | Europe disc; title ID 504C0001, version 4, XBE linked 2002-10-16, release build with no PDB | XDK 4721 (XAPILIB, D3D8, D3DX8, XGRAPHC, DSOUND, XBOXKRNL, LIBCMT) | n.r. | CRI ADX and Sofdec for Xbox (ADXT 8.11, MWSFD 2.16, SFD 1.802, built July 2002), IJG libjpeg, libpng, zlib, a DOLBY section | `Integrations/Xbox/PhantomCrash/docs/EUROPE_BASELINE.md`; XBE header read of its `default.xbe` |
+| MechAssault | `MechAssault.xiso.iso`; XBE linked 2002-10-13, title ID 4D530017; region and version n.r. | XDK 4831 (XBOXKRNL, XAPILIB, XONLINES, LIBCMT, XVOICE, D3D8, D3DX8, XGRAPHC, DSOUND, LIBCPMT) | n.r. | Bink (RAD Game Tools 1994-2002 string), WMADEC | XBE read from inside `Integrations/Xbox/MechAssault/MechAssault.xiso.iso`; `Integrations/Xbox/LOCATIONS.md` |
+| Jet Set Radio Future | USA, title ID 5345000A, XBE linked 2002-01-28 | XDK 4134 (XAPILIB, D3D8, DSOUND, LIBCMT, LIBCPMT, XGRAPHC, XBOXKRNL) | n.r. | CRI ADX (ADXT/XB 7.49, built Dec 10 2001), a DOLBY section | XBE header read of the `default.xbe` in `Research/Xbox/JSRFRecomp-windows-x64-2026.10.26.2/data/discs/`; `Integrations/Xbox/LOCATIONS.md` |
+| Halo CE (OpenCE) | USA Rev 2, build 01.10.12.2276 | XAPILIB 3911, D3D8 3925, DSOUND 3936 | Rich header: compiler build 9254, linker 7.00, MASM 6.15.8803 (from the matching debug `.exe` in the 2001-09-25 set above) | Bink, zlib 1.1.3 (in the table above) | `Integrations/Xbox/LOCATIONS.md`; this document's Halo rows |
+
+No Xbox game's compiler version is written in a retail XBE; only a PE `.exe` with a Rich header (the Halo debug builds) gives one. What would give it for the others: the runtime library's object strings inside `.text`.
+
+<!-- /ports -->

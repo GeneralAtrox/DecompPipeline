@@ -16,6 +16,8 @@ extern M68k m68k;
 void m68k_reset(void);          /* SSP and PC from the first two long words of the bus */
 u32 m68k_run(u32 cycles);       /* runs at least `cycles` clocks (the last instruction may overrun); returns the clocks used */
 void m68k_set_ipl(int level);   /* the interrupt priority lines, 0..7 */
+void m68k_report(void);         /* at exit: the idle skip's clocks; the recorder's files (env DP_M68K_PCS) */
+extern u8 sat_sound_ram_bytes[0x80000];
 
 /* the bus, in sat_scsp.c: size 1, 2 or 4 bytes, big-endian */
 u32 sat_snd_rd(u32 addr, int size);

@@ -337,7 +337,7 @@ class Table(Base):
         onboard_remote.run = lambda host, dp, project, args, seconds: seen.setdefault("args", args) and {
             "error": "stop", "missing": [], "supply": ""}
         try:
-            a = types.SimpleNamespace(host="Build box A", remote_dp=None, remote_project="C:/p", disc=None,
+            a = types.SimpleNamespace(host="magnus", remote_dp=None, remote_project="C:/p", disc=None,
                                       inputs="C:/ws", only=None, seconds=100, late_seconds=0)
             onboard.remote_batch(self.ctx(), a, ["disc"], {})
         finally:

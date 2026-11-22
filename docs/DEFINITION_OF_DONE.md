@@ -138,8 +138,8 @@ percentile, worst, in milliseconds) and `play verdict: pass|fail|none make_ms p9
 bar 1) loading S shown K late machine M`, read from the launcher's data folder for the console's reference game. Shown-frame spacing
 (`frame_ms`) is not a check: under the 144 cap it can't go below 6.94 ms. A log from before the bar has no figures and
 reads unmeasured. Only sessions from the user's laptop (spec label `thresholds.runtime.machine`; its computer name, named on the
-verdict line, is DP_TARGET_MACHINE or machines.local.json `target_machine`) pass or fail the gate. Build box A and build box B sessions compare builds side by side and leave the checks
-unmeasured, never failed: "Build box A might not be able to do it and that is OK" (the user, 2026-11-05). Only sessions at 2560x1600 with 600 or
+verdict line, is DP_TARGET_MACHINE or machines.local.json `target_machine`) pass or fail the gate. MAGNUS and laptop2 sessions compare builds side by side and leave the checks
+unmeasured, never failed: "Magnus might not be able to do it and that is OK" (the user, 2026-11-05). Only sessions at 2560x1600 with 600 or
 more frames count, and the worst session of the logs kept is the number. A layer in the `RUNTIME_TARGET.md` table is open unless
 its status starts "Replaced", "Switched" or "Native"; a console with no port kit reads unmeasured.
 

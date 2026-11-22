@@ -268,15 +268,15 @@ class Remote(Base):
         gdi(far)
         os.environ["ONBOARD_SSH"] = json.dumps([sys.executable, "-I", "-"])
         try:
-            base = ("--project", self.d / "here", "--console", "dreamcast", "--host", "Build box B", "--remote-project",
+            base = ("--project", self.d / "here", "--console", "dreamcast", "--host", "laptop2", "--remote-project",
                     far, "--remote-dp", TOOL)
             rc, out = run(*base, "--only", "disc")
             self.assertEqual(rc, 0, out)
             v = verdicts(self.d / "here")
             self.assertEqual((v["project"]["status"], v["disc"]["status"], v["disc"]["machine"]),
-                             ("ok", "ok", "Build box B"))
+                             ("ok", "ok", "laptop2"))
             self.assertEqual(verdicts(far)["disc"]["numbers"]["title"], "TESTGAME")  # written there, copied here
-            rc, _ = run(*base[:2], "--host", "Build box B", "--remote-project", far, "--remote-dp", self.d / "nothing", "--no-sync",
+            rc, _ = run(*base[:2], "--host", "laptop2", "--remote-project", far, "--remote-dp", self.d / "nothing", "--no-sync",
                         "--only", "extract")
             self.assertEqual(rc, 2)
             self.assertIn("no tools/AutoOnboard/autoonboard.py", verdicts(self.d / "here")["extract"]["message"])

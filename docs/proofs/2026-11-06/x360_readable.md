@@ -1,7 +1,7 @@
 # Xbox 360 readable C: parity, a Too Human sample, planted wrong functions (2026-11-06)
 
 The readable stage for `targets/xbox360_ppc` (commits 6eb93d95, 3ed46305, d7af53e2, f9b3b4f; design in
-docs/READABLE_SATURN_GAMECUBE.md, "Xbox 360") run on real Too Human functions. Everything ran on build box A through
+docs/READABLE_SATURN_GAMECUBE.md, "Xbox 360") run on real Too Human functions. Everything ran on MAGNUS through
 `tools/jobreg.py` and `tools/bounded.py`, in a private clone and a private 22-function workspace under
 a scratch folder (deleted afterwards). No game data, generated C or readable C is kept.
 
@@ -33,7 +33,7 @@ were changed to be_ types by hand (core/global_infer writes plain types, which B
 99,500 tokens per function. 18 functions passed at the first attempt (median $0.053, 22,900 input tokens).
 
 - 82549490 cost $0.60 over 7 attempts, of which $0.58 went on two set-up faults found by this run, not on the
-  function: build box A had no `python` on the agent's PATH (4 attempts, check.py exit 127), then the callee's raw
+  function: MAGNUS had no `python` on the agent's PATH (4 attempts, check.py exit 127), then the callee's raw
   signature `fn_825494c0(s32, u64)` made the original's 64-bit r3 unmatchable (2 attempts; fixed by
   x360_readable_abi.register_sig, commit 3ed46305). After the fix it passed in one attempt at $0.023.
 - Second attempts: 82411b98 $0.86, 8260f510 $0.97 (calls through vtables that take a callee's f1 and r3 together),

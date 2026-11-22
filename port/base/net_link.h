@@ -17,7 +17,7 @@
 #define NET_DGRAM_QUEUE 32
 #define NET_DIGEST 32
 #define NET_VERSION 1
-#define NET_TIMEOUT_MS 8000      /* nothing heard for this long: the other player is gone (the default; net_udp_drop) */
+#define NET_TIMEOUT_MS 8000      /* nothing heard for this long: the other player is gone (the default; NpConfig.drop_ms) */
 
 typedef enum {
     NET_IDLE,

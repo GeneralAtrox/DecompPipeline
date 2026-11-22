@@ -290,7 +290,7 @@ static void cb_copy(CbList *l, CbCall *c, unsigned k, u32 size)
 
 /* Too Human writes its fetch constants (+0x480) and its 256 vertex and 256 pixel shader constants (+0x780 to +0x2780) into the device inline while it
  * records, with no call the kit sees; the packets would carry them. Each recorded DrawIndexedVertices keeps a copy of that block and its run reads the
- * copy (t_snap). Read live, every draw of a run had the values the recorder held last and the menu's 3D drew nothing, even in flat colour (build box A,
+ * copy (t_snap). Read live, every draw of a run had the values the recorder held last and the menu's 3D drew nothing, even in flat colour (MAGNUS,
  * 2026-11-06). A copy the same as the one before is shared. Answers the address the draw reads the device's fields from: the copy less 0x480.
  * The copy ends with a mask of the 512 constant registers that differ from the device at BeginCommandBuffer (cb_base): only those were set while
  * recording, and a run takes only those; the rest it inherits from the device it runs on, as the GPU's registers would hold them (Too Human's
@@ -433,7 +433,7 @@ static int cb_record(u32 entry, u32 target, const TcArgs *a, u64 *r3)
     case 0x821c9bf0:   /* SetViewport: D3DVIEWPORT9. The device's six floats now, as the library writes them while it records: Too Human's full-screen
                         * passes (82990808) record a target and viewport, then size their quads from the device's fields. Written only at the run, they
                         * held the 320x180 of the last pass run on the render thread, and the final copy and the interface came out in a 320x180 corner
-                        * of the 1280x720 frame (build box A, 2026-11-06) */
+                        * of the 1280x720 frame (MAGNUS, 2026-11-06) */
         if (a->r[0] && a->r[1]) {
             u32 v = (u32)a->r[1], z0 = rd32(v + 16), z1 = rd32(v + 20);
             float f[6] = {(float)rd32(v), (float)rd32(v + 4), (float)rd32(v + 8), (float)rd32(v + 12), 0, 0};
@@ -452,7 +452,7 @@ static int cb_record(u32 entry, u32 target, const TcArgs *a, u64 *r3)
     case 0x821d24b0: cb_copy(l, c, 2, 16); cb_copy(l, c, 4, 8); cb_copy(l, c, 7, 16); break;   /* Resolve: rect, point, colour */
     case 0x821d12f0: cb_copy(l, c, 3, (u32)a->r[2] * (u32)a->r[4]); break;               /* DrawVerticesUP: count vertices of stride */
     /* SetStreamSource and SetIndices: the buffer's header (data at +0x18, size at +0x1c), as the packets hold its addresses. Too Human frees headers once
-     * recorded: a run while the town loaded read one given back (build box A, 2026-11-06, frames 504 and 514) */
+     * recorded: a run while the town loaded read one given back (MAGNUS, 2026-11-06, frames 504 and 514) */
     case 0x821c9428: cb_copy(l, c, 2, 32); break;
     case 0x821ca348:   /* SetRenderTarget: a header the game made, as described now (the host picks its surface by it at the run) */
         if (a->r[2] && !find_res((u32)a->r[2])) {

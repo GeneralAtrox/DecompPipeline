@@ -88,7 +88,7 @@ outside its argument registers would be `fwd-nochannel` until "live argument reg
 ## First run: Too Human, gen/ of live kit a506e71f (2026-11-11)
 
 94,306 functions, 255,101 call edges (221,627 constant, 28,747 pointer, 4,727 into code not analysed). Export 100 s to
-15 min on build box A by load, check 2 min. Each proven fault planted back on the real C was reported on exactly its edge
+15 min on MAGNUS by load, check 2 min. Each proven fault planted back on the real C was reported on exactly its edge
 (5 of 5: a970b91c's load, ef0c50f6, 842bc5b1 both sides, 00023f62's keep). a970b91c's store side could only be planted
 on the made-up image: no constant edge of Too Human both writes and stores a file register its callee needs.
 
@@ -117,7 +117,7 @@ Found while fixing the frame-relay read (281349f7: `uncarried` took a 64-bit, fl
 save of the entry value, so the read of its source vanished).
 
 **What changed:** after that fix, 14 port-only mid or joined entries read r18 before setting it. They are in the ranges
-82a4a3d0..82aa1b10 and 82c392b0..82c3ab90; the exact list is in build box A `C:\dpx\TooHuman\unc\out\scan_changed.json`.
+82a4a3d0..82aa1b10 and 82c392b0..82c3ab90; the exact list is in MAGNUS `C:\dpx\TooHuman\unc\out\scan_changed.json`.
 
 **Why they look like code holes, not functions:**
 - Each one starts `lwz r24,X(r18)` straight after its parent's `blr`, an illegal word or a `b`, 0xc to 0x360 bytes

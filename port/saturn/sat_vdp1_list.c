@@ -16,6 +16,7 @@
 #include "sat_vdp.h"
 #include "sat_game.h"
 #include "bands.h"
+#include "sat_gpu.h"
 
 u32 sat_v1_dump_every; /* --v1dump N: the command list of every Nth vertical blank goes to the log */
 int sat_v1_ground_shadows = -1; /* 1: the game's floor shadows first; 0: the game's order; -1: not set (sat_main.c decides) */
@@ -113,7 +114,8 @@ void sat_v1_draw(void)
     sat_text_begin(fb, to);
     if (sat_text_on) sat_v1_mode(1, 0, 255), (void)sat_v1_run(to);
     sat_v1_mode(0, 0, 255);
-    if (g_v1_bands) bands_run(v1_band, to);
+    if (sat_v1g_draw(fb, wfb)) wfb = NULL; /* --vdp1 gpu (sat_v1g.c): drawn on the GPU, not into fb */
+    else if (g_v1_bands) bands_run(v1_band, to);
     else (void)sat_v1_run(to);
     if (wfb) sat_wide_back(fb);
     sat_text_end();

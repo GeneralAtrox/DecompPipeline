@@ -7,7 +7,7 @@ ranks; confirm each swap with its A/B benchmark.
 
 ## One command
 
-On the machine that runs the job (build box A or build box B; the user's laptop only for the one confirming run):
+On the machine that runs the job (MAGNUS or laptop2; the user's laptop only for the one confirming run):
 
 ```
 py -3.12 port/tools/perf.py all --name Spawn --a BUILD_DIR [--b OTHER_BUILD_DIR] --replay REC.ptrec --stop-at N
@@ -115,7 +115,7 @@ py -3.12 port/tools/perf.py segment --report OUT_DIR [--a BUILD_DIR --exe game.e
 - The run loads the state at `--state-at` and measures from `--warmup` blanks after the load (`--perf-from load+N`, a
   base option: the game log's play summary and verdict restart there too, so the load's own frames are left out). With
   `--replay REC --from V` it measures a replay from blank V.
-- `--signed-in` starts the run as a task in the machine's signed-in session: a window over ssh needs it (build box A).
+- `--signed-in` starts the run as a task in the machine's signed-in session: a window over ssh needs it (MAGNUS).
 - On the user's laptop it runs only as `MAIN_LAPTOP_OK=final-timing`, once per candidate build.
 - It keeps the frame rows (`run.frames.csv`: gap, make, tick, draw, present, wait to show), the tick rows
   (`run.ticks.csv`: the kit's parts; Saturn: work, game, the pacing wait, the game polling a flag, VDP2 and compose,
@@ -155,16 +155,16 @@ py -3.12 port/tools/perf.py segment --report OUT_DIR [--a BUILD_DIR --exe game.e
   textures, batch and constant upload, vertex upload, clears, pipeline bind, batch states, draw calls, modifier volume and
   autosort passes, the graphics lock wait, `pvr_seen`). Each timer is also split by the shown frame it fell in, within
   the bar or over it, and the report gives both per frame.
-- **Sampled sizes can read high on a busy machine.** On build box A a planted 3.0 ms function read 3.04 ms against 3.01 ms by
+- **Sampled sizes can read high on a busy machine.** On MAGNUS a planted 3.0 ms function read 3.04 ms against 3.01 ms by
   its own named timer (2026-11-13, f5e69e3d), but 3.83 ms in an earlier run with a p99 twice as long; that run is not
   explained. The plant has a named timer: compare the two in a `--plant` run.
 - **Present and the wait to show are timed only in a window.** Timed runs use `--no-window` (`base/present_device.c`:
   no swap chain then), so `show_inner` presents nothing and the show thread never waits for the display: Spawn's log
   had no `present` or `wait to show` line for that reason (2026-11-13). `perf.py --window WxH` times them in a real
-  window; over ssh a window cannot show, so on build box A that run is started from the signed-in session (scheduled task).
+  window; over ssh a window cannot show, so on MAGNUS that run is started from the signed-in session (scheduled task).
 - **Timed runs run above normal priority, as the launcher's play run does** (`base/host_main.cpp`; a run with
   `--fixed-clock` is scripted and would not set it). Below normal, a shared machine's other jobs took the game's
-  threads: Spawn's front end on build box A read make p99 5.84 ms in one run and 14-90 ms in others (2026-11-13). Each run
+  threads: Spawn's front end on MAGNUS read make p99 5.84 ms in one run and 14-90 ms in others (2026-11-13). Each run
   also records the other processes' share of the machine while it ran; the report lists it.
 - **`--fast-until` makes a timed run a scripted one.** `--fixed-clock 1` gets none of the play run's defaults
   (`base/host_main.cpp`), and a Game menu entry's default is never on with a fixed clock (`runtime/console_dc.c`): Power

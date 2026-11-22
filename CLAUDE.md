@@ -6,7 +6,7 @@ How the pipeline works (layout, judge, tools, docs map): read `AGENTS.md` first.
 
 The user's rule (2026-10-30), in full at the top of the games folder's `CLAUDE.md`: on the main laptop, never open a visible
 window or take focus, and never restart something the user has open. Run tests with `--headless` (or the kit's no-window run
-when it exists); a test that needs a real window runs on build box B or build box A. Never let a test read the user's real input.
+when it exists); a test that needs a real window runs on laptop2 or MAGNUS. Never let a test read the user's real input.
 
 ## Ports support any aspect ratio
 
@@ -46,7 +46,7 @@ Waste has been fixed several times in this pipeline and keeps coming back (see `
 **The one exception:** a deliberate cross-check is allowed only when it's named as one, e.g. "both machines give byte-identical results".
 
 **How it's checked:**
-- **Heavy jobs go through the job registry:** `py -3.12 tools/jobreg.py run --why "<what it computes>" -- <command>`, run on the machine doing the work: inside the ssh call, `ssh HOST "py -3.12 tools/jobreg.py run ... -- <command>"`, never around it. It refuses a copy of a running job and a re-run of one that failed or timed out with the same limits, and it points to a finished job's result instead of running it again. Ask first with `jobreg.py check -- <command>`; see what ran with `jobreg.py list`. A named cross-check is `--cross-check "<what it cross-checks>"`; an input the key can't see (build box B's workspace was re-copied, a network fault was fixed) is `--changed "<what>"`. Both are logged.
+- **Heavy jobs go through the job registry:** `py -3.12 tools/jobreg.py run --why "<what it computes>" -- <command>`, run on the machine doing the work: inside the ssh call, `ssh laptop2 "py -3.12 tools/jobreg.py run ... -- <command>"`, never around it. It refuses a copy of a running job and a re-run of one that failed or timed out with the same limits, and it points to a finished job's result instead of running it again. Ask first with `jobreg.py check -- <command>`; see what ran with `jobreg.py list`. A named cross-check is `--cross-check "<what it cross-checks>"`; an input the key can't see (laptop2's workspace was re-copied, a network fault was fixed) is `--changed "<what>"`. Both are logged.
 - **A hook watches every Bash and PowerShell command** (`.claude/settings.json`) and tells you when a heavy job starts outside the registry. It warns for now; it may later refuse.
 - **New files in `tools/` and `core/` need a docstring with a line** `Nearest existing: <tool or module> - <why it doesn't fit>`. `tests/test_tool_index.py` fails without it. A new `docs/proofs/*/` script without that line gets a warning.
 - **`tools/scorecard.py` reports per day:** jobs run, reuses and refusals (with the hours saved), cross-checks, and heavy jobs started outside the registry.

@@ -44,7 +44,7 @@ static ID3D11PixelShader *g_ps, *g_ps_panel;
 static volatile LONG g_panel; /* cpu_present_panel: marked dots are a menu panel */
 static ID3D11SamplerState *g_sampler;
 static ID3D11Texture2D *g_tex;
-static ID3D11ShaderResourceView *g_srv;
+static ID3D11ShaderResourceView *g_srv, *g_show; /* the CPU frame's texture; what draw_and_show draws (it or a GPU frame) */
 static u32 g_tex_w, g_tex_h, g_shown_w, g_shown_h, g_shown_sw, g_post_sw; /* sw: the screen's width in the frame */
 enum { OVER = 2048 }; /* pictures over a frame (cpu_present_overlay): the next post's, and the shown frame's */
 static PresentOverlay g_over_next[OVER], g_over_copy[OVER], *g_over_shown; /* copy: the showing thread's own */
@@ -96,13 +96,11 @@ static int make_pipeline(void)
     if (SUCCEEDED(hr)) hr = ID3D11Device_CreatePixelShader(g_gfx.dev, ID3D10Blob_GetBufferPointer(ps), ID3D10Blob_GetBufferSize(ps), NULL, &g_ps);
     if (SUCCEEDED(hr) && pp && FAILED(ID3D11Device_CreatePixelShader(g_gfx.dev, ID3D10Blob_GetBufferPointer(pp), ID3D10Blob_GetBufferSize(pp), NULL, &g_ps_panel)))
         g_ps_panel = NULL;
-    ID3D10Blob_Release(vs);
-    ID3D10Blob_Release(ps);
+    ID3D10Blob_Release(vs), ID3D10Blob_Release(ps);
     if (pp) ID3D10Blob_Release(pp);
     memset(&sd, 0, sizeof sd);
     sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
-    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-    sd.MaxLOD = D3D11_FLOAT32_MAX;
+    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP, sd.MaxLOD = D3D11_FLOAT32_MAX;
     if (SUCCEEDED(hr)) hr = ID3D11Device_CreateSamplerState(g_gfx.dev, &sd, &g_sampler);
     if (FAILED(hr)) port_log("video: no shaders (%08lx)\n", (unsigned long)hr);
     return SUCCEEDED(hr);
@@ -121,27 +119,18 @@ static int make_texture(u32 w, u32 h)
     HRESULT hr;
     if (g_srv) ID3D11ShaderResourceView_Release(g_srv);
     if (g_tex) ID3D11Texture2D_Release(g_tex);
-    g_srv = NULL;
-    g_tex = NULL;
-    g_tex_w = g_tex_h = 0;
+    g_srv = NULL, g_tex = NULL, g_tex_w = g_tex_h = 0;
     memset(&d, 0, sizeof d);
-    d.Width = w;
-    d.Height = h;
-    d.MipLevels = 1;
-    d.ArraySize = 1;
+    d.Width = w, d.Height = h, d.MipLevels = d.ArraySize = 1, d.SampleDesc.Count = 1;
     d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; /* 0xMMRRGGBB in memory: M is 0, or a menu panel's mark (ps_panel) */
-    d.SampleDesc.Count = 1;
-    d.Usage = D3D11_USAGE_DYNAMIC;
-    d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    d.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    d.Usage = D3D11_USAGE_DYNAMIC, d.BindFlags = D3D11_BIND_SHADER_RESOURCE, d.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     hr = ID3D11Device_CreateTexture2D(g_gfx.dev, &d, NULL, &g_tex);
     if (SUCCEEDED(hr)) hr = ID3D11Device_CreateShaderResourceView(g_gfx.dev, (ID3D11Resource *)g_tex, NULL, &g_srv);
     if (FAILED(hr)) {
         port_log("video: no %ux%u texture (%08lx)\n", w, h, (unsigned long)hr);
         return 0;
     }
-    g_tex_w = w;
-    g_tex_h = h;
+    g_tex_w = w, g_tex_h = h;
     return 1;
 }
 
@@ -154,9 +143,7 @@ static int upload(const u32 *xrgb, unsigned w, unsigned h, unsigned sw)
     if (FAILED(ID3D11DeviceContext_Map(cx, (ID3D11Resource *)g_tex, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return 0;
     for (unsigned y = 0; y < h; y++) memcpy((u8 *)m.pData + y * m.RowPitch, xrgb + y * w, w * 4u);
     ID3D11DeviceContext_Unmap(cx, (ID3D11Resource *)g_tex, 0);
-    g_shown_w = w;
-    g_shown_h = h;
-    g_shown_sw = sw ? sw : w;
+    g_shown_w = w, g_shown_h = h, g_shown_sw = sw ? sw : w, g_show = g_srv;
     return 1;
 }
 
@@ -170,17 +157,15 @@ static void draw_and_show(void)
     gfx_screen_rect(g_gfx.frame_w, g_gfx.frame_h, g_gfx.wide_k, g_gfx.tall_k, r);
     vp.Width = (FLOAT)r[2] * (FLOAT)g_shown_w / (FLOAT)g_shown_sw; /* a frame wider than its screen: the sides beside it */
     vp.TopLeftX = (FLOAT)r[0] - (vp.Width - (FLOAT)r[2]) * 0.5f;
-    vp.TopLeftY = (FLOAT)r[1];
-    vp.Height = (FLOAT)r[3];
-    vp.MinDepth = 0.0f;
-    vp.MaxDepth = 1.0f;
+    vp.TopLeftY = (FLOAT)r[1], vp.Height = (FLOAT)r[3];
+    vp.MinDepth = 0.0f, vp.MaxDepth = 1.0f;
     ID3D11DeviceContext_OMSetRenderTargets(cx, 1, &g_gfx.frame_rtv, NULL);
     ID3D11DeviceContext_RSSetViewports(cx, 1, &vp);
     ID3D11DeviceContext_IASetPrimitiveTopology(cx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ID3D11DeviceContext_VSSetShader(cx, g_vs, NULL, 0);
     ID3D11DeviceContext_PSSetShader(cx, g_panel && g_ps_panel ? g_ps_panel : g_ps, NULL, 0);
     ID3D11DeviceContext_PSSetSamplers(cx, 0, 1, &g_sampler);
-    ID3D11DeviceContext_PSSetShaderResources(cx, 0, 1, &g_srv);
+    ID3D11DeviceContext_PSSetShaderResources(cx, 0, 1, &g_show);
     ID3D11DeviceContext_Draw(cx, 3, 0);
     pov_draw(g_over_shown, g_over_shown_n, &vp, g_shown_w, g_shown_h);
     present_show();
@@ -212,7 +197,17 @@ static struct {
     u32 cap, w, h, sw, vb, hash;
     PresentOverlay over[OVER];
     unsigned over_n;
+    int gpu; /* a GPU frame: in g_gslot */
 } g_slot[SLOTS];
+static GfxTex g_gslot[SLOTS], g_gshown; /* GPU frames posted (cpu_present_post_gpu); the one being shown */
+
+/* a GPU frame to show: its copy, with the console dots it covers */
+static int show_gpu(ID3D11Texture2D *src, u32 tw, u32 th, u32 w, u32 h, u32 sw)
+{
+    if (!gfx_tex_copy(&g_gshown, src, tw, th)) return 0;
+    g_show = g_gshown.srv, g_shown_w = w, g_shown_h = h, g_shown_sw = sw ? sw : w;
+    return 1;
+}
 static CRITICAL_SECTION g_cs;              /* guards g_newest, g_taken and g_posted */
 static int g_up, g_newest = -1, g_taken = -1; /* the slot posted last; the one the showing thread is reading */
 static u32 g_posted;
@@ -264,6 +259,10 @@ static DWORD WINAPI show_thread(void *arg)
     gfx_lock_present_thread();
     WaitForSingleObject(g_wake, INFINITE);
     for (;;) {
+        if (gfx_present_pending()) { /* its Present would have waited for the display (base/present.c): again, no lock held between tries */
+            if (gfx_lock_wanted() || gfx_present_retry()) pace_sleep_us(250u);
+            continue;
+        }
         u32 fps = cpu_present_fps();
         u64 period = fps ? 1000000u / fps : 0u, now = now_us();
         int s = -1, ok = 0;
@@ -278,13 +277,9 @@ static DWORD WINAPI show_thread(void *arg)
         if (s >= 0 && g_check) g_ck_stale += g_slot[s].vb != g_slot[g_newest].vb; /* a newer frame was there to take */
         LeaveCriticalSection(&g_cs);
         while (gfx_lock_wanted()) SwitchToThread(); /* the game's thread wants the device: it goes first */
-        if (s >= 0 && g_check) { /* the check sees the very bytes shown: a copy of the slot, hashed, is what is uploaded */
+        if (s >= 0 && g_check && !g_slot[s].gpu) { /* the check sees the very bytes shown: a copy of the slot, hashed, is what is uploaded */
             u32 n = g_slot[s].w * g_slot[s].h;
-            if (g_ck_cap < n) {
-                free(g_ck_px);
-                g_ck_px = (u32 *)malloc((size_t)n * 4u);
-                g_ck_cap = g_ck_px ? n : 0;
-            }
+            if (g_ck_cap < n) free(g_ck_px), g_ck_px = (u32 *)malloc((size_t)n * 4u), g_ck_cap = g_ck_px ? n : 0;
             if (g_ck_px) {
                 memcpy(g_ck_px, g_slot[s].px, (size_t)n * 4u);
                 g_ck_torn += hash_px(g_ck_px, n) != g_slot[s].hash;
@@ -295,8 +290,9 @@ static DWORD WINAPI show_thread(void *arg)
         gfx_lock();
         play_stats_draw(1);
         if (s >= 0) memcpy(g_over_copy, g_slot[s].over, g_slot[s].over_n * sizeof g_over_copy[0]), g_over_shown = g_over_copy, g_over_shown_n = g_slot[s].over_n; /* for its repeats too */
-        if (s >= 0) ok = upload(g_check && g_ck_px ? g_ck_px : g_slot[s].px, g_slot[s].w, g_slot[s].h, g_slot[s].sw);
-        if (g_tex_w) draw_and_show();
+        if (s >= 0 && g_slot[s].gpu) ok = show_gpu(g_gslot[s].tex, g_gslot[s].w, g_gslot[s].h, g_slot[s].w, g_slot[s].h, g_slot[s].sw);
+        else if (s >= 0) ok = upload(g_check && g_ck_px ? g_ck_px : g_slot[s].px, g_slot[s].w, g_slot[s].h, g_slot[s].sw);
+        if (g_show) draw_and_show();
         play_stats_draw(0);
         gfx_unlock();
         g_ck_new += ok;
@@ -305,7 +301,7 @@ static DWORD WINAPI show_thread(void *arg)
             g_taken = -1;
             LeaveCriticalSection(&g_cs);
         }
-        g_ck_shown += g_tex_w != 0;
+        g_ck_shown += g_show != NULL;
         play_stats_shown();
     }
 }
@@ -326,7 +322,7 @@ int cpu_present_thread_start(int play_run)
     }
     SetThreadPriority(t, THREAD_PRIORITY_ABOVE_NORMAL);
     CloseHandle(t);
-    g_up = 1;
+    g_up = 1, gfx_present_nowait(gfx_present_nowait_wanted() ? 2 : 0); /* its Present never waits holding gfx_lock, vsync or not */
     port_log("video: frames shown by a thread of their own, at most %u a second (0: as many as the display takes; --present-thread)\n",
              cpu_present_fps());
     return 1;
@@ -345,27 +341,45 @@ void cpu_present_post_wide(const u32 *xrgb, unsigned w, unsigned h, u32 vb, unsi
         g_post_sw = sw, cpu_present(xrgb, w, h), g_post_sw = 0;
         return;
     }
-    EnterCriticalSection(&g_cs);
-    while (s == g_newest || s == g_taken) s++; /* the showing thread takes only the newest: this one is free */
+    EnterCriticalSection(&g_cs); /* the showing thread takes only the newest: a slot neither it nor the one shown is free */
+    while (s == g_newest || s == g_taken) s++;
     LeaveCriticalSection(&g_cs);
     if (g_slot[s].cap < w * h) {
-        free(g_slot[s].px);
-        g_slot[s].px = (u32 *)malloc((size_t)w * h * 4u);
+        free(g_slot[s].px), g_slot[s].px = (u32 *)malloc((size_t)w * h * 4u), g_slot[s].cap = w * h;
         if (!g_slot[s].px) port_exit("video: no memory for a frame to show", 1);
-        g_slot[s].cap = w * h;
     }
     copy_frame(g_slot[s].px, xrgb, w * h);
-    g_slot[s].w = w;
-    g_slot[s].h = h;
-    g_slot[s].sw = sw;
-    g_slot[s].vb = vb;
+    g_slot[s].gpu = 0, g_slot[s].w = w, g_slot[s].h = h, g_slot[s].sw = sw, g_slot[s].vb = vb;
     g_slot[s].over_n = g_over_n, g_over_n = 0;
     if (g_slot[s].over_n) memcpy(g_slot[s].over, g_over_next, g_slot[s].over_n * sizeof g_over_next[0]);
     if (g_check) g_slot[s].hash = hash_px(xrgb, w * h);
+    EnterCriticalSection(&g_cs), g_newest = s, g_posted++, LeaveCriticalSection(&g_cs);
+    SetEvent(g_wake);
+    gfx_pump();
+}
+
+void cpu_present_post_gpu(void *texture, unsigned tw, unsigned th, unsigned w, unsigned h, u32 vb, unsigned sw)
+{
+    int s = 0, ok;
+    if (!g_vs || !g_gfx.frame_rtv) return;
+    if (!g_up) {
+        g_over_shown = g_over_next, g_over_shown_n = g_over_n, g_over_n = 0;
+        gfx_lock();
+        if (show_gpu((ID3D11Texture2D *)texture, tw, th, w, h, sw)) draw_and_show();
+        gfx_unlock();
+        return;
+    }
     EnterCriticalSection(&g_cs);
-    g_newest = s;
-    g_posted++;
+    while (s == g_newest || s == g_taken) s++;
     LeaveCriticalSection(&g_cs);
+    gfx_lock();
+    ok = gfx_tex_copy(&g_gslot[s], (ID3D11Texture2D *)texture, tw, th);
+    gfx_unlock();
+    if (!ok) return;
+    g_slot[s].gpu = 1, g_slot[s].w = w, g_slot[s].h = h, g_slot[s].sw = sw, g_slot[s].vb = vb;
+    g_slot[s].over_n = g_over_n, g_over_n = 0; /* the overlays posted with it (cpu_present_overlay) */
+    if (g_slot[s].over_n) memcpy(g_slot[s].over, g_over_next, g_slot[s].over_n * sizeof g_over_next[0]);
+    EnterCriticalSection(&g_cs), g_newest = s, g_posted++, LeaveCriticalSection(&g_cs);
     SetEvent(g_wake);
     gfx_pump();
 }
@@ -379,9 +393,6 @@ void cpu_present_report(void)
 
 void cpu_present_view(PortView *v)
 {
-    v->out_w = g_gfx.out_w;
-    v->out_h = g_gfx.out_h;
-    v->frame_w = g_shown_w;
-    v->frame_h = g_shown_h;
+    v->out_w = g_gfx.out_w, v->out_h = g_gfx.out_h, v->frame_w = g_shown_w, v->frame_h = g_shown_h;
     v->presented_fps = (float)gfx_presented_fps();
 }

@@ -1,6 +1,6 @@
 # Mutation audit, Dreamcast: the 19 flips, the 5 lost kills, and the edge pass re-proof (2026-11-07)
 
-Run on build box A through jobreg on private copies (`maudit_triage/stage.py`: project.json, bin, state, Ghidra project,
+Run on MAGNUS through jobreg on private copies (`maudit_triage/stage.py`: project.json, bin, state, Ghidra project,
 oracle, reference, the sample's matched C and packets, and each triage function's live harness). Each function was
 prepared twice at HEAD (2463faa3 plus nothing): `today` (every switch as the target sets it) and `all_off` (the seven
 trust switches off: branch_coverage, targeted_vectors, junk_ram, mock_junk, mock_writes, call_snapshots, exit_frame).

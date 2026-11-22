@@ -1,7 +1,7 @@
 /* Too Human: native rewrites of translated game functions. gen_xbox.py compiles each gen/fn_ADDR.c that native.json lists as fn_ADDR_tx, so the
  * game's calls reach the function here, which runs the native body or the translated one (the answer key).
  *
- * fn_82a03608 (thread 82a041b8, 20 ms of a 71 ms gameplay frame on build box A, 2026-11-15): 64 rows of four floats at r3 each take
+ * fn_82a03608 (thread 82a041b8, 20 ms of a 71 ms gameplay frame on MAGNUS, 2026-11-15): 64 rows of four floats at r3 each take
  * vmaddfp(row at r4, gain, row): dst += src * gain, the gain a per-lane ramp from the vectors at r5 (start) and r6 (step), four chains
  * each stepping by 4 * step, all by vaddfp. The translated helpers run each lane through an exact single-rounding multiply-add in doubles
  * with a NaN test per lane (xv_fma1), the main cost. Here: SSE with FMA3 (_mm_fmadd_ps rounds once, as vmaddfp), _mm_add_ps for vaddfp,

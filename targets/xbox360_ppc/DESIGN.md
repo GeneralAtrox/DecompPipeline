@@ -335,7 +335,7 @@ writes every register and stack write at exit (expected.txt XS XF XC XV XW); the
 non-volatile, XER, CTR, LR, FPSCR (0 on both sides: the oracle refuses FPSCR moves), vectors, stack writes, r1.
 The seeds never reach the normal lines: taking r14..r31 as 0 is sound except a save slot that is also a call's
 s0..s7. Turning it on moves every function's stamp, so every function re-prepares (the `exit_state` stamp scope that
-kept the stamps with it off ended with the entry seeds below). On build box A:
+kept the stamps with it off ended with the entry seeds below). On MAGNUS:
 `py -3.12 -W error tests/test_x360_judge_exit_oracle.py` (needs Ghidra), then re-prepare and
 `tools/dp_judge.py --ws <ws> --out <dir> --only <list>`; the row gains `exit: {verdict, failing, classes, first}`.
 

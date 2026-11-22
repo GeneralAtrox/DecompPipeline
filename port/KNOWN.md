@@ -118,8 +118,15 @@ the log.
 
 ### Real-time recordings at boot
 One real-time recording, made on a heavily loaded machine, replayed out of step: the boot splash's fade loop ran 33
-frames instead of 9, so something the game reads at boot is not recorded yet. Cause open. Handled: nowhere yet.
+frames instead of 9, so something the game reads at boot is not recorded yet. Cause open (Dreamcast). Handled: nowhere yet.
 Shown by: `session: replay out of step` (port/README.md "Copy agent prompt").
+Saturn (2026-11-22): every real-clock recording went out of step from boot (Dragon Force: pad read 527 at vertical blank
+940 recorded, 919 replayed). Several things came from the wall clock: the SCSP 68000's sample count a blank, the CD
+audio's sectors, where a blank lands in a frame that did not wait (black screens run their blanks without waiting), the
+free-running timer and raster reads, and the native movie player's pictures and end. Handled: the recording's seventh
+section, CLOCK (`base/session_events.c`), keeps all of them (kinds 0-4, zigzag against the fixed-clock value), and a
+replay takes them; two windowed real-clock Dragon Force runs replay in step with identical CD read blanks. Recordings
+made before it (no mark=clock1) still drift and cannot be repaired. A fixed-clock recording has no CLOCK section.
 
 ### What the lockstep check leaves out
 The port runs with no memory card; time words are reported apart; pointer words compare only as null or not;

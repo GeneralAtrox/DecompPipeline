@@ -66,6 +66,8 @@ static int name_get(u32 key, int *tag)
     return 0;
 }
 
+const u32 *sat_text_v2_names(u32 *gen) { return *gen = g_gen, (const u32 *)g_name; } /* sat_v2p.c: the table, for the GPU */
+
 u32 sat_text_v2_tag(int layer, u32 charnum, u32 pal, int hf, int vf)
 {
     int tag = 0;

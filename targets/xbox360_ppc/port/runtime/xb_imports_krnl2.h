@@ -112,7 +112,7 @@ static int krnl2_call(const XbImp *imp, const TcArgs *a, u64 *r3)
         *r3 = 0;
         return 1;
     }
-    case 650: {   /* NtAllocateEncryptedMemory(0, size, u32 *base): Too Human, first stop 8312ecfc on B out of the main menu's Options (build box A mn14a), size 0x14.
+    case 650: {   /* NtAllocateEncryptedMemory(0, size, u32 *base): Too Human, first stop 8312ecfc on B out of the main menu's Options (MAGNUS mn14a), size 0x14.
                    * The console maps memory its hardware encrypts: 64 KB aligned, the size rounded up to 64 KB, none over 64 KB. Guest memory is not
                    * encrypted here, which the game cannot see: a 64 KB block it can give back (651) */
         u32 size = (u32)a->r[1], at;

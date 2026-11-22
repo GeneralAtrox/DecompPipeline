@@ -86,7 +86,7 @@ texture per header, so it read a texture that nothing had ever written, and the 
 
 ## The console's order (Xenia GPU trace, 2026-11-08)
 
-Taken with Xenia's `--trace_gpu_frames` on build box A, from fog frames (swap 3400 of one run, 3115 of another, the same
+Taken with Xenia's `--trace_gpu_frames` on MAGNUS, from fog frames (swap 3400 of one run, 3115 of another, the same
 order in both) and one loading-screen frame (swap 3200, the same tiled chain). Guest addresses are Xenia's run; the
 kit's differ. One frame of the opening scene, in packet order:
 
@@ -144,7 +144,7 @@ clear at the fog pass is answered below. The skip stand-in is not to be built (c
 - *The black 49 frames before the marker* did not reproduce in rt3 (-57: mean 246, -7: 239, black from +43). rc2's grey
   (-99) and black (-49) frames have identical copy orders, so no copy explains it. Separately, the kit's frames before
   the marker are too bright (white) where Xenia shows the fortress in fog. Open.
-- *Builds:* `XB_LINK_SEC` (default 600) bounds the link; the TH harness uses 1800 because build box A at 100% CPU links the
+- *Builds:* `XB_LINK_SEC` (default 600) bounds the link; the TH harness uses 1800 because MAGNUS at 100% CPU links the
   88,000 objects in over 600 s (rt1 killed, rt2 void with a partial 330 MB exe; rt3 linked in 4 min 25 s, 237 MB).
 
 ## Layer 2: native, for the 144 fps target (direct hand-off)

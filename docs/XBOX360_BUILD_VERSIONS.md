@@ -368,3 +368,16 @@ You are porting game X, and its XEX says XDK 6995. In the table:
 | speedtree | Fallout - New Vegas, Fallout New Vegas, Gears of War 2, Gears of War 3, Gears of War Judgment, Too Human |
 | umbra | Dragon Age 2, Mass Effect 2 |
 | wwise | Assassin's Creed - Revelations, Assassin's Creed 3, Assassin's Creed 4 Black Flag, Assassin's Creed Rogue, Batman Arkham City, Batman Arkham Origins, Burn, Devil's Third, Dragon Age 2, Driver - San Francisco, Fable Anniversary, Halo 2 Anniversary MP Alpha, Halo 4, Killer Instinct, Kinect Joyride, Marvel Ultimate Alliance 2, Mass Effect 2, Monopoly Streets, Ryse - Son of Rome, Skylanders - Spyro's Adventure, South Park - The Stick of Truth, Splatterhouse, Strider, The Saboteur, Thief, Too Human, Zone of the Enders HD Collection |
+
+## Our ports
+
+<!-- ports -->
+Retail builds of the games we port (paths are under `C:/Projects/Phangrade`). **Source** names where each fact was read: a project's own docs, or a header or string read of the game's executable on our disk. "n.r." means not recorded anywhere we looked; no value is guessed. Nothing here is copied from a disc: only version numbers, build dates and library names.
+
+| Game | Retail build | SDK build | Compiler | Middleware | Source |
+|---|---|---|---|---|---|
+| Too Human | Japan/Europe disc, title ID 4D5307DE, version 4 | XDK 2.0.6995 (XAPILIB, XBOXKRNL, LIBCPMT, XMP, D3DX9, XGRAPHC, XMEDIA, XNET, X3DAUD, XONLINE, XHV, D3D9LTCG and XAUDLTCG, all 2.0.6995). The 2007-07-20 development build in the table above is 5632. | Retail n.r. The 2007-07-20 development PDBs name Optimizing Compiler 14.0.2909, 14.0.4404 and 14.0.5603 | Anark, Havok (hk330r1 to hk452r1), Lua, SpeedTree, Wwise (from the development sets); Unreal Engine 3 per the project's LOCATIONS | retail libraries: XEX2 header of `Integrations/Xbox360/TooHuman/game/data/Default.xex`; development build: this document's table; `Integrations/Xbox360/LOCATIONS.md` |
+
+Too Human is the only Xbox 360 port. Not recorded: the retail compiler (the `C2` records in `Default.xex` would give it).
+
+<!-- /ports -->

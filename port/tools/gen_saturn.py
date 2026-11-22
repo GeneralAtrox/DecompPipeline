@@ -371,11 +371,18 @@ def main(argv=None):
         hdr.append("#define SAT_SMPC_HARDWARE 1")
     if cfg.get("sound_cpu"):  # the 68000 runs the game's own sound driver (sat_scsp.c); the stand-ins below are then unused
         hdr.append("#define SAT_SOUND_CPU 1")
+        if cfg.get("sound_thread", True):  # the frame's sound on a worker beside the next tick, exact by joins (sat_scsp.c)
+            hdr.append("#define SAT_SOUND_THREAD 1")
     ws = cfg.get("widescreen")
     if ws:  # the picture composed wider in play runs (sat_wide.c); "rbg0": only pictures that show RBG0 (3D), not 2D screens
         if ws not in (True, "rbg0"):
             sys.exit(f"game.json widescreen: {ws!r} is not true or \"rbg0\"")
         hdr.append(f"#define SAT_WIDESCREEN {1 if ws is True else 2}")
+    v2 = cfg.get("vdp2")
+    if v2 not in (None, "soft", "gpu"):
+        sys.exit(f"game.json vdp2: {v2!r} is not \"soft\" or \"gpu\"")
+    if v2 == "gpu":  # VDP2's planes composed on the GPU by default (sat_v2p.c, --vdp2); soft until the game's proofs pass
+        hdr.append("#define SAT_VDP2_GPU 1")
     wc = cfg.get("wide_cull")
     if wc:  # SGL's work area and the functions that read its window: the culling widened with the picture (sat_wide.c)
         hdr += [f"#define SAT_WIDE_SGL 0x{int(wc['sgl'], 0):08x}u",

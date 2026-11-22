@@ -63,7 +63,7 @@ static __forceinline __m128i xs_perm_r(__m128i a, __m128i b, __m128i c)
     return _mm_blendv_epi8(_mm_shuffle_epi8(a, t), _mm_shuffle_epi8(b, t), _mm_slli_epi16(c, 3));
 }
 
-/* group 1 begin: the Too Human job thread's six (build box A profile 2026-11-13) */
+/* group 1 begin: the Too Human job thread's six (MAGNUS profile 2026-11-13) */
 static __forceinline void xs_vperm(u32 *r, const u32 *pa, const u32 *pb, const u32 *pc)
 {
     XVS(r, XVR(xs_perm_r(XVR(XVL(pa)), XVR(XVL(pb)), XVR(XVL(pc)))));

@@ -7,7 +7,7 @@ fault becomes a fresh chunk (TcVectors.repair there), and hints may name a call'
 Here the newest candidate goes first: the call, unless a load near the fault came after it (TcOracle counts the loads
 logged before each call). A store outside RAM stops the run where it happens (TcBank.badWrite).
 Checked here (no JDK): the wiring in TcOracle and TcVectors, TcPtrSeed pure and locked, TcInputs still lints, sizes.
-Phase 2 (build box B: javac against the Ghidra jars): tests/java/X360PtrSeedStub - the pick's cases, repairRet, the repair order, retN, badWrite.
+Phase 2 (laptop2: javac against the Ghidra jars): tests/java/X360PtrSeedStub - the pick's cases, repairRet, the repair order, retN, badWrite.
 usage: python tests/test_x360_ptrseed.py
 """
 import json
@@ -88,7 +88,7 @@ class Wiring(unittest.TestCase):
             self.assertEqual(javalint.lint_hints(src(p)), [], p.name)
 
 
-@unittest.skipUnless(CP and jdk("javac") and jdk("java"), "no ghidra_home or JDK on this machine (phase 2: build box B)")
+@unittest.skipUnless(CP and jdk("javac") and jdk("java"), "no ghidra_home or JDK on this machine (phase 2: laptop2)")
 class Java(unittest.TestCase):
     def test_stub(self):
         out = tmpdir("x360ptr_")

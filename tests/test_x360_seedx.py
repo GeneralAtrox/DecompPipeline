@@ -14,7 +14,7 @@ Checked here (no JDK, no Ghidra):
    the 400-line cap;
 4. seedx_reach: the headline count, cases by kind, and the --old check that the usual vectors are a byte-identical
    prefix of the new ones (a changed one is listed and exits 1).
-Phase 2 (build box B, needs javac): 5. tests/java/TcSeedxStub - the classes per op list, determinism, halfword extremes
+Phase 2 (laptop2, needs javac): 5. tests/java/TcSeedxStub - the classes per op list, determinism, halfword extremes
 saturate vaddshs, floats near 2^-64 give denormal vmaddfp results, the den_in and no-case controls, align and count4,
 and GATE on 82a1d008's own words (its gate and fields; GATE vectors always pass the gate and reach its loop).
 usage: python tests/test_x360_seedx.py
@@ -248,7 +248,7 @@ class Reach(unittest.TestCase):
         self.assertFalse(seedx_reach.prefix_same("V 0 dev\nR 1\nE\n", "V 0 dev\nR 2\nE\n"))
 
 
-@unittest.skipUnless(jdk("javac") and jdk("java"), "no JDK on this machine (phase 2: build box B)")
+@unittest.skipUnless(jdk("javac") and jdk("java"), "no JDK on this machine (phase 2: laptop2)")
 class Java(unittest.TestCase):
     def test_stub(self):
         work = TOOL / "tests" / ".work"

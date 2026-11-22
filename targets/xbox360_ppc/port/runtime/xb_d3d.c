@@ -50,7 +50,7 @@ static struct { u32 buffer, offset, stride; } s_stream[16];                     
 
 /* The viewport in s_view to the host and to the device. The library keeps it in the device as six floats at +0x3168 (x, y, width, height, min z,
  * max z), and game code reads it there: Too Human's full-screen passes (82990808, into 8298ffa8) scale their corners by 2 / width and 2 / height
- * from it. Left at zero, every corner was infinite, the post passes drew nothing and the title, menu and game showed black (build box A, 2026-11-06) */
+ * from it. Left at zero, every corner was infinite, the post passes drew nothing and the title, menu and game showed black (MAGNUS, 2026-11-06) */
 static void view_to_device(u32 dev, const float *f)
 {
     u32 k, w;
@@ -654,8 +654,6 @@ static int lib_entry(u32 target, const TcArgs *a, u64 *r3, f64 *f1)
     target = lib_call(target);
     if (target == 0x821e5990) return xb_xact_create(a, r3);
     if (target == 0x82264068) return xb_xaudio2_create(a, r3);
-    if (target == 0x821b09f8) return xb_net_voice_start(a, r3);
-    if (target == 0x82141248) return xb_net_stage_message(a, r3);
     if (target >= XB_XACT_BASE && target < XB_XACT_BASE + (XB_CLASS_RS << 10)) return xb_xact_call(target, a, r3);
     if (s_begin_pending) begin_flush();   /* this thread's BeginVertices, before anything of this call changes what it draws with */
     if (target == 0x82743190 || target == 0x82743650 || target == 0x82743a40) return cb_entry(target, a, r3);

@@ -2,7 +2,7 @@
 a corpus in the Xenia PPC testing format (default C:\\Projects\\XeniaRedux\\src\\xenia\\cpu\\ppc\\testing, BSD; read
 from that path, never copied here), three answers:
   A  our translator's C (targets/xbox360_ppc/tools/vote_leg_a.py; runs on any machine with cl),
-  B  Ghidra's p-code emulation of the same words (vote_leg_b.py; build box A: needs ghidra_home and a JDK),
+  B  Ghidra's p-code emulation of the same words (vote_leg_b.py; MAGNUS: needs ghidra_home and a JDK),
   C  the corpus's expected values (their origin is not proven hardware truth: a disagreement is a lead, not a verdict).
 
 usage: py -3.12 tools/x360_vote.py encode-check [--corpus DIR]

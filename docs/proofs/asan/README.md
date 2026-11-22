@@ -1,9 +1,9 @@
 # AddressSanitizer: the first runs (2026-11-09)
 
-The ASan build (`build.py --asan`, Saturn `DP_ASAN=1`, c8ce911e) was tried on build box A for one build each of Toy Commander
-(live 2b2ddec on kit 35112d00 plus the ASan patch) and Robo Pit (a4fffdc), and on build box B for Power Stone 2. Each ran
+The ASan build (`build.py --asan`, Saturn `DP_ASAN=1`, c8ce911e) was tried on MAGNUS for one build each of Toy Commander
+(live 2b2ddec on kit 35112d00 plus the ASan patch) and Robo Pit (a4fffdc), and on laptop2 for Power Stone 2. Each ran
 headless on a fixed clock with `ASAN_OPTIONS=continue_on_error=1`. Runner: `asan_m.py` here, with its machine paths as they
-were (TC and Robo Pit on build box A; PS2 came built from build box B). It is the reference for the runs every kit landing now
+were (TC and Robo Pit on MAGNUS; PS2 came built from laptop2). It is the reference for the runs every kit landing now
 owes (AGENTS.md "Test rules", rule 3); its result lines are the format `tools/asan_landing.py trailer` reads.
 
 | Run | Exit | ASan errors | What it shows |

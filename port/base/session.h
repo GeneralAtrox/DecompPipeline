@@ -20,6 +20,13 @@ void session_save_read(const char *name, const void *buf, u32 size, int got); /*
 int session_note_replayed(const char *name, void *buf, u32 size); /* the replay's next save entry if it has this name: 1 and taken; else 0 and left */
 void session_mix_ahead(u32 blanks);                     /* records the sound chip's blanks mixed ahead at this blank */
 u32 session_mix_ahead_replayed(void);                   /* the replay's blanks mixed ahead at this blank, 0 if none */
+#define SESSION_CLOCK_KINDS 8
+u32 session_clock(int kind, u32 v, u32 nominal);        /* a value the machine took from the real clock, in stream kind
+                          * (nominal: the same in a run and its replay): recorded; in a replay of a recording that has
+                          * the stream, the recorded value instead (session_events.c, CLOCK) */
+int session_clock_replay(int kind);                     /* a replay is giving the recording's values of that stream */
+int session_clock_peek(int kind, u32 nth, u32 nominal, u32 *v); /* the stream's value nth after the next (0: the next), not
+                          * taken: 1, or 0 if none */
 u32 session_reads(void);                                /* pad reads so far */
 int session_replaying(void);
 int session_write(const char *path, const char *header); /* the recording so far; 0 on failure or if cut short */

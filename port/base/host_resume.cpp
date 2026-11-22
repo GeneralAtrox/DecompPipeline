@@ -131,7 +131,7 @@ void resume_wait()
     HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(_wtoi(pid)));
     if (!h) return;
     // The run that asked for it closes its window and ends; never wait for ever. Not 15 s: a no-window run's end after a
-    // settings change and File > Restart took 7-16 s on build box A (2026-11-18), and a child that stops waiting first finds
+    // settings change and File > Restart took 7-16 s on MAGNUS (2026-11-18), and a child that stops waiting first finds
     // the old run's port.log still open, so it can neither rotate nor open its own log.
     WaitForSingleObject(h, 60000);
     CloseHandle(h);

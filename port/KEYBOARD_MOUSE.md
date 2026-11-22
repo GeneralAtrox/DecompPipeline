@@ -54,5 +54,5 @@ Known limits:
 - IME composition (Japanese, Chinese, Korean input) is not covered: only committed text reaches the game.
 - Netplay (`base/net_inputs.c`) carries pads only: text, the game's mouse and menu commands stay on the machine they
   came from.
-- Build box B runs started over ssh draw on the Intel chip even with the GPU exports; a test-machine limit, not a player
+- laptop2 runs started over ssh draw on the Intel chip even with the GPU exports; a test-machine limit, not a player
   fault.

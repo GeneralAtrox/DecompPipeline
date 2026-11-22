@@ -4,7 +4,7 @@
   "--image",
   "{exe_dir}/image.bin",
   "--disc",
-  "<projects>/SegaSaturn/Robopit/Robo Pit (Europe)/Robo Pit (Europe)/Robo Pit (Europe).cue",
+  "C:/Projects/SegaSaturn/Robopit/Robo Pit (Europe)/Robo Pit (Europe)/Robo Pit (Europe).cue",
   "--fixed-clock",
   "1",
   "--headless",

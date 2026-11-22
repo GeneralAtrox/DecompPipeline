@@ -269,6 +269,7 @@ static int make_base(u32 side)
 static int take_board(void)
 {
     u32 n = sat_frame_w * sat_frame_h;
+    sat_frame_now();
     free(g_bg);
     g_bg = (u32 *)malloc((size_t)n * 4u);
     if (!g_bg) return 0;

@@ -254,7 +254,7 @@ XbHostTex *xb_gpu_tex(u32 guest, unsigned w, unsigned h, int format, int target,
         h = (unsigned)(h * s_scale + 0.5f);
         w = s_tgt_w;
     } else {   /* every other target follows the same scale: bind_targets scales every viewport, and Too Human's post passes draw into 320x180 and
-                * 162x162 targets with viewports their own size. Kept at the game's size, the picture came out in their top-left quarter (build box A
+                * 162x162 targets with viewports their own size. Kept at the game's size, the picture came out in their top-left quarter (MAGNUS
                 * headless at scale 0.5, 2026-11-06) */
         w = (unsigned)(w * s_scale + 0.5f);
         h = (unsigned)(h * s_scale + 0.5f);
@@ -400,7 +400,7 @@ XbHostTex *xb_gpu_depth_now(void)
 /* XB_DRAW_FAST=0 (a comparison switch) turns off the draw path's shortcuts: a draw that can change nothing left before its vertices are read
  * (xb_gpu_draw_nothing), an indexed draw's vertices gathered only when they must be converted (xb_d3d_vtx.h s_lazy) and the host's vertex buffer kept
  * with the converted vertices (xb_gpu_draw_kept). Too Human's main menu draws about 870 times a frame with 1.1 million vertices, a third of the draws
- * with no pixel shader and z off; each frame read, hashed and uploaded all of them again (build box A, 2026-11-09: the render thread's whole second) */
+ * with no pixel shader and z off; each frame read, hashed and uploaded all of them again (MAGNUS, 2026-11-09: the render thread's whole second) */
 int xb_draw_fast(void)
 {
     static int on = -1;

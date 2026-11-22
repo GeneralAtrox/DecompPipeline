@@ -4,7 +4,7 @@ with a generated overview of where the project is and what comes next (docs/NEW_
 
 usage: py -3.12 tools/AutoOnboard/autoonboard.py --project GAME_DIR [--console dreamcast|saturn|gamecube|xbox360] [--name NAME]
            [--disc IMAGE] [--inputs WS] [--from STAGE | --only STAGE] [--until STAGE] [--dry-run]
-           [--here | --host build box B|Build box A --remote-project DIR [--remote-dp DIR]] [--seconds N] [--changed WHAT]
+           [--here | --host laptop2|magnus --remote-project DIR [--remote-dp DIR]] [--seconds N] [--changed WHAT]
        py -3.12 tools/AutoOnboard/autoonboard.py prove --project GAME_DIR ...   (onboard_prove.py: replay, title, launcher)
 Stages, in order: project, machine, disc, extract, census, symbols, boot, register, estimate, translate, gaps, then
   overview. Boot and register come before the long translate pass: the title screen and the launcher first.
@@ -23,7 +23,7 @@ Stages, in order: project, machine, disc, extract, census, symbols, boot, regist
   key is (its catalog inputs are copied after an identity check; onboard_x360.py). The overview stage always runs last, also
   after an error: GAME_DIR/.work/onboard/OVERVIEW.md, printed, generated from the verdict files only.
 Machines: heavy stages (census, estimate, translate, boot) run only on a build box: --here there (refused on the
-  machine machines.local.json "target_machine" names, the user's laptop), or from the main laptop --host build box B with
+  machine machines.local.json "target_machine" names, the user's laptop), or from the main laptop --host laptop2 with
   the remote copy of the project (--remote-project): every stage after project then runs there in one ssh call
   (tools/AutoOnboard/onboard_remote.py) and its verdicts are copied back here. Before that the remote DecompPipeline is brought to this commit
   (git bundle over scp) and the disc files are copied to the remote project root if missing (--no-sync skips both).
@@ -125,7 +125,7 @@ def verdict(ctx, stage, status, message, **more):
 def heavy_refusal(ctx, st):
     if not ctx.here:
         return (f"{st.name} is heavy work ({st.does}): it runs only on a build box. Run it there with --here, or from "
-                "the main laptop with --host build box B --remote-project DIR")
+                "the main laptop with --host laptop2 --remote-project DIR")
     try:
         main_laptop = json.loads((S.TOOL / "machines.local.json").read_text(encoding="utf-8")).get("target_machine")
     except (OSError, ValueError):
@@ -160,7 +160,7 @@ def execute(ctx, st):
     if st.heavy:
         why = heavy_refusal(ctx, st)
         if why:
-            return verdict(ctx, st.name, "error", why, missing=["a build box"], supply="--here on build box B or build box A")
+            return verdict(ctx, st.name, "error", why, missing=["a build box"], supply="--here on laptop2 or MAGNUS")
     try:
         S.need_tools(ctx, ad.tools)
         got = ad.run(ctx)
@@ -436,7 +436,7 @@ def main(argv=None):
     ap.add_argument("--dry-run", action="store_true")
     m = ap.add_mutually_exclusive_group()
     m.add_argument("--here", action="store_true")
-    m.add_argument("--host", choices=("Build box B", "Build box A"))
+    m.add_argument("--host", choices=("laptop2", "magnus"))
     ap.add_argument("--remote-project")
     ap.add_argument("--remote-dp")
     ap.add_argument("--no-sync", action="store_true",  # with --host: leave the remote DecompPipeline and disc as they are

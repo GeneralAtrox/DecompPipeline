@@ -33,7 +33,20 @@ static int g_ff;              /* fast forward is on: the sound is dropped (sat_a
 static u32 g_ff_dropped, g_ff_times;
 static double g_late, g_late_max; /* ms a frame's sound came after its 20 ms, the most lately (fading) and the most of the run */
 
-int sat_audio_silent(void) { return g_silent; } /* the last frame of sound was all zero */
+int sat_audio_silent(void) /* the last frame of sound was all zero */
+{
+    sat_scsp_sync(); /* a frame of sound still on the sound thread is the last one */
+    return g_silent;
+}
+
+/* The blank's state the samples it makes are sent out with: fast forward (or a sped loading picture) and a black screen
+ * running fast. Taken at the blank, so a frame made on the sound thread and pushed at a later join goes out as in step. */
+static int g_snap_ff, g_snap_black;
+void sat_audio_snap(void)
+{
+    g_snap_ff = sat_sys_speed() != 1u;
+    g_snap_black = sat_black_fast();
+}
 
 void sat_audio_enable(int on)
 {
@@ -114,8 +127,7 @@ void sat_audio_push(const s16 *stereo, u32 frames)
         g_wav_frames += frames;
     }
     if (!g_out) return;
-    if (sat_sys_speed() != 1u || sat_load_fast()) { /* fast forward, or a long still loading picture run faster (sat_sys.c sat_load_frame):
-                                                     * this frame fades out, then nothing is queued until it ends */
+    if (g_snap_ff) { /* fast forward: this frame fades out, then nothing is queued until it ends */
         if (!g_ff && !g_was_held) sat_audio_fade(faded, stereo, frames, 0), audio_out_put(g_out, faded, frames * 4u);
         g_ff_times += !g_ff;
         g_ff = 1, g_was_held = 1, g_ff_dropped += frames;
@@ -126,7 +138,7 @@ void sat_audio_push(const s16 *stereo, u32 frames)
         sat_audio_fade(faded, stereo, frames, 1);
         stereo = faded;
     }
-    if (sat_black_fast() && g_silent) {
+    if (g_snap_black && g_silent) {
         g_held += frames; /* a black screen running fast: its silence is not queued, so the sound after it is not late */
         if (!g_was_held) audio_out_rest(g_out);
         g_was_held = 1;

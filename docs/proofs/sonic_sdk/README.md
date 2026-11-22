@@ -1,6 +1,6 @@
 # Sonic Adventure's SDK as a speed-up for Dreamcast work (2026-11-01)
 
-Source: https://github.com/reshaped/sonic-adventure at 25a3d31, cloned on build box B outside every repository. It has no
+Source: https://github.com/reshaped/sonic-adventure at 25a3d31, cloned on laptop2 outside every repository. It has no
 licence, so it is reference and answer key only. Names, addresses, call shapes and understanding were used. No code,
 data or text was copied here; the scripts in this folder are ours.
 
@@ -120,7 +120,7 @@ The readable C of 8c0827f4 is called `Lib_F32Truncate`, but the SDK's source sho
 
 Confirmed:
 
-- **Our SHC truncates decimal constants.** Compiled on build box B: `0.1F` gives 3dcccccc, `1.0F/9.0F` gives 3de38e38.
+- **Our SHC truncates decimal constants.** Compiled on laptop2: `0.1F` gives 3dcccccc, `1.0F/9.0F` gives 3de38e38.
 - **Our MSVC rounds them to nearest.** `0.1f` gives 3dcccccd, also under `_RC_CHOP`.
 - **Discs differ by game.** Truncated and nearest words for common constants:
   TC 64 and 2, PS2 0 and 1,044, V8 0 and 56, Spawn 37 and 223. None of Spawn's 37 lies in a function with readable or

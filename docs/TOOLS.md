@@ -10,7 +10,7 @@ Defender kills such processes as Trojan:Win32/Commando.A!ml.
 
 | Tool | Does |
 |------|------|
-| `port/tools/perf.py segment --a BUILD --exe game.exe --out DIR --state FILE [--warmup N] [--signed-in] -- ARGS` | Every late frame and long tick of one stretch of play (a save state, or a replay from a blank) put down to its cause: the game's function (translated or interpreted), a wait, a kit part or the system, worst first, with a frame-time chart. Build box A or build box B; the user's laptop only as `MAIN_LAPTOP_OK=final-timing`. docs/PERF_TOOLKIT.md. |
+| `port/tools/perf.py segment --a BUILD --exe game.exe --out DIR --state FILE [--warmup N] [--signed-in] -- ARGS` | Every late frame and long tick of one stretch of play (a save state, or a replay from a blank) put down to its cause: the game's function (translated or interpreted), a wait, a kit part or the system, worst first, with a frame-time chart. MAGNUS or laptop2; the user's laptop only as `MAIN_LAPTOP_OK=final-timing`. docs/PERF_TOOLKIT.md. |
 | `bounded.py SECONDS CMD...` | Runs CMD with a hard limit and kills its whole process tree (`taskkill /T /F`) on expiry, exit 124. Git Bash `timeout` leaves java.exe/python.exe grandchildren running. |
 | `watchdog.py --project DIR... [--workers N] [--minutes M]` | Polls the running servers each minute; exits 1 with `ACTION:` as soon as one is unreachable, usage-blocked, finished, short of workers or has its loop off. Always bounded. |
 | `requeue.py --project DIR --note TEXT (--rx REGEX \| ADDR... \| @FILE) [--status S,S] [--seed NOTE [--stale]] [--dry]` | Requeues by verdict_detail regex (statuses default `skipped,failed`) or by address. `--seed` starts the re-match from the current matched C (`--stale`: from `matched_stale/` first, to get back C a faulty harness forced out), judged before any agent run. Through the server's `/api/requeue` when it runs; otherwise on the ledger directly, exactly as the server does, after a backup to `state/ledger.before-requeue-<time>.json`. |
@@ -48,7 +48,7 @@ Defender kills such processes as Trojan:Win32/Commando.A!ml.
 
 ### Build-version tables (which SDK build, compiler and middleware a game or symbol set has)
 
-One table per console in `docs/`: `GAMECUBE_BUILD_VERSIONS.md` (319 sets), `XBOX360_BUILD_VERSIONS.md` (293), `XBOX_BUILD_VERSIONS.md` (5), `DREAMCAST_BUILD_VERSIONS.md` (7) and `SATURN_BUILD_VERSIONS.md` (9 retail discs). GameCube, Xbox, Dreamcast and Saturn are made by `targets/gamecube_ppc/tools/symbol_inventory.py` (`--console xbox|dreamcast|saturn` before `scan`, `report` or `one`; readers in `tools/symset_xbox.py` and `tools/symset_sega.py`, shared writer in `tools/symset_consoles.py`); Xbox 360's by `targets/xbox360_ppc/tools/pdb_content.py`. `report` rewrites only the part of a doc between its `<!-- sets -->` and `<!-- indexes -->` markers.
+One table per console in `docs/`, each with an "Our ports" section for the games we port: `GAMECUBE_BUILD_VERSIONS.md` (319 sets), `XBOX360_BUILD_VERSIONS.md` (293), `XBOX_BUILD_VERSIONS.md` (5), `DREAMCAST_BUILD_VERSIONS.md` (7) and `SATURN_BUILD_VERSIONS.md` (9 retail discs). GameCube, Xbox, Dreamcast and Saturn are made by `targets/gamecube_ppc/tools/symbol_inventory.py` (`--console xbox|dreamcast|saturn` before `scan`, `report` or `one`; readers in `tools/symset_xbox.py` and `tools/symset_sega.py`, shared writer in `tools/symset_consoles.py`); Xbox 360's by `targets/xbox360_ppc/tools/pdb_content.py`. `report` rewrites only the part of a doc between its `<!-- sets -->` and `<!-- indexes -->` markers.
 
 **Not ours, kept apart:** `docs/external/n64/` is a snapshot (taken 2026-11-19, upstream commit `34a4fdf3e7`) of the public Nintendo 64 table from [N64-Decomp-Kit](https://github.com/TheGh0stShip/N64-Decomp-Kit): 66 retail ROMs with libultra release, compiler family and microcode each. GPL-3.0, with its own `LICENSE` and a `SOURCE.md`; never edit it. Refresh it with `py -3.12 -I tools/symset_consoles.py refresh-n64`: it pulls the clone in `External/N64-Decomp-Kit`, copies the files when the commit changed and prints the games added or removed and the values changed; a failed pull or an empty table leaves the snapshot as it is.
 
@@ -98,6 +98,7 @@ editing it by hand.
 - `jobreg.py`: Job registry: every heavy job (a Ghidra prepare run, a rejudge, a mutation audit, the full test suite, a re-check, a wave, a regress gate) goes through one ...
 - `junk_ram.py`: Report-only junk-RAM check (docs/proposals/learnings_dc_decomp_kickoff.md idea 2): run a function's C on each of its vectors twice, with the guest RAM nobody ...
 - `land_smoke.py`: Live-prepare smoke for a landing: a real preparation per game with the code being landed, on the live state as it is.
+- `m68k_translate.py`: Translates the executed code of a 68000 program (a Saturn game's sound driver in sound RAM) to C blocks for the Saturn kit's 68000 (port/saturn/sat_m68k.c): ...
 - `mid_entries.py`: Second entry points folded into another function's body (core/mid_entries.py): each needs an entry override.
 - `mirror_ptrs.py`: List the functions whose 0x0c...... RAM pointers may be compared raw (the mirror rule, docs/PROOF_GATES.md).
 - `mutation_audit.py`: Standing mutation audit (docs/PROOF_GATES.md section 2b): no judge or oracle change may lower the kill rate.
@@ -156,7 +157,7 @@ editing it by hand.
 - `AutoOnboard/onboard_gaps.py`: GAPS.md for a workspace, from the records a translator pass leaves (tools/AutoOnboard/autoonboard.py's gaps stage; also run on its own, read-only, on any ...
 - `AutoOnboard/onboard_gc.py`: The GameCube adapters of tools/AutoOnboard/autoonboard.py's stages (onboard_stages): disc, extract, census and the boot contract, each calling the existing ...
 - `AutoOnboard/onboard_prove.py`: `onboard.py prove`: the three proofs an onboarded game's build gets before it goes live, in one command.
-- `AutoOnboard/onboard_remote.py`: Runs tools/AutoOnboard/autoonboard.py's build-box stages on build box B or build box A in one ssh call: one script over stdin, a check that no -benchmark process runs ...
+- `AutoOnboard/onboard_remote.py`: Runs tools/AutoOnboard/autoonboard.py's build-box stages on laptop2 or MAGNUS in one ssh call: one script over stdin, a check that no -benchmark process runs ...
 - `AutoOnboard/onboard_sat.py`: The Saturn adapters of tools/AutoOnboard/autoonboard.py's stages (onboard_stages.STAGES): disc, extract, census, symbols and boot, each calling the existing ...
 - `AutoOnboard/onboard_stages.py`: The stages of tools/AutoOnboard/autoonboard.py: per stage its contract (what it needs, the existing tool it calls, where it runs, the verdict it writes) and ...
 - `AutoOnboard/onboard_symbols.py`: tools/AutoOnboard/autoonboard.py's symbols stage, one acceptance rule for every console with symbol sets (Xbox 360, GameCube).

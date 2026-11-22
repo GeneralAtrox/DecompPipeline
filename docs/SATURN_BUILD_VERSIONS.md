@@ -1,6 +1,6 @@
 # Sega Saturn: where to find which SDK versions
 
-The Saturn has almost no development symbol sets, so this table leads with **retail discs**: for each disc on our drives it gives the Sega library stamps (SBL or SGL builds of the system, CD-file-system and stream libraries), the sound driver, the middleware and, where the disc says, the compiler. Below it are the signature sets we hold for matching library code. Made with `targets/gamecube_ppc/tools/symbol_inventory.py --console saturn` (readers in `tools/symset_sega.py`, disc reader `targets/saturn_sh2/tools/satdisc.py`, table writer in `tools/symset_consoles.py`) on 2026-11-19.
+The Saturn has almost no development symbol sets, so this table leads with **retail discs**: for each disc on our drives it gives the Sega library stamps (SBL or SGL builds of the system, CD-file-system and stream libraries), the sound driver, the middleware and, where the disc says, the compiler. Below it are the signature sets we hold for matching library code, and an **Our ports** section: the retail build of every Saturn game we port, with where each fact came from. Made with `targets/gamecube_ppc/tools/symbol_inventory.py --console saturn` (readers in `tools/symset_sega.py`, disc reader `targets/saturn_sh2/tools/satdisc.py`, table writer in `tools/symset_consoles.py`) on 2026-11-19.
 
 **What this is made from.** Only facts read from the discs' own files: the IP.BIN header (product number, version), the library stamp lines inside the program and system files, the sound driver's version string, middleware markers and the file list. Only code-like files up to 4 MB are read in full; every other file is read for a magic number only, so no whole disc is read. **Nothing from a disc is copied into this table**: only product numbers, version stamps and counts. Blast Chamber's disc files were read for this table and nothing else (no run, build or onboarding). A field that could not be read says "not read" or "none found". The same facts are published as `SATURN_DISCS.csv` and `SATURN_DISCS.json` (stable field names, one row per disc).
 
@@ -91,3 +91,22 @@ Note the version scheme: the stamps inside games (`GFS_SBL 2.10`) are the stamps
 | Ver2.04 96/01/25 | Robo Pit (Europe); Saturn Bomberman (Japan) (SegaNet) |
 | not read | Dragon Force (Europe); Dragon Force (Japan) (Rev A) (10M); Dragon Force (USA); Dragon Force II - Kami Sarishi Daichi ni (Japan) (Rev A); Saturn Bomberman (Europe) |
 <!-- /indexes -->
+
+## Our ports
+
+<!-- ports -->
+Retail builds of the games we port (paths are under `C:/Projects/Phangrade`). **Source** names where each fact was read: a project's own docs, or a header or string read of the game's executable on our disk. "n.r." means not recorded anywhere we looked; no value is guessed. Nothing here is copied from a disc: only version numbers, build dates and library names.
+
+Library stamps, sound driver and middleware are from this document's own disc scan (the table above); the compiler is from the project notes, because no disc states it.
+
+| Game | Retail build | SDK build | Compiler | Middleware | Source |
+|---|---|---|---|---|---|
+| Robo Pit | Europe, T-10002H50 V1.001 | SGL: GFS_SGL and STM_SGL 2.11 (1996-03-21); sound driver Ver2.04 96/01/25 | GCC (version n.r.) | Cinepak (4 `.cpk` files) | disc scan above; `Integrations/SegaSaturn/Robopit/research/README.md` |
+| Saturn Bomberman | Europe MK-81070 V1.000, USA MK-81070 V1.003, Japan SegaNet T-14305G V1.001 | SBL: GFS_SBL and STM_SBL 2.10 (1996-02-01), SYS 2.21 / 2.10, PCM 1.15; sound driver Ver2.04 (USA also Ver1.31) | GCC (version n.r.) | Cinepak (3 files) | disc scan above; `Integrations/SegaSaturn/SATURN_TEST_GAMES.md` |
+| Dragon Force | Europe MK-8138250 V1.100, USA T-12703H V1.000, Japan GS-9028 V1.011 | CPK 1.10 and PCM 1.16 (1995-03-31) only; no SBL/SGL stamp | GCC, mostly without a frame pointer | Cinepak (12 to 16 files) | disc scan above; `Integrations/SegaSaturn/SATURN_TEST_GAMES.md` |
+| Dragon Force II | Japan GS-9184 V1.007 | SBL: GFS_SBL 2.14 (1997-04-11), SYS 2.50, CDC 1.22, BUP 1.25, CPK 1.20; sound driver files `SDDRVSA.204` and `.209` (no version string read) | GCC with a frame pointer | CRI ADX (48 files) | disc scan above; `Integrations/SegaSaturn/SATURN_TEST_GAMES.md` |
+| Blast Chamber (reserved for the next pipeline test; no work done) | Europe T-13003H50 V1.000 | no SBL/SGL stamp in `1STPROG.BIN` or `2NDPROG.BIN`; sound driver Ver1.31 95/06/20 | n.r. | none found | disc files read only, in this document's scan |
+
+GCC versions are not recorded for any of the four; no Saturn disc here states its compiler.
+
+<!-- /ports -->

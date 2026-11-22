@@ -155,7 +155,7 @@ u32 sat_frt_count(void)
 {
     u32 cks = g_oc[0x16] & 3u, shift = cks == 3u ? 0u : 2u * cks; /* TCR's CKS: clock / 8, 32 or 128 (3 is an external clock, not modelled) */
     if (sat_sys_det()) return sat_det_frt(shift);
-    return (u32)(sat_clock_ticks(3579545u >> shift) & 0xffffu);
+    return sat_sys_kept(2, (u32)(sat_clock_ticks(3579545u >> shift) & 0xffffu)) & 0xffffu; /* kept in a real-clock recording (sat_sys.c) */
 }
 
 static u32 oc_read(u32 a, u32 size)

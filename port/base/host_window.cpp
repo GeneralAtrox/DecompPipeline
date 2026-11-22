@@ -372,17 +372,26 @@ extern "C" void host_window_title_extra(const char *extra)
 // The events are taken on a fiber of their own (host_modal.cpp), so a menu held open or a drag lends the game its ticks.
 extern "C" void gfx_pump(void)
 {
-    if (!g_window) return;
+    if (!g_window || gfx_batch_pump_later()) return; // inside a picture's take of the lock (gfx_batch): at its end
     g_pump_thread = GetCurrentThreadId();
     if (!g_paused && (g_extra_gen != g_extra_shown || port_speed_gen() != g_speed_shown)) // another thread's extra, fast forward
         g_extra_shown = g_extra_gen, g_speed_shown = port_speed_gen(), set_title(title_extra());
     frame_counter(); /* frames shown by the other thread (--present-thread) count here */
     host::modal_pump([] { // the events on the modal fiber (host_modal.cpp): a menu held open keeps the game running
-        for (SDL_Event ev; SDL_PollEvent(&ev);) {
-            gfx_lock();
-            host::bar_event(&ev); // Esc, Guide, the pointer at a full screen's top: the title bar (host_bar_open.cpp)
-            handle(ev);
-            gfx_unlock();
+        // Polled holding no lock (a menu held open runs the game from inside the poll), then handled under one take of the
+        // device-context lock for them all, not one an event: each take could wait for a shown frame. An event with text
+        // (SDL's memory, gone at the next poll) is handled before polling again.
+        SDL_Event ev[16];
+        for (int n = 0, more = 1; more;) {
+            more = SDL_PollEvent(&ev[n]);
+            Uint32 ty = more ? ev[n++].type : 0;
+            if (n && (!more || n == 16 || ty == SDL_EVENT_TEXT_INPUT || ty == SDL_EVENT_TEXT_EDITING || ty == SDL_EVENT_DROP_FILE ||
+                      ty == SDL_EVENT_DROP_TEXT)) {
+                gfx_lock();
+                for (int i = 0; i < n; i++) host::bar_event(&ev[i]), handle(ev[i]); // Esc, Guide, the pointer at a full screen's top: the title bar (host_bar_open.cpp)
+                gfx_unlock();
+                n = 0;
+            }
         }
         host::bar_poll(); // a title bar menu asked for: opened here, outside the lock, where the native menu's loop ran
     });

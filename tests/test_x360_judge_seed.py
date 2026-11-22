@@ -4,7 +4,7 @@ reads r5 or f1 outside its signature, r12 (a funclet's parent frame) or the CR (
 vectors.txt R and F, and r12 and the CR fields a function reads first from A; the runner's tcx_begin takes the same
 lines), and its C, built with the judge runtime and run by runner.exe, gives the result worked out from the PowerPC
 ISA. Planted wrong C is rejected: the register read as 0 (the old silent form) and the register off by one.
-Needs cl (config.local.json vcvars), so it runs on build box A or build box B.
+Needs cl (config.local.json vcvars), so it runs on MAGNUS or laptop2.
 usage: python tests/test_x360_judge_seed.py
 """
 import pathlib

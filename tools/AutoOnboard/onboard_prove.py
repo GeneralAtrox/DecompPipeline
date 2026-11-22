@@ -1,7 +1,7 @@
 """`onboard.py prove`: the three proofs an onboarded game's build gets before it goes live, in one command.
 
     py -3.12 tools/onboard.py prove --project GAME_DIR [--title VB:SHA[:INPUT]] [--replay REC] [--live DIR] [--stop-at N]
-                                    [--here | --host build box B|Build box A --remote-project DIR --remote-dp DIR]
+                                    [--here | --host laptop2|magnus --remote-project DIR --remote-dp DIR]
                                     [--skip replay,title,launcher] [--seconds N]
 
   replay    a recording played on the live build and on this one (port/tools/replay_compare.py, every frame and the
@@ -386,7 +386,7 @@ def main(argv=None):
     ap.add_argument("--seconds", type=int, default=2700, help="each check's bound")
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--here", action="store_true")
-    g.add_argument("--host", choices=("Build box B", "Build box A"))
+    g.add_argument("--host", choices=("laptop2", "magnus"))
     ap.add_argument("--remote-project")
     ap.add_argument("--remote-dp")
     a = ap.parse_args(argv)

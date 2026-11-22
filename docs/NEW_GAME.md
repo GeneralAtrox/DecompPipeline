@@ -35,7 +35,7 @@ A new game starts with the onboarding tool (every future game is static decompil
 the game folder (`C:\Projects\Phangrade\Integrations\<Console>\<Game>`), then:
 
 ```
-py -3.12 tools/AutoOnboard/autoonboard.py --project <game folder> --console dreamcast --name "<Game>" --host build box B --remote-project <its folder there>
+py -3.12 tools/AutoOnboard/autoonboard.py --project <game folder> --console dreamcast --name "<Game>" --host laptop2 --remote-project <its folder there>
 ```
 
 (on a build box itself: `--here` instead of `--host`). It runs the stages project, machine, disc, extract, census, symbols,

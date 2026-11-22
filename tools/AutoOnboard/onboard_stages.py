@@ -122,7 +122,7 @@ CONFIG_PATTERNS = ("config.local.json", "*/config.local.json", "*/dp/config.loca
 
 def sibling_configs(tool, levels=3):
     """Other DecompPipeline checkouts' config.local.json on this machine, newest first: up to `levels` folders above this
-    checkout (never a drive's root), each searched by CONFIG_PATTERNS. Build box A's C:/dpx/<Game>/dp clones and a worktree's
+    checkout (never a drive's root), each searched by CONFIG_PATTERNS. MAGNUS's C:/dpx/<Game>/dp clones and a worktree's
     main checkout are found this way (onboard_remote's UPDATE takes ghidra_home from the same places)."""
     own = (pathlib.Path(tool) / "config.local.json").resolve()
     found = {}
@@ -227,7 +227,7 @@ def ghidra_project(ws, cfg):
                          [f"\"ghidra_dir\" in {ws / 'project.json'}: a folder with no element starting with '.'"],
                          "set ghidra_dir (core/paths) to such a folder, then run again. A game folder under "
                          "Integrations has none by default; a project under .work needs one outside it (8.3 "
-                         "short names are off on build box B's D:)")
+                         "short names are off on laptop2's D:)")
     return gdir / "ghidra" / f"{cfg['ghidra_name']}.gpr"
 
 

@@ -16,7 +16,7 @@
 
 #include "xb_game.h"
 
-/* A replay's time limit at 2 frames a second: Too Human ran 12653 frames in 900 s headless on build box A (14 a second), but only 2 to 4 a second in its first
+/* A replay's time limit at 2 frames a second: Too Human ran 12653 frames in 900 s headless on MAGNUS (14 a second), but only 2 to 4 a second in its first
  * 90 s while it loads, and the limit is only a guard against a hang: --stop-at ends the run at its frame */
 /* No fixed-clock replay yet. The fixed clock moves a microsecond on every look at the time base from any guest thread, and Too Human runs some thirty
  * guest threads on host threads. In a dump's replay on it, the render thread's loader started the movie player 39 times in frame 2 until guest

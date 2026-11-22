@@ -6,7 +6,7 @@ Too Human's bring-up stopped on 829e4f08 (under the stream thread 829b89e8), whi
 placement by mask and z). As with `vupkd3d128`, the judge still refuses a function with it (`TcFixups.refuseVector`: the
 semantics come from Xenia, not the architecture), so such a function is translated but not judged.
 
-`pk_check.py` (build box A, JDK `<tools>\dp\jdk-21.0.12.1+1`, cl from `core.check.msvc_env`) compiles the oracle's own
+`pk_check.py` (MAGNUS, JDK `C:\Tools\dp\jdk-21.0.12.1+1`, cl from `core.check.msvc_env`) compiles the oracle's own
 TcVmxOp..TcVmxFloat with `PkCheck.java`, which prints `vpkd3d` for every type, mask and z over 53 edge words (NaNs, infinities,
 signed zeros, denormals, clamps, the fixed-point bases, half-precision ties and denormals, 65504..65536) and 400 random vectors
 each. A C program built from `vmx.helper_text(["xv_vpkd3d"])` compares lane by lane.

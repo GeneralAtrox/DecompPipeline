@@ -58,9 +58,9 @@ The coordinator asked me to make the user's calls overnight and take the option 
    The proof's master tree used the branch's `core/mutation.py`, whose only change is that report. The verdicts
    are master's. Without it, a lost kill could hide behind a gained one.
 
-## The proof (build box B, MSVC 14.44)
+## The proof (laptop2, MSVC 14.44)
 
-All of it ran on build box B, on private copies of five workspaces: Grandia, Skies of Arcadia, Toy Commander, Power
+All of it ran on laptop2, on private copies of five workspaces: Grandia, Skies of Arcadia, Toy Commander, Power
 Stone 2 and Spawn (main). The functions are the mutation audit's standing sample (`tools/mutation_audit/sample.json`).
 Every one was prepared fresh in three runs:
 - `land_off`: master, flags off;
@@ -150,14 +150,14 @@ This check was not run here, because the main laptop is in use. The coordinator 
 landing. It is owed before any judging restarts on the main laptop, and at the latest when TC, Spawn or PS2 game
 work resumes there.
 
-**What it shows.** The main laptop's judge gives every mutant the same outcome as build box B's on the same harnesses.
+**What it shows.** The main laptop's judge gives every mutant the same outcome as laptop2's on the same harnesses.
 
 **How to run it**, on the main laptop with `config.local.json`'s vcvars pinned to 14.44 (as in
 `2026-10-23/compiler_14.44.md`):
-1. Make a folder, for example `C:\dpwork\prewave-local`, laid out like build box B's `%USERPROFILE%\dpwork\prewave`:
-   - `ws\` copied from build box B;
+1. Make a folder, for example `C:\dpwork\prewave-local`, laid out like laptop2's `%USERPROFILE%\dpwork\prewave`:
+   - `ws\` copied from laptop2;
    - `repo-rb`: a worktree of this branch's head;
-   - `repo-rb\tests\.work\probe-KEY_rb_on\harness`: the five keys' harness folders, copied from build box B.
+   - `repo-rb\tests\.work\probe-KEY_rb_on\harness`: the five keys' harness folders, copied from laptop2.
 2. Run, from `repo-rb`:
    ```
    $env:DP_PREWAVE_DIR = "<the folder of step 1>"

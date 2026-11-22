@@ -30,6 +30,9 @@ void gfx_lock_present_thread(void); /* called by that thread, once */
 int gfx_on_present_thread(void);
 void gfx_lock_waits(unsigned *n, unsigned long long *us); /* the game's thread's waits for the lock so far, in us */
 int gfx_lock_wanted(void);          /* the game's thread is waiting for the lock: that thread lets it have it */
+void gfx_lock_report(double secs);  /* present.c's 5 s lines: the game's thread's waits for the lock and takes of it */
+void gfx_batch(int on);             /* 1: a picture's device work under one take (the game's thread); 0: its end, then a pump asked for */
+int gfx_batch_pump_later(void);     /* gfx_pump inside a batch: 1, and it runs at the batch's end */
 void *host_window_hwnd(void);
 void host_window_frame(void);                                /* a frame was presented (the frame-rate counter) */
 void host_window_title_extra(const char *extra);             /* the title bar's " - extra" (a game's screen, the level editor); any thread */

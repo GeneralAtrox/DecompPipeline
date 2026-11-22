@@ -10,8 +10,8 @@ Every expected value below is worked out from that rule by hand, not taken from 
 check nothing else moved. Registers: f2 = frA, f3 = frC (fmul, multiply-adds) or frB (fadd, fsub, fdiv), f4 = frB of
 the multiply-adds. Compared bit for bit (no NaN-payload tolerance).
 
-Leg A prints "SKIPPED: needs cl" without config.local.json's vcvars; leg B needs ghidra_home and java_home (build box A or
-Build box B) and a temp folder with no part starting with "." (Ghidra refuses such a project path): set X360_VOTE_WORK.
+Leg A prints "SKIPPED: needs cl" without config.local.json's vcvars; leg B needs ghidra_home and java_home (MAGNUS or
+laptop2) and a temp folder with no part starting with "." (Ghidra refuses such a project path): set X360_VOTE_WORK.
 usage: python tests/test_x360_fp_nan.py
 """
 import os

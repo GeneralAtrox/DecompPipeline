@@ -65,7 +65,7 @@ class Sync(unittest.TestCase):
         shutil.rmtree(self.d, ignore_errors=True)
 
     def sync(self, disc=None):
-        return R.sync("Build box A", self.dp, self.rdp.as_posix(), self.proj, self.rproj.as_posix(), disc, (".cue",))
+        return R.sync("magnus", self.dp, self.rdp.as_posix(), self.proj, self.rproj.as_posix(), disc, (".cue",))
 
     def test_clone_then_fetch_keeps_local_config(self):
         self.rproj.mkdir()
@@ -119,7 +119,7 @@ class Sync(unittest.TestCase):
         sigs = self.d / "sigs"
         sigs.mkdir()
         (sigs / "sgl21.sig").write_bytes(b"s" * 300)
-        got = R.sync("Build box A", self.dp, self.rdp.as_posix(), self.proj, self.rproj.as_posix(), None, (".cue",),
+        got = R.sync("magnus", self.dp, self.rdp.as_posix(), self.proj, self.rproj.as_posix(), None, (".cue",),
                      refs=[sigs / "sgl21.sig"])
         self.assertNotIn("error", got, got)
         self.assertEqual((self.rproj / "reference" / "sgl21.sig").read_bytes(), b"s" * 300)
@@ -143,7 +143,7 @@ class Sync(unittest.TestCase):
         src = self.d / "gs"
         src.mkdir()
         (src / "df_dialogue.c").write_text("int x;", encoding="utf-8")
-        got = R.sync("Build box A", self.dp, self.rdp.as_posix(), self.proj, self.rproj.as_posix(), None, (".cue",),
+        got = R.sync("magnus", self.dp, self.rdp.as_posix(), self.proj, self.rproj.as_posix(), None, (".cue",),
                      game_src=[src / "df_dialogue.c"])
         self.assertNotIn("error", got, got)
         self.assertEqual(sorted(f.name for f in (self.rproj / "game_src").iterdir()), ["df_dialogue.c"])
@@ -222,7 +222,7 @@ class Sync(unittest.TestCase):
 class Batch(unittest.TestCase):
     def test_remote_gets_its_own_disc_path_and_a_failed_sync_stops_the_run(self):
         (TOOL / "tests" / ".work").mkdir(parents=True, exist_ok=True)
-        a = types.SimpleNamespace(host="Build box A", remote_dp="D:/dp", remote_project="D:/p", disc="C:/local/disc.cue",
+        a = types.SimpleNamespace(host="magnus", remote_dp="D:/dp", remote_project="D:/p", disc="C:/local/disc.cue",
                                   inputs=None, only=None, seconds=100, late_seconds=None, changed=None, here=False, dry_run=False)
         project = pathlib.Path(tempfile.mkdtemp(prefix="b_", dir=TOOL / "tests" / ".work"))
         ctx = onboard.Ctx(a, project, "saturn", "G")
@@ -245,7 +245,7 @@ class Batch(unittest.TestCase):
             shutil.rmtree(project, ignore_errors=True)
 
     def test_a_remote_run_writes_the_game_folders_start_game_bat_here(self):
-        # Dragon Force 2026-11-16: the project is <game>\.workuto and every stage ran on build box A, so no root bat
+        # Dragon Force 2026-11-16: the project is <game>\.workuto and every stage ran on MAGNUS, so no root bat
         (TOOL / "tests" / ".work").mkdir(parents=True, exist_ok=True)
         top = pathlib.Path(tempfile.mkdtemp(prefix="g_", dir=TOOL / "tests" / ".work"))
         game = top / "Some Game"
@@ -253,7 +253,7 @@ class Batch(unittest.TestCase):
         (game / "LOCATIONS.md").write_text("x", encoding="utf-8")
         project = game / ".work" / "auto"
         (project / ".work" / "onboard").mkdir(parents=True)
-        a = types.SimpleNamespace(host="Build box A", remote_dp="D:/dp", remote_project="D:/p", disc=None, inputs=None,
+        a = types.SimpleNamespace(host="magnus", remote_dp="D:/dp", remote_project="D:/p", disc=None, inputs=None,
                                   only="boot", seconds=100, late_seconds=None, changed=None, here=False, dry_run=False)
         ctx = onboard.Ctx(a, project, "saturn", "Some Game")
         old = (R.run, R.sync)
@@ -269,7 +269,7 @@ class Batch(unittest.TestCase):
             shutil.rmtree(top, ignore_errors=True)
 
     def test_a_remote_boot_brings_its_proven_build_and_flags_here(self):
-        # Dragon Force 2026-11-16: boot proved port/build/onboard on build box A with --fallback on, but nothing brought that
+        # Dragon Force 2026-11-16: boot proved port/build/onboard on MAGNUS with --fallback on, but nothing brought that
         # build here; it was copied by hand and the bat started it with no flags, and the user's launch crashed.
         (TOOL / "tests" / ".work").mkdir(parents=True, exist_ok=True)
         top = pathlib.Path(tempfile.mkdtemp(prefix="g_", dir=TOOL / "tests" / ".work"))
@@ -286,7 +286,7 @@ class Batch(unittest.TestCase):
             (rbuild / n).write_bytes(b)
         (project / "port" / "build" / "onboard_np").mkdir(parents=True)
         (project / "port" / "build" / "onboard_np" / "game.exe").write_bytes(b"old")
-        a = types.SimpleNamespace(host="Build box A", remote_dp="D:/dp", remote_project=far.as_posix(), disc=None, inputs=None,
+        a = types.SimpleNamespace(host="magnus", remote_dp="D:/dp", remote_project=far.as_posix(), disc=None, inputs=None,
                                   only="boot", seconds=100, late_seconds=None, changed=None, here=False, dry_run=False,
                                   fallback="on", pointers="off")
         ctx = onboard.Ctx(a, project, "saturn", "Some Game")
@@ -383,7 +383,7 @@ class Batch(unittest.TestCase):
             (dumps / "1_replay" / "port.log").write_text(
                 "fallback: 0607a000 entries 3 instructions 96 from 0606b6bc < 0606ae6c\n", encoding="utf-8")
             self.assertEqual(SAT.play_seeds(project), ["0606b734", "0606b78e", "0607a000"])
-            a = types.SimpleNamespace(host="Build box A", remote_dp="D:/dp", remote_project="D:/p", disc=None, inputs=None,
+            a = types.SimpleNamespace(host="magnus", remote_dp="D:/dp", remote_project="D:/p", disc=None, inputs=None,
                                       only="boot", seconds=100, late_seconds=None, changed=None, here=False,
                                       dry_run=False, fallback="on", pointers="on")
             ctx = onboard.Ctx(a, project, "saturn", "G")

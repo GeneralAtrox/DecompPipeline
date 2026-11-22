@@ -135,15 +135,12 @@ static void time_stamp_update(void)
     wr64(at, ms * 10000u);
     wr64(at + 8u, ms * 10000u);
     wr32(at + 0x10u, (u32)ms);
-    xb_net_game_members_heard((u32)ms);   /* after: 821b58c8 subtracts unsigned, so a member's time ahead of the clock reads as an age of weeks */
 }
 
 /* Each shown frame ends here, on the thread that pumps the window: the base's per-frame work, then the wait for the blank (the
  * original's Swap shows the frame on one). */
 void xb_tick_end(void)
 {
-    xb_net_check_tick();
-    xb_net_test_stall();
     u32 frame = xb_frame_number();
     game_log_poll(frame);
     scene_dump_poll(frame);

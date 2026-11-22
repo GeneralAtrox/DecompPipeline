@@ -87,8 +87,12 @@ PLANTS = {  # name: (old, new), in input_kbm.c, or (file, old, new)
     # focus_lost and menu_open release it, and each read releases it again while the window is not the player's: one
     # plant for both, where the letting go happens
     "the game's mouse never let go": ("input_kbm_mouse.c", "    g_m.captured = 0, g_m.buttons = 0, g_swallow = 0;\n", ""),
-    "the recapturing click is the game's": ("input_kbm_mouse.c", "g_m.captured = 1, g_swallow |= bit;",
-                                            "g_m.captured = 1, g_m.buttons |= bit, g_m.pressed |= bit;"),
+    "look: the recapturing click is the game's": ("input_kbm_mouse.c", "else g_swallow |= bit;",
+                                                  "else g_m.buttons |= bit, g_m.pressed |= bit;"),
+    "pointer: the recapturing click swallowed": ("input_kbm_mouse.c", "if (g_mode == PG_MOUSE_POINTER) g_m.buttons |= bit, g_m.pressed |= bit;",
+                                                 "if (g_mode == PG_MOUSE_POINTER) g_swallow |= bit;"),
+    "pointer: no take back on a move": ("input_kbm_mouse.c", "if (!g_m.captured && g_mode == PG_MOUSE_POINTER && kbm_window_ok()) {",
+                                        "if (0) {"),
     "the moves never cleared": ("input_kbm_mouse.c", "    g_m.dx = g_m.dy = 0.0f, g_m.pressed = 0, g_m.wheel = 0;\n", ""),
 }
 
@@ -128,7 +132,7 @@ def text_checks():
     win = (BASE / "host_window.cpp").read_text(encoding="utf-8")
     winm = win + (BASE / "host_mouse.cpp").read_text(encoding="utf-8")  # the mouse's events moved there
     for needle in ("input_kbm_mouse_button(which", "input_kbm_mouse_motion(e.motion.xrel", "input_kbm_mouse_wheel(notches)",
-                   "input_kbm_focus_lost();", "input_kbm_focus_gained();", "input_kbm_capture_wanted() != 0 &&",
+                   "input_kbm_focus_lost()", "input_kbm_focus_gained();", "input_kbm_capture_wanted() != 0 &&",
                    "SDL_SetWindowRelativeMouseMode(g_window, want);"):
         assert needle in winm, f"host_window.cpp/host_mouse.cpp: {needle} missing"
     mouse = (BASE / "host_mouse.cpp").read_text(encoding="utf-8")

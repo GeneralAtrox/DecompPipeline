@@ -219,7 +219,7 @@ static int xam_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
         return 1;
     }
     case 402: {   /* XamInputSetState(user, flags, XINPUT_VIBRATION *, ...): Too Human, first stop 8312e3ac under 82a45d00 <- 82a22398, Start Campaign with a
-                   * character (build box A mn21a). { u16 left motor, u16 right motor }, held until the next call: the base's rumble for that player (the
+                   * character (MAGNUS mn21a). { u16 left motor, u16 right motor }, held until the next call: the base's rumble for that player (the
                    * stronger motor, since the base drives both alike), off when --rumble is off; a pad not there is ERROR_DEVICE_NOT_CONNECTED as in 401 */
         XbPadState p;
         u32 v = (u32)a->r[2], left, right;
@@ -384,7 +384,7 @@ static int xam_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
         return 1;
     }
     case 705: {   /* XamShowKeyboardUI(user, flags, wide default, wide title, wide description, wide *result, room in characters, overlapped): Too Human, first
-                   * stop 8312e3dc under 82a46040 <- 828e8020, naming the new character after Start Campaign's class choice (build box A mn18a, r4 flags 4, no
+                   * stop 8312e3dc under 82a46040 <- 828e8020, naming the new character after Start Campaign's class choice (MAGNUS mn18a, r4 flags 4, no
                    * default). The console's own keyboard screen; the port draws none yet, so it is the player pressing Done on what the screen first holds:
                    * the default text, or with none, the profile's name (526), as the game would show it. Logged with the title */
         static const char name[] = "Player";

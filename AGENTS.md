@@ -102,7 +102,7 @@ New project: create the folder with `project.json`, copy `targets/<target>/templ
 ## Onboarding a game
 
 One command takes a disc to a title screen in the launcher:
-`py -3.12 tools/onboard.py --project GAME_DIR --console saturn --name "Game" --disc X.cue [--host build box A --remote-project DIR --remote-dp DIR] [--until register]`.
+`py -3.12 tools/onboard.py --project GAME_DIR --console saturn --name "Game" --disc X.cue [--host magnus --remote-project DIR --remote-dp DIR] [--until register]`.
 The stages run in this order: project, machine, disc, extract, census, symbols, boot, register, estimate, translate, gaps,
 then the overview. Machine runs first in every run that goes past it (not with `--only`): it checks this machine's `config.local.json` (Ghidra, 32-bit MSVC,
 vcpkg) and the Saturn signature library, fills what is missing from another checkout, and otherwise names the key to set; the stages that
@@ -270,7 +270,7 @@ The user's rules (2026-11-01), for DP and every port. Proof and survey: `docs/pr
    subject that says it fixes something and has no trailer; a fix worded otherwise still owes one. A commit that repairs a landing doesn't.
 3. **A kit change to host C lands with an AddressSanitizer result** (the user, 2026-11-09: "Yes, every landing"). A landing that
    changes `port/runtime`, `pvr`, `sdk`, `base` or `saturn` C gets one ASan build per console it touches (`build.py --asan`;
-   Saturn `DP_ASAN=1`), run on build box A or build box B. Each build first reports the planted overflow (`DP_ASAN_PLANT=1`), then
+   Saturn `DP_ASAN=1`), run on MAGNUS or laptop2. Each build first reports the planted overflow (`DP_ASAN_PLANT=1`), then
    one short replay of each of that console's core games runs with no ASan error (Dreamcast: Toy Commander, Power Stone 2,
    Spawn; Saturn: Robo Pit). `py -3.12 tools/asan_landing.py trailer --console C RESULTS` turns the runs into the line for
    the landing's last commit, `ASan: C tree T: plant caught; ...`, and refuses a missing plant, an error or a missing game.

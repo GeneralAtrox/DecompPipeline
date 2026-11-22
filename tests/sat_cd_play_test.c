@@ -2,7 +2,10 @@
  * tracks, commands written to CR1..CR4 as a game does, one sector a frame. Checks a pause (seek 0xffffff) and a resume
  * (play 0xffffff) as Robo Pit's pause menu sends them, and fast loads: a load fills the buffer in a frame, a movie (its
  * first sector starts "FILM") keeps the drive's rate, and that the NetLink modem's window (absent) is not decoded as CD
- * registers. Run by tests/test_sat_cd_play.py. */
+ * registers. The instant drive (a game's fast-loading-screens): a big read on a loading screen (a still, mostly black
+ * picture) is spread over 60 blanks, its sectors and the status asks answered at once held to a share a blank; one on a
+ * moving picture comes at once, one that stays black comes at once after its first blanks, and a second big read soon
+ * after a loading screen is never one (Dragon Force's battle read, 2026-11-22). Run by tests/test_sat_cd_play.py. */
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include "sat_cd.c"
@@ -14,9 +17,19 @@ static const SatTrack g_tracks[3] = {{0x41, 150}, {0x01, 1000}, {0x01, 2000}};
 /* a stand-in for each kit function sat_cd.c calls */
 void port_log(const char *fmt, ...) { (void)fmt; }
 void sat_map(u32 lo, u32 hi, const char *name, SatRead rd, SatWrite wr) { (void)lo, (void)hi, (void)name, (void)rd, (void)wr; }
-void sat_idle_ask(void) {}
+static u32 g_idle, g_vb;
+static int g_pic = 1;
+void sat_idle_ask(void) { g_idle++; }
 u32 sat_sys_hz(void) { return 75; }
-u32 sat_vblank_count(void) { return 0; }
+u32 sat_vblank_count(void) { return g_vb; }
+int port_option_find(const char *id) { (void)id; return -1; }
+int port_option_at(int index) { (void)index; return 0; }
+long long sat_sys_qpc(void) { return 0; }
+long long sat_sys_qpf(void) { return 1; }
+static int g_holds;
+void sat_sys_hold(long long began, unsigned ms) { (void)began, (void)ms; g_holds++; }
+int sat_video_picture(void) { return g_pic; }
+void sat_st(SatSt *io, void *p, u32 len) { (void)io, (void)p, (void)len; }
 int sat_sys_det(void) { return 1; }
 int sat_sys_virtual(void) { return 1; }
 int sat_sys_fast(void) { return 0; }
@@ -54,7 +67,8 @@ void cdb_connect_cd(u32 selector) { (void)selector; }
 u32 cdb_cd_selector(void) { return 0; }
 u32 cdb_last_part(void) { return 0; }
 int cdb_store(const u8 *raw, u32 fad) { (void)raw, (void)fad; return ++g_stored <= g_room; }
-u32 cdb_free(void) { return CD_BLOCKS; }
+static u32 g_held; /* sectors the buffer holds (the instant drive answers at once while it holds any) */
+u32 cdb_free(void) { return CD_BLOCKS - g_held; }
 u32 cdb_count(u32 part) { (void)part; return 0; }
 int cdb_info(u32 part, u32 pos, u32 *fad, u8 *fn, u8 *cn, u8 *sm, u8 *ci) { (void)part, (void)pos, (void)fad, (void)fn, (void)cn, (void)sm, (void)ci; return 0; }
 void cdb_delete(u32 part, u32 pos, u32 num) { (void)part, (void)pos, (void)num; }
@@ -83,6 +97,12 @@ static void cmd(u32 op, u32 pos24, u32 mode, u32 epos)
 static void frames(int n)
 {
     for (int i = 0; i < n; i++) sat_cd_frame();
+}
+
+/* the instant drive's frames: each a new vertical blank */
+static void blanks(int n)
+{
+    for (int i = 0; i < n; i++) g_vb++, sat_cd_frame();
 }
 
 int main(void)
@@ -146,6 +166,37 @@ int main(void)
     check(sat_cd_boot_dir("bomss") == 3, "boot folder: ISO names match in any case");
     check(sat_cd_boot_dir("0") == -1 && sat_cd_boot_dir("NOPE") == -1, "boot folder: a file or a missing folder is not one");
     check(sat_cd_boot_dir("") == 0 && g_ndir == 5, "boot folder: the root itself");
+
+    /* the instant drive, read as on; fast loads stay on from above */
+    g_instant = 1, g_room = 100000u, g_vb = 1000u, g_pic = 0, g_stored = 0;
+    cmd(0x10, 0x800000u | 200u, 0x00, 0x800000u | 128u);
+    blanks(1);
+    check(g_stored == 128u && !g_playing && !g_paced, "instant drive: a big read on a moving picture comes at once");
+
+    g_vb = 5000u, g_pic = 2, g_stored = 0, g_holds = 0;
+    cmd(0x10, 0x800000u | 200u, 0x00, 0x800000u | 256u);
+    blanks(1);
+    check(g_paced && g_screen_vb == 5000u && g_stored == (256u + 58u) / 59u, "instant drive: a loading screen's read a share a blank, from its play");
+    g_idle = 0, g_held = 1;
+    for (u32 i = 0; i <= g_pace; i++) cmd(0x00, 0, 0, 0);
+    g_held = 0;
+    check(g_idle == 1u, "instant drive: the status asks answered at once held to the blank's share");
+    blanks(57);
+    check(g_playing && g_stored < 256u, "instant drive: a loading screen's read not done before its 60 blanks");
+    blanks(2);
+    check(!g_playing && g_stored == 256u && g_holds == 1, "instant drive: a loading screen's read done in 60 blanks, then held");
+
+    g_vb = 5200u, g_stored = 0;
+    cmd(0x10, 0x800000u | 200u, 0x00, 0x800000u | 128u);
+    blanks(1);
+    check(g_stored == 128u && !g_paced, "instant drive: a big read soon after a loading screen is not a second one");
+
+    g_vb = 7000u, g_pic = 1, g_stored = 0;
+    cmd(0x10, 0x800000u | 200u, 0x00, 0x800000u | 256u);
+    blanks(1);
+    check(g_stored < 10u && g_playing, "instant drive: a read on black at a share until it shows what it is on");
+    blanks(6);
+    check(g_stored == 256u && !g_playing && !g_paced, "instant drive: a read that stays black then comes at once");
 
     puts(g_fail ? "FAILED" : "all ok");
     return g_fail;

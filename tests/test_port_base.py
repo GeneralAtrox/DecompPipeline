@@ -308,5 +308,74 @@ int main(void)
 }
 ''', [KIT / "base" / "session.c", KIT / "base" / "session_events.c"], "c")
 
+    def test_clock_round_trip(self):
+        # session_clock: a run's real-clock values (a blank's samples of sound) are kept in the seventh section and a replay
+        # gets them in order, then the run's own; a run whose values were all nominal (fixed clock) writes no seventh
+        # section, so its file is the one it always was and its replay keeps the run's own values
+        src = r"""
+#include <stdio.h>
+#include <string.h>
+#include "base.h"
+#include "session.h"
+static u32 g_vb;
+u32 port_vblank_count(void) { return g_vb; }
+int port_extra_drawing(void) { return 0; }
+int console_lockstep_pad(HostPad *pad) { (void)pad; return 0; }
+s32 console_lockstep_timer(s32 live) { return live; }
+int console_lockstep_time(HostTime *t) { (void)t; return 0; }
+int input_live(void) { return 0; }
+void port_log(const char *fmt, ...) { (void)fmt; }
+#define CHECK(c) do { if (!(c)) { printf("fail line %d: %s\n", __LINE__, #c); return 1; } } while (0)
+int main(int argc, char **argv)
+{
+    static const u32 live[6] = {882, 12, 7, 882, 2048, 1500};
+    HostPad pad;
+    u32 save = 5, got = 0;
+    long size = 0;
+    FILE *f = NULL;
+    (void)argv;
+    memset(&pad, 0, sizeof pad);
+    if (argc > 1) { /* the fixed clock: all nominal */
+        for (g_vb = 0; g_vb < 6; g_vb++) {
+            CHECK(session_clock(0, 882, 882) == 882);
+            session_pad(&pad);
+        }
+        CHECK(session_write("nominal.ptrec", "test\n"));
+        CHECK(fopen_s(&f, "nominal.ptrec", "rb") == 0 && f && fseek(f, 0, SEEK_END) == 0);
+        size = ftell(f);
+        fclose(f);
+        CHECK(size == 8 + 4 + 5 + 4 * 4 + 16 + 8); /* header, four sections (one pad entry), the two counts: nothing after */
+        CHECK(session_option("--replay", "nominal.ptrec") == 2 && session_replaying() && !session_marked("clock1"));
+        CHECK(!session_clock_replay(0) && session_clock(0, 900, 882) == 900); /* the run's own */
+        puts("ok");
+        return 0;
+    }
+    for (g_vb = 0; g_vb < 6; g_vb++) {
+        CHECK(session_clock(0, live[g_vb], 882) == live[g_vb]);
+        if (g_vb == 2) CHECK(session_clock(0, 1, 1) == 1); /* the CD audio's sectors: the second value of a blank */
+        CHECK(session_clock(1, 100 + g_vb, 0) == 100 + g_vb); /* where the blank came: a stream of its own */
+        session_pad(&pad);
+        if (g_vb == 3) session_save_read("a.sav", &save, 4, 1);
+    }
+    CHECK(session_write("clock.ptrec", "test\n"));
+    CHECK(session_option("--replay", "clock.ptrec") == 2 && session_replaying() && session_marked("clock1"));
+    for (g_vb = 0; g_vb < 6; g_vb++) {
+        CHECK(session_clock_replay(0) && session_clock_replay(1) && !session_clock_replay(2));
+        CHECK(session_clock_peek(1, 0, 0, &got) && got == 100 + g_vb && session_clock_peek(1, 0, 0, &got) && got == 100 + g_vb); /* not taken */
+        if (g_vb < 5) CHECK(session_clock_peek(1, 1, 0, &got) && got == 101 + g_vb); /* the one after */
+        CHECK(session_clock(0, 882, 882) == live[g_vb]);
+        if (g_vb == 2) CHECK(session_clock(0, 0, 1) == 1);
+        CHECK(session_clock(1, 7, 0) == 100 + g_vb);
+        session_pad(&pad);
+        if (g_vb == 3) CHECK(session_save_replayed("a.sav", &got, 4) == 1 && got == save);
+    }
+    CHECK(!session_clock_replay(0) && session_clock(0, 883, 882) == 883 && !session_clock_peek(1, 0, 0, &got)); /* run out: the run's own */
+    puts("ok");
+    return 0;
+}
+"""
+        for name, text in (("clock", src), ("clocknom", src.replace("argc > 1", "argc > 0"))):
+            self.build_run(name, text, [KIT / "base" / "session.c", KIT / "base" / "session_events.c"], "c")
+
 if __name__ == "__main__":
     unittest.main()
