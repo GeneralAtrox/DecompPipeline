@@ -18,7 +18,7 @@ sys.path.insert(0, str(TOOL / "tests"))
 sys.path.insert(0, str(TOOL))
 from test_sync import TMP  # noqa: E402,F401  (sets DECOMP_PROJECT when run alone)
 
-from core import agent, agent_cli, paths  # noqa: E402
+from core import agent, agent_cli, agent_runner, paths  # noqa: E402
 
 RATES = {"haiku": {"input": 1.0, "cache_read": 0.1, "cache_write_5m": 1.25, "cache_write_1h": 2.0, "output": 5.0,
                    "long_tokens": 100000, "long_x": 5}}
@@ -73,7 +73,8 @@ class RunAttempt(unittest.TestCase):
             return (None if reason else 0), "", reason
         cfg = {"agent_command": ["{python}", "-c", "pass"], "attempt_timeout_s": 5, "output_cap": None,
                "model": "haiku", "agent_rates": RATES}
-        with mock.patch.object(paths, "run_bounded", run_bounded):
+        claude = mock.patch.object(agent_runner, "choose", lambda c: agent_runner.CLAUDE)  # the claude preset's stream
+        with mock.patch.object(paths, "run_bounded", run_bounded), claude:
             return agent.run_attempt(cfg, TOOL, "task", TOOL / "tests" / ".work" / "kill_cost.jsonl",
                                      lambda m: None, threading.Event())
 

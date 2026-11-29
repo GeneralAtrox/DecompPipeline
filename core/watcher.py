@@ -15,11 +15,13 @@ import sys
 import threading
 import time
 
-from . import agent, gate, ghidra, paths, watch_brief
+from . import agent, agent_runner, gate, ghidra, paths, watch_brief
 
 SKIP_PREFIX = "oracle could not produce"
 WS = gate.WATCH / "ws"
 HISTORY = gate.WATCH / "history.json"
+NO_PROGRAM = ("idle: no agent program is set on this machine, so no watcher session starts and no try is counted "
+              "(set TCD_WATCHER_COMMAND, or put `claude` on PATH)")
 
 
 def defaults(cfg):
@@ -117,6 +119,10 @@ class Watcher:
     def run(self):
         try:
             while self.enabled():
+                if not agent_runner.watcher_program(self.o.cfg):  # no program: idle and say so, no try counted
+                    self.phase(None, NO_PROGRAM)
+                    time.sleep(5.0)
+                    continue
                 addr = self.next_target()
                 if addr is None:
                     time.sleep(1.0)
@@ -169,9 +175,9 @@ class Watcher:
     def command(self):
         d = defaults(self.o.cfg)
         override = os.environ.get("TCD_WATCHER_COMMAND")  # JSON list; dry runs with tools/fake_watcher.py
-        if override:
-            return [sys.executable if c == "{python}" else c.replace("{root}", str(paths.TOOL))
-                    for c in json.loads(override)]
+        if override or self.o.cfg.get("watcher_command"):  # config twin: any program, prompt on stdin
+            return agent_runner.custom_argv(dict(self.o.cfg, model=d["model"]),
+                                            json.loads(override) if override else self.o.cfg["watcher_command"])
         return [
             paths.resolve_exe(self.o.cfg["claude"]), "-p", "--model", d["model"],
             "--output-format", "stream-json", "--verbose",

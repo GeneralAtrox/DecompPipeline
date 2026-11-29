@@ -93,8 +93,8 @@ input[type=number] { font: 13px var(--mono); padding: 6px 4px; width: 52px; bord
   <label class="toggle" title="When off, the run stops after one function. When on, it continues with the next function even after a failure.">
     <input id="loop" type="checkbox"> Loop
   </label>
-  <label class="toggle" title="An Opus agent that repairs the oracle's input generator for functions skipped because the oracle could not produce enough valid tests. Every change must pass a strict server-side gate.">
-    <input id="watch" type="checkbox"> Watcher (Opus)
+  <label class="toggle" title="An agent that repairs the oracle's input generator for functions skipped because the oracle could not produce enough valid tests. Every change must pass a strict server-side gate.">
+    <input id="watch" type="checkbox"> Watcher
   </label>
   <button id="btnStop" class="danger">Stop all</button>
   <span class="spacer"></span>
@@ -111,7 +111,7 @@ input[type=number] { font: 13px var(--mono); padding: 6px 4px; width: 52px; bord
   </section>
 
   <section class="span2">
-    <h2>Claude account usage <button class="small" id="btnUsage" title="Runs a one-line Haiku session to read the current numbers">Refresh</button></h2>
+    <h2>Agent account usage <button class="small" id="btnUsage" title="Asks the agent program for the current numbers, when it can report them">Refresh</button></h2>
     <div class="usage" id="usage"></div>
     <div class="muted" id="usageText"></div>
   </section>

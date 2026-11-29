@@ -13,7 +13,7 @@ import threading
 import time
 
 from . import agent, busylog, callee_drift, check, filelock, global_extents, header_snapshot, infra, paths, readable
-from . import compare, proof, raw_consts
+from . import agent_runner, compare, handoff, proof, raw_consts
 from . import lean_proof, readable_lean, usage, verdict_memo
 from . import readable_check as rcheck
 from .readable_context import context_md, global_hint, pool_constants  # noqa: F401 (refine.py coverage uses them)
@@ -339,10 +339,12 @@ def refine(cfg, addr, model=None, max_attempts=3, log=print, stop_flag=None, eff
     acfg = dict(cfg, model=agent.readable_model(cfg, model), effort=agent.readable_effort(cfg, effort, raw_bytes),
                 attempt_budget_usd=cfg.get("readable_budget_usd", cfg.get("attempt_budget_usd")),
                 output_cap=cfg.get("readable_output_cap"), cache_ttl=cfg.get("readable_cache_ttl"))
+    if agent_runner.choose(acfg) == agent_runner.NONE:  # no agent program: the sandbox as a job folder
+        return handoff.park_refine(cfg, reg, addr, meta, prev_work, previous, kept, log)
     for _ in range(max_attempts):
         n = len(attempts) + 1
         box, task = build_sandbox(cfg, reg, addr, meta, prev_work, previous)
-        before = tree_hashes(box)
+        before, judge0 = tree_hashes(box), agent_runner.judge_before(acfg)
         tdir = runs / f"attempt-{n:02d}"
         tdir.mkdir(parents=True, exist_ok=True)
         t0 = time.time()
@@ -353,6 +355,8 @@ def refine(cfg, addr, model=None, max_attempts=3, log=print, stop_flag=None, eff
         shutil.copyfile(box / "work.c", work)
         att = {"n": n, "model": acfg["model"], "headers": header_snapshot.active_hash(), "duration_s": duration_s,
                **info}
+        if agent_runner.judge_changed(judge0):  # lockdown "pipeline": a changed judge taints every verdict
+            raise RuntimeError("judge files changed during the attempt: " + ", ".join(agent_runner.judge_changed(judge0)))
         if tree_hashes(box) != before:
             att.update(verdict="FAIL", tamper="a read-only sandbox file changed")
         elif info.get("api_error"):  # as core/job: work.c is still what the session started from (a machine draft

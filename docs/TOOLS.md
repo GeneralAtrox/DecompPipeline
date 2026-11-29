@@ -27,7 +27,7 @@ Defender kills such processes as Trojan:Win32/Commando.A!ml.
 | `junk_ram.py --project DIR [ADDR... \| @FILE] [--src ADDR=FILE] [--original] [--json FILE]` | Report only, Dreamcast. Runs a function's C on every vector twice, with the RAM nobody set (past the image) zero and filled with a per-address junk pattern (the image is padded with it: no runtime change), and lists vectors whose results differ. A difference alone is a lead: the original often reads unset RAM too. `--original` also runs the original machine code on both images with xemu and compares the C's junk run with the original's (the "junk verdict") on the vectors where xemu agrees with expected.txt and the original does not fault. `--original` is the judge's own junk pass (`core/junk_ram`, config `"junk_ram"`: off by default; on, a check that passes is judged again on junk RAM against xemu's run of the original). Proof: land junk and jjudge (2026-10-30). |
 | `open_list.py --project DIR [--out MD]` | Markdown list of every unmatched function with tier, size, attempts, blocker kind and reason. |
 | `import_from.py --from SRC --project DIR...` | `xproject.py` match + stage (bounded), then sets each target's `priority` to its staged imports. Servers stopped. |
-| `usage_report.py ledger\|attempts --project DIR...`, `usage_report.py sessions --hours H` | Token spend by project/model/outcome/tier/size; attempt token anatomy from `runs/`; Claude Code session spend. |
+| `usage_report.py ledger\|attempts --project DIR...`, `usage_report.py sessions --hours H` | Token spend by project/model/outcome/tier/size; attempt token anatomy from `runs/`; Claude Code session spend (Claude Code only). |
 | `usage_report.py readable --project DIR [--since 6h\|ISO] [--summary]` | Readable attempts: cache writes/reads, output, thinking, first call, turns, files read, refused commands, effort, PASS or not from state/readable.json; medians by verdict and effort (an effort A/B). |
 | `regress.py` | The pattern regression suite (below). |
 | `completeness.py --project DIR [--check] [--state DIR] [--known FILE]` | Accounts for every game-range byte: code, pool, switch table, padding, or a run the project explains in `state/known_runs.tsv` (data with the pointer words naming it, dead code with the references into it, all checked); writes COMPLETENESS.md. `--check` exits 1 on an unexplained byte (unknown or orphan) or a stale entry, and also runs the consistency check below (bytes alone cannot see a removed function's leftover files). |
@@ -62,6 +62,7 @@ out of date; after adding, removing or redescribing a tool, run `python tests/te
 editing it by hand.
 
 <!-- tools-index:begin (generated from each tool's docstring by tests/test_tool_index.py; do not edit by hand) -->
+- `agent_job.py`: Job folders: list them, show one, hand one in.
 - `args_marks.py`: The proof gates' third reason (core/unchecked_args): matched functions with a call whose arguments no judge compares, marked "unlisted call args unchecked" at ...
 - `arm7_translate.py`: Translates the executed code of an ARMv4 ARM-state program (the AICA sound driver) to C blocks for the AICA ARM7 runtime (port/runtime/arm7_native.h): one C ...
 - `asan_landing.py`: Every kit landing that changes host C carries an AddressSanitizer result (AGENTS.md "Test rules", rule 3; the user, 2026-11-09: "Yes, every landing").
@@ -79,7 +80,7 @@ editing it by hand.
 - `decode_check.py`: The decode check of a new workspace (tools/game_setup.py): Ghidra's reading of every instruction of every function against the image's own bytes and the ...
 - `doctor.py`: Workspace consistency check (core/doctor.py): orphan artefacts of non-functions, matched functions without their harness meta or matched C, project.json ...
 - `fails_before.py`: A bug fix's check must fail on the unfixed build (AGENTS.md "Test rules").
-- `fake_agent.py`: Stand-in for `claude -p` so the orchestrator can be tested end to end without spending tokens.
+- `fake_agent.py`: Stand-in for an agent program so the orchestrator can be tested end to end without spending tokens.
 - `fake_watcher.py`: *(no docstring)* Token-free stand-in for the watcher agent (dry runs): set TCD_WATCHER_COMMAND=["{python}", "{root}/tools/fake_watcher.py"]   ({root} = DecompPipeline/) It runs ...
 - `final_audit.py`: The goal's final audit in one bounded process: one PASS/FAIL line per check and a final verdict.
 - `float_gaps.py`: List the matched and readable functions the two float gaps let through (docs/PROOF_GATES.md, float gaps).

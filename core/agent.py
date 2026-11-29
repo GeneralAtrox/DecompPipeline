@@ -1,4 +1,4 @@
-"""One Haiku attempt: build a sealed sandbox, run a locked-down headless session, collect the transcript."""
+"""One agent attempt: build a sealed sandbox, run a locked-down headless session, collect the transcript."""
 import hashlib
 import json
 import os
@@ -6,7 +6,7 @@ import re
 import shutil
 import stat
 
-from . import asm_pool, check, ghidra, paths, run_flag_set, target_hooks, warm_check
+from . import agent_runner, asm_pool, check, ghidra, paths, run_flag_set, target_hooks, warm_check
 from .agent_cli import SYSTEM_PROMPT, OutputCap, SpendMeter, agent_env, claude_command, readable_effort, readable_model  # noqa: F401
 
 SANDBOX_FILES = ("TASK.md", "context.md", "tc_rt.h", "check.py")  # plus the packet files (asm*.txt, ghidra*.c)
@@ -478,10 +478,10 @@ RATE_RE = re.compile(r"rate.?limit|\b429\b|\b529\b|overloaded|usage limit|sessio
 AUTH_RE = re.compile(r"oauth|authenticat|\b401\b|\b403\b|/login|not logged in|invalid api key", re.I)
 
 
-def api_error(final, output):
+def api_error(final, output, prose=True):
     """'rate_limit' or 'auth' when the session failed for API reasons rather than the agent's work, else None."""
     status = final.get("api_error_status")
-    text = (final.get("result") or "") if final else (output or "")[-4000:]
+    text = ("" if not prose else (final.get("result") or "") if final else (output or "")[-4000:])
     failed = final.get("is_error") or not final
     if status in (429, 529) or (failed and RATE_RE.search(text)):
         return "rate_limit"
@@ -536,10 +536,10 @@ def run_attempt(cfg, box, task, transcript_path, log, stop_flag, on_usage=None, 
     usage = final.get("usage") or {}
     cost, estimated = final.get("total_cost_usd"), None
     if cost is None:  # no result event: what the requests so far cost, estimated (None for a model with no rates)
-        cost = meter.cost(cfg.get("model"))
+        cost = meter.cost(cfg.get("model")) if agent_runner.prose_errors(cfg) else None  # no format: not available
         estimated = cost is not None or None
     return {
-        "api_error": api_error(final, _out), "rate_limit_info": final.get("_limit"),
+        "api_error": api_error(final, _out, agent_runner.prose_errors(cfg)), "rate_limit_info": final.get("_limit"),
         "model_actual": final.get("_model"), "effort": cfg.get("effort") or "CLI default",
         "thinking_tokens": sum((m or {}).get("thinkingTokens") or 0 for m in (final.get("modelUsage") or {}).values()),
         "exit_code": rc, "killed": reason, "cost_usd": cost,

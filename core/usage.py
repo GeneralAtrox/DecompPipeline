@@ -1,4 +1,4 @@
-"""Subscription usage (5-hour and weekly windows) for the account the claude CLI is logged into.
+"""Subscription usage (5-hour and weekly windows) for the agent program's account, when it reports usage (claude preset).
 
 Every CLI session prints a stream-json `rate_limit_event` with the account's utilisation per window and when
 it resets. We keep the latest one (from real attempts, or from a one-line probe session) in state/usage.json.
@@ -8,11 +8,12 @@ import json
 import threading
 import time
 
-from . import filelock, paths
+from . import agent_runner, filelock, paths
 
 USAGE = paths.STATE / "usage.json"
 PROBE_DIR = paths.STATE / "usage_probe"
 PROBE_TIMEOUT_S = 90
+NOT_AVAILABLE = "Not available: no agent program that reports usage is set (the claude preset does)."
 WINDOW_NAMES = {"five_hour": "5-hour", "seven_day": "weekly", "seven_day_opus": "weekly (Opus)",
                 "seven_day_sonnet": "weekly (Sonnet)"}
 
@@ -68,7 +69,10 @@ class Usage:
             return time.time() - max(self.data.get("updated") or 0, self.last_probe)
 
     def probe_async(self, cfg, log):
-        """Run a one-line Haiku session in the background to read the current numbers."""
+        """Run a one-line Haiku session in the background to read the current numbers (claude preset only)."""
+        if agent_runner.choose(cfg) != agent_runner.CLAUDE:
+            self.probe_error = NOT_AVAILABLE
+            return False
         with self.lock:
             if self.probing:
                 return False
@@ -98,7 +102,7 @@ class Usage:
                 self.probe_error = None
                 log("usage refreshed (one-line probe session)")
             else:
-                self.probe_error = reason or f"no usage in CLI output (exit {rc}): " + (out or "")[-200:].strip()
+                self.probe_error = reason or f"usage: not available from this agent program (exit {rc}): " + (out or "")[-200:].strip()
                 log("usage probe failed: " + self.probe_error)
         except Exception as e:  # noqa: BLE001 - shown in the UI
             self.probe_error = str(e).splitlines()[0]

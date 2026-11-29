@@ -206,7 +206,8 @@ def resolve_exe(name):
     """Full path of a command on PATH. On Windows `claude` is a .cmd shim, which CreateProcess only runs by full path."""
     found = shutil.which(name)
     if not found:
-        raise RuntimeError(f"{name!r} not found on PATH (DecompPipeline/config.json 'claude')")
+        raise RuntimeError(f"{name!r} not found on PATH (the agent program config 'agent_runner' names; set it to "
+                           f"\"none\" to work from job folders)")
     return found
 
 def run_bounded(cmd, timeout, cwd=None, env=None, stdin_text=None, on_line=None, stop_flag=None):

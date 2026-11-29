@@ -96,6 +96,36 @@ function (disassembly, decompiler output, callee table), the target runtime head
 
 ## 2. What it may run
 
+### Any agent
+
+No particular program is needed. `core/agent_runner.py` picks one: env `TCD_AGENT_COMMAND`, then config `agent_command`
+(any command line; the prompt on stdin, cwd = the sandbox), then config `agent_runner` (`"none"` or `"claude"`), then
+`claude` on PATH, else none. With none, the fix step writes the sandbox as a **job folder** (`core/handoff.py`): TASK.md,
+the one editable work.c, read-only context, `python check.py`, plus HANDOFF.md (plain steps) and handoff.json (sha256 of
+every other file there, of the harness and of the judge's own files). The function ends `skipped` with
+`handoff: waiting for an edit (no agent program set)` and the worker moves on. Any agent or person then:
+
+1. `py -3.12 tools/agent_job.py list --project WS` (or the log line naming the folder); read HANDOFF.md and TASK.md there;
+2. edits only work.c, checking with `python check.py`;
+3. `py -3.12 tools/agent_job.py submit --project WS ADDR`: anything else changed refuses it before judging (TAMPER);
+   the pipeline's judge runs dev + hidden; a PASS goes to import/ADDR.c and the function is requeued, so a worker
+   records the match through the import route (attempt 0, no agent run). A FAIL changes nothing.
+
+A custom `agent_command` may use `{python}`, `{root}`, `{model}` and `{tier}`: the tier is small (raw attempts), medium or
+large (readable, watcher); config `agent_models` maps each tier to that program's model name. With a custom command the
+pipeline also hashes the judge's own files before and after each session: any change stops every worker and names the
+files. Its cost is recorded only when the program reports one (no estimate), and the usage panel says "not available".
+The watcher takes any program through config `watcher_command` (or env `TCD_WATCHER_COMMAND`). No preset for another
+program (OpenCode, Codex, ...) ships: none had its flags confirmed from its own help; use the template.
+
+Each attempt records `lockdown`: which guarantees the pipeline enforced and which only the program's flags did. Known gap:
+the pipeline confines writes (only work.c is taken; the sandbox, harness and judge are checked unchanged) but cannot stop
+a program other than the `claude` preset, or a person, from **reading** outside the folder (e.g. the hidden expected
+results). Such matches carry their `lockdown` text so they can be listed and re-judged. Readable C hand-in is not wired
+yet: `refine.py run` with no program writes HANDOFF.md into the readable sandbox and ends the row with a note.
+
+### With the `claude` preset
+
 Command line (`core/agent_cli.py`):
 
 - tools `Read, Edit, Write, Bash`; allowed `Read`, `Edit(./work.c)`, `Write(./work.c)`, `Bash(python check.py)`;

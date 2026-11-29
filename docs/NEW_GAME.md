@@ -106,11 +106,11 @@ functions it calls by matched name. Boot lists the inputs only.
 ## 0. Machine setup (once)
 
 - Python 3.12, Ghidra 12.x and the JDK it asks for: the line `application.java.min=` in `<ghidra_home>/Ghidra/application.properties` (it is 21 in Ghidra 12.1.2, which our machines run; an outside user reports `application.java.min=25` in Ghidra 12.2, where JDK 21 made sleigh fail with "java could not be found"; we have not run 12.2), Visual Studio 2022 with the C++ workload (the judge builds every
-  candidate with MSVC), and the `claude` CLI logged in (it runs the agent sessions).
+  candidate with MSVC), and, optionally, an agent program (`claude` is found by itself; others through config `agent_command`; without one the fix steps write job folders).
 - Create `config.local.json` next to `config.json` (git-ignored, merged over it key by key) with this machine's
   paths: `ghidra_home`, `java_home`, `vcvars` (vcvars64.bat) and, for tools/sdk_fid.py only, `sevenzip` (else
   7z on PATH). Tracked `config.json` keeps them null; a command that needs one stops naming the key. Override any
-  other default there too (`claude` is the CLI command). To build and judge with the same compiler as the other
+  other default there too (`claude` names that preset's command). To build and judge with the same compiler as the other
   machines, set `vcvars_args`, vcvars' own arguments: the Windows SDK and the MSVC toolset, e.g.
   `"10.0.28000.0 -vcvars_ver=14.44"`. Both must be fully installed (the SDK with its UCRT); a cached compiler
   environment of another setting is loaded again. With `vcvars_args`, `vcvars` must be Visual Studio's own

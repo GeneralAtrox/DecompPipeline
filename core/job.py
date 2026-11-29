@@ -1,4 +1,4 @@
-"""One function, start to finish: prepare in Ghidra, run Haiku attempts, judge, record. Runs on a worker thread."""
+"""One function, start to finish: prepare in Ghidra, run agent attempts (or write a job folder), judge, record. Runs on a worker thread."""
 import datetime
 import json
 import re
@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import agent, busylog, check, ghidra, paths, prepare_timing, proof, stale_skips, translate_stage
+from . import agent, agent_runner, busylog, check, ghidra, handoff, paths, prepare_timing, proof, stale_skips, translate_stage
 
 HARNESS_FILES = ("vectors.txt", "expected.txt", "meta.json")
 BACKOFF_S = (60, 120, 240, 480, 600)
@@ -64,17 +64,7 @@ def score_text(s):
     return f"{s} failing vectors"
 
 
-def model_cfg(cfg, addr):
-    """cfg for addr's agent attempts. state/escalate.json ({addr: model}) names the leftovers escalated to a
-    stronger model: they get escalate_budget_usd and escalate_timeout_s per attempt instead of the defaults."""
-    try:
-        model = json.loads((paths.STATE / "escalate.json").read_text(encoding="utf-8")).get(addr)
-    except (OSError, ValueError):
-        model = None
-    if not model:
-        return cfg
-    return dict(cfg, model=model, attempt_budget_usd=cfg.get("escalate_budget_usd", 5.0),
-                attempt_timeout_s=cfg.get("escalate_timeout_s", 1800))
+model_cfg = agent_runner.model_cfg  # moved to core/agent_runner
 
 
 def known_blocker(cfg, run_atts):
@@ -206,11 +196,11 @@ def investigate(o, w, addr, pre=None):
     imported = paths.IMPORTS / f"{addr}.c"
     stale = paths.ROOT / "matched_stale" / f"{addr}.c"
     if imported.exists():  # relocated C of the same or a similar function from an earlier project
-        att = judge_import(o, w, addr, imported)
+        att = handoff.mark(judge_import(o, w, addr, imported), imported)
         r["attempts"].append(att)
         o.save()
         if att["verdict"] == "PASS":
-            return finish(o, addr, "matched", "PASS: imported from an earlier project, no agent run" + weak_note(att))
+            return finish(o, addr, "matched", f"PASS: {handoff.import_text(imported)}, no agent run" + weak_note(att))
         prev_work = att["work_file"]
         note = imported.with_suffix(".note")  # why work.c starts from this C, when it is not a cross-project import
         previous_text = agent.PREVIOUS.format(n=0, summary=att["summary"], details=att["feedback"]) + (
@@ -236,6 +226,8 @@ def investigate(o, w, addr, pre=None):
             prev_work = tx["work_file"]
             previous_text = (agent.PREVIOUS.format(n=0, summary=tx["summary"], details=tx["feedback"]) +
                              translate_stage.NOTE)
+    if agent_runner.choose(cfg) == agent_runner.NONE:  # no agent program: a job folder anyone can take
+        return handoff.park(o, w, addr, meta, summary, prev_work, previous_text, finish)
     while n <= cfg["max_attempts"]:
         if w.stop_flag.is_set():
             return finish(o, addr, "stopped", w.stop_reason)
@@ -247,8 +239,9 @@ def investigate(o, w, addr, pre=None):
             continue
         att = attempt(o, w, addr, n, meta, summary, prev_work, previous_text)
         if att.get("api_error") == "auth":
-            finish(o, addr, "stopped", "claude CLI authentication failed")
-            raise Fatal("claude CLI authentication failed: log in again (claude auth login), then restart workers")
+            finish(o, addr, "stopped", "agent program sign-in failed")
+            raise Fatal("the agent program's sign-in failed: sign in again with its own command (claude auth login), "
+                        "then restart workers")
         if att.get("api_error") == "rate_limit" and not att.get("tamper"):
             until = o.usage.blocked_until()
             if until:
@@ -304,7 +297,7 @@ def attempt(o, w, addr, n, meta, summary, prev_work, previous_text):
     run_dir.mkdir(parents=True)
     box, task = agent.build_sandbox(cfg, addr, meta, summary, prev_work, previous_text)
     (run_dir / "TASK.md").write_text(task, encoding="utf-8")
-    before = agent.sandbox_hashes(box)
+    before, judge0 = agent.sandbox_hashes(box), agent_runner.judge_before(cfg)
     w.set_phase(addr, f"{cfg['model']} attempt {n}/{cfg['max_attempts']}", n)
     o.log(f"[W{w.id}] {addr}: attempt {n} started ({cfg['model']})")
     t0 = time.time()
@@ -315,6 +308,7 @@ def attempt(o, w, addr, n, meta, summary, prev_work, previous_text):
                                     system=agent.raw_system_prompt(cfg))
     att = {"n": n, "model": cfg["model"], "started": now(), "duration_s": round(time.time() - t0, 1), **session}
     att["model"] = att.get("model_actual") or cfg["model"]  # the alias resolves to whatever the CLI ships today
+    att["lockdown"] = agent_runner.lockdown(cfg)
     w.add_cost(att.get("cost_usd") or 0)
     work_file = run_dir / "work.c"
     if (box / "work.c").exists():
@@ -326,6 +320,8 @@ def attempt(o, w, addr, n, meta, summary, prev_work, previous_text):
     changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
     if changed:
         att["tamper"] = "files other than work.c changed: " + ", ".join(changed)
+    if agent_runner.judge_changed(judge0):  # lockdown "pipeline": a changed judge taints every verdict
+        raise Fatal("judge files changed during the attempt: " + ", ".join(agent_runner.judge_changed(judge0)))
     harness_now = {nm: paths.sha256_file(paths.HARNESS / addr / nm) for nm in HARNESS_FILES}
     if harness_now != o.rec(addr)["harness_sha256"]:
         att["tamper"] = "harness files changed during the attempt"

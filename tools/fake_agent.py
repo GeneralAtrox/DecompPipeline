@@ -1,4 +1,4 @@
-"""Stand-in for `claude -p` so the orchestrator can be tested end to end without spending tokens.
+"""Stand-in for an agent program so the orchestrator can be tested end to end without spending tokens.
 
 Enable with config.json:  "agent_command": ["{python}", "{root}/tools/fake_agent.py"]  ({root} = DecompPipeline/)
 Runs in the sandbox (cwd = <project>/sandbox/<addr>), reads the prompt on stdin, prints stream-json events.

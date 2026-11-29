@@ -65,12 +65,13 @@ header_snapshot.acquire = lambda cfg, log=None, **k: Snap()
 refine.harness_stale = lambda cfg, a, **k: None
 refine.preflight = lambda cfg, reg, a, meta: None
 readable.Registry = lambda: None
-from core import global_infer
+from core import agent_runner, global_infer
 global_infer.name_data = lambda cfg, targets: None  # no registry here: no data to name
 refine.tree_hashes = lambda box: {}
 refine.build_sandbox = build_sandbox
 draft_run.first = lambda *a, **k: None  # no machine draft here (batch 23): the agents are what this test runs
 agent.run_attempt = run_attempt
+agent_runner.choose = lambda cfg: agent_runner.CLAUDE  # the faked agent stands for an agent program
 rcheck.check_readable = lambda cfg, a, work, bdir, **k: {"verdict": "PASS", "stage": "compare", "failing": 0,
                                                           "total": 1}
 if mode == "noclaim":  # the control: batch 20's behaviour

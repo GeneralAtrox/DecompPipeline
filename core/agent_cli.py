@@ -1,4 +1,4 @@
-"""How one Haiku attempt's CLI session starts: command line, environment, system prompt, effort, output cap.
+"""How one agent attempt's session starts with the `claude` preset: command line, environment, system prompt, effort, output cap.
 
 Every attempt (raw and readable) pays for what the CLI sends before the first useful token: the system prompt, the
 tool definitions, and the task. So the session gets:
@@ -72,8 +72,8 @@ def claude_command(cfg, system_file=None):
     prefix: too long for a Windows command line through claude.cmd)."""
     override = os.environ.get("TCD_AGENT_COMMAND")  # JSON list; used for dry runs with tools/fake_agent.py
     if override or cfg.get("agent_command"):
-        cmd = list(json.loads(override) if override else cfg["agent_command"])
-        return [sys.executable if c == "{python}" else c.replace("{root}", str(paths.TOOL)) for c in cmd]
+        from .agent_runner import custom_argv  # {python} {root} {model} {tier}: core/agent_runner
+        return custom_argv(cfg, list(json.loads(override) if override else cfg["agent_command"]))
     lean = (cfg.get("agent_system_prompt") or "lean") == "lean"
     return [
         paths.resolve_exe(cfg["claude"]), "-p", "--model", cfg["model"],

@@ -5,6 +5,7 @@ C into a native port.
 
 - **Translator first.** Each CPU's translator writes C for every function. A judge runs the original code in an
   emulator and the C on the same inputs, and gives one verdict: PASS or FAIL. Locked-down agents only fix what fails.
+  No particular agent program is needed: without one, each fix is a job folder any agent or person can take.
 - **Targets:** Dreamcast SH-4, Saturn SH-2, GameCube PowerPC, Xbox 360 PowerPC (`targets/`).
 - **Port kit:** `port/` builds a game's C as a native program ([port/README.md](port/README.md)).
 - **No game data here.** Each game is its own workspace folder.

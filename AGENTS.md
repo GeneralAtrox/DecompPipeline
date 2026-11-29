@@ -1,15 +1,17 @@
 # AGENTS.md: how DecompPipeline works
 
 The reference for agents (and people) working in this repository. Rules every session follows: [CLAUDE.md](CLAUDE.md)
-(no redundant work; heavy jobs through `tools/jobreg.py`; reports end with a `Redundancy check:` line).
+(the file name is historical: the rules apply to every agent and person; no redundant work; heavy jobs through
+`tools/jobreg.py`; reports end with a `Redundancy check:` line).
 
 ## What it is
 
 Behaviour-checked function decompilation. Each function gets one answer from a machine judge: **PASS** or **FAIL**.
 Each CPU's translator writes the first C for every function (docs/TRANSLATOR_STAGE.md); a PASS needs no agent. A
-FAIL goes to a locked-down `claude -p` agent (Haiku by default), which only edits that function's C and can never
-argue with the verdict. A readable stage then turns matched C into named, typed C (docs/READABLE_STAGE.md), and
-`port/` builds it as a native program (port/README.md).
+FAIL goes to a locked-down agent session (Haiku by default), or with no agent program to a job folder any agent or
+person can take (docs/HAIKU_WORKFLOW.md, "Any agent"). Either way only that function's C is taken, and the verdict is
+the judge's. A readable stage then turns matched C into named, typed C (docs/READABLE_STAGE.md), and `port/` builds it
+as a native program (port/README.md).
 
 The tool holds no game data. Each game is a **project workspace** (a folder with `project.json`), and each CPU or
 platform is a **target** under `targets/` with its own README: `dreamcast_sh4`, `saturn_sh2`, `gamecube_ppc`,
@@ -48,7 +50,7 @@ a failure (core/locations).
 | `decomp.py` | CLI: `python decomp.py --project <workspace> setup / serve / prepare / check / investigate / systems / sizes` |
 | `config.json`, `core/toolcfg.py` | Pipeline defaults (model, effort, attempts, workers, watcher); the machine paths (`ghidra_home`, `java_home`, `vcvars`, `sevenzip`) are null there and set in the git-ignored `config.local.json`, merged over it (core/toolcfg; an unset one stops naming the key) |
 | `core/lint.py`, `check.py` | Rules, build, run, compare: the official verdict |
-| `core/agent.py`, `agent_cli.py` | TASK.md, sandbox, locked-down `claude -p` session (command line, lean system prompt, effort, output cap) |
+| `core/agent.py`, `agent_cli.py` | TASK.md, sandbox, the agent session: which program runs it (`agent_runner.py`; none: a job folder, `handoff.py`, `tools/agent_job.py`), command line, lean system prompt, effort, output cap |
 | `refine.py`, `core/refine.py`, `readable*.py`, `lean_*.py` | Readable stage; `readable_sandbox.py`: one attempt's sandbox (TASK.md, check.py, context.md); `readable_lean.py` + `lean_uses.py` + `readable_headers.py` + `lean_select.py` (whole, projected or only declared structs) + `lean_layout.py` (struct layouts, projections) + `lean_groups.py` (accessor groups in part) + `lean_index.py` (index.txt) + `lean_hidden.py` (constants a projection hid, batch 26): the lean sandbox headers; `lean_proof.py`: static asserts that every projection keeps the full layout; `header_lint.py` (one owner per name, game.h build) + `header_snapshot.py`: the validated, run-local header snapshot every readable run builds against |
 | `docs/DESIGN_BRIEF_HEADERS.md` | The headers section every project's readable DESIGN_BRIEF carries (run `refine.py header` after each edit; one owner per name) |
 | `core/oracle_stamp.py`, `callee_drift.py` | The oracle-input stamp in each harness's meta.json; a harness is current (regress `--reuse`/`--parity` reuse it) when its stamp matches and every callee record equals the callee's own harness signature (ghidra.prepare takes the records from the callees' harnesses: Ghidra's view of a callee can be stale) |
@@ -154,17 +156,22 @@ Shared limits for the whole pool:
 
 - `budget_total_usd` (default `null` = off): only for API-key billing. On a subscription the CLI still reports an
   API-equivalent cost per session; it is shown in the UI as an estimate, not a charge.
-- **Claude account usage** panel: 5-hour and weekly utilisation and reset times, read from the `rate_limit_event`
-  every CLI session prints (no credentials are read). Refreshed by every attempt, by the Refresh button, and every
+- **Agent account usage** panel: shown when the agent program reports it (the `claude` preset does: 5-hour and weekly
+  utilisation and reset times, read from the `rate_limit_event` every CLI session prints; no credentials are read);
+  otherwise "not available", and nothing waits on it. Refreshed by every attempt, by the Refresh button, and every
   30 min while the page is open and idle (a one-line Haiku probe). When a limit is hit, workers sleep until it
   resets; the wait does not use up an attempt.
 - Rate limits (HTTP 429 / overloaded) back off 60, 120, 240, 480, 600 s and do **not** use up an attempt.
-- An authentication failure stops every worker (log in again, then restart).
+- A sign-in failure of the agent program stops every worker (sign in with that program's own command, then restart).
+  Only the `claude` preset's transcript text is scanned for rate-limit and sign-in words; another program's is not.
 
+Any agent program: config `agent_runner` (`"claude"` or `"none"`) or `agent_command` (any command line: the prompt on
+stdin, cwd = the sandbox). None is needed: see docs/HAIKU_WORKFLOW.md, "Any agent".
 Dry runs without tokens: set `TCD_AGENT_COMMAND` to `["{python}", "{root}/tools/fake_agent.py"]` ({root} = DecompPipeline/)
 (`TC_FAKE_MODE` = `reference`, `stub` or `tamper`; `TC_FAKE_DELAY`, `TC_FAKE_COST`, `TC_FAKE_RATELIMIT=1` simulate time, cost and one 429).
 
-The `claude` CLI on PATH runs the sessions (its own login). `model` is an alias: on 2026-10-10 the CLI updated and `haiku` moved from
+No agent program is required. When one is set or found (order: `agent_command`, `agent_runner`, then `claude` on PATH), it
+runs the sessions under its own login. With the `claude` preset, `model` is an alias: on 2026-10-10 the CLI updated and `haiku` moved from
 claude-haiku-4-5 to claude-haiku-5-5. Each attempt records the model actually used, its effort and thinking tokens.
 `effort` (`low` ... `max`, or `null` for the CLI default, which adapts per turn) is passed as `--effort`; pinned to `high`.
 Readable attempts run on `readable_model` (`refine.py run --model` overrides it; never `model`, which is raw C's) and use
@@ -195,6 +202,8 @@ The user (2026-10-31): Haiku "failed to fix the translator and add the new input
 matching script: "the concept of "success" was too broad", so a wrong match, "like finding a tree in the sea", counted as success
 and "Sonnet blindly accepted it." And (2026-11-01): "I have swapped all chats to Opus now, as i dont think Haiku or Sonnet are good
 long term", and "Unless Haiku has proven to be good at readable C, use Opus."
+
+Model names are the `claude` preset's; another program maps them to its own small / medium / large.
 
 | Model | Good for | Not for |
 |-------|----------|---------|
@@ -229,7 +238,7 @@ writes, such as an image matcher, a replay comparison or a coverage figure:
 | Overfitting visible tests | 48 hidden vectors with different seeds. |
 | Inline asm, emulating the original bytes, hard-coded tables, globals, extra headers | `lint.py` rules R1-R10, checked before compiling. Reading any instruction address fails at runtime. |
 | Sloppy C (lossy conversions, unused variables, dubious expressions) | R11: the build uses `/W4 /WX`, so any compiler warning fails the attempt. |
-| Wandering, endless retries | Tools limited to Read/Edit/Write on work.c and `python check.py`; $1 and 15 min per attempt; at most 8 attempts; stops after 2 attempts without progress. |
+| Wandering, endless retries | Only work.c is taken and the sandbox and harness are checked unchanged; with the `claude` preset the session's tools are also limited to Read/Edit/Write on work.c and `python check.py`; $1 and 15 min per attempt; at most 8 attempts; stops after 2 attempts without progress. |
 | A weak test that passes anything | The oracle reports block coverage and per-block hit counts; controls below prove the judge rejects wrong code. The coverage gate keeps a match whose original the vectors barely run out of the verified count, and the mutation check measures, per function, whether the harness rejects small wrong changes (docs/PROOF_GATES.md). |
 
 ## Oracle watcher (Opus)
