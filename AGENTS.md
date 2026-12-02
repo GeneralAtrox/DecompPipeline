@@ -32,6 +32,8 @@ platform is a **target** under `targets/` with its own README: `dreamcast_sh4`, 
 | docs/DASHBOARD.md | `Dashboard.bat`: each game's road from disc to port, the work board, the function treemap; the two files agents keep current |
 | docs/DEFINITION_OF_DONE.md | When a game counts as done |
 | docs/PERF_TOOLKIT.md | `port/tools/perf.py`: benchmark a port build against the fps bar (60 now, 144 later aim), see where its frame time goes by layer and function, and get the ranked list of what to swap. Use it before any performance work. `perf.py segment` names the cause of every late frame in one stretch (a save state or replay) |
+| docs/OPTIMISATION_PLAYBOOK.md | What worked and what did not in a week of performance work, in terms any project can use: the method, each technique with its before and after numbers, the dead ends, the measurements that misled, and LLM-agent review with its hit rates |
+| docs/PERFORMANCE_CHECKLIST.md | The performance studies: 45 fundamentals per pipeline step, each ticked only on a measurement or a stated reason, with the dated studies, sweeps, landed fixes and GPT reviews it links (`docs/PERFORMANCE_CHECKLIST_*.md`, `docs/PERFORMANCE_GPT_*.md`) |
 | docs/LESSONS.md | What wasted time or gave wrong answers before, and what DP does about it now; the waste gate's findings table |
 | port/README.md | The port kit's modules and what a game turns on in its game.json. On a playtest report, read the run's log first (port/README.md "Game log"): do not ask the player what they did; if the log cannot answer, fix the log |
 
