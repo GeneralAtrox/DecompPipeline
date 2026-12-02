@@ -20,6 +20,8 @@ python tools/gcrel.py  link    <main.dol> <new_dir> <module.rel> [...]   # the R
 python tools/gcrel.py  where   <link.json> <addr> [...]                  # an address's module, section and offset
 python tools/gcrel.py  addr    <link.json> <module> <section> <offset>   # and back
 python tools/gcrel.py  ids     <link.json> state/function_bodies.txt [out.tsv]   # every catalogued function's identity
+python tools/gcseed.py gaps    <workspace> [--list out.txt]   # dtk functions (match.symbols) the catalogue lacks; exit 1 if any
+python tools/gcseed.py write   <workspace>                    # add them to seed_entries for the next decomp.py setup
 ```
 
 It reads GCM/ISO images (a whole-disc dump; a Wii disc is refused) and WIA/RVZ files (`tools/rvz.py`, written from
@@ -94,13 +96,13 @@ argument registers `TcFlow` finds read before written) and runs the vectors (`Tc
   an M patch), r14..r31 and f14..f31 random. A save is compared by its W lines (the area is below the stack window's
   cut), a restore by the exit frame (`XR`, r14..r31 and f14..f31). The C reads the entry values with `tc_inr` /
   `tc_inf` (the runners' `tcrt_set_frame`, which is also the exit frame's default); the translator does so for a helper
-  entry only (`helper_walk`). Every other function's harness and C are byte for byte as before (`tests/test_gc_r11.py`).
+  entry only (`helper_walk`). Every other function's harness and C are byte for byte as before.
 - a mocked call returns the vector's scripted r3 and f1: 16 of each (vectors.txt C and D), then, for calls 16..63, 0
   unless the run faulted through such a result. Then `TcVectors.lateRepair` makes it and the next 15 fresh chunks
   (`TcOracle.lateOf`, written after C's 16 words up to the last that is not 0; the runners read up to `TCRT_RETS` = 64,
   a missing word 0). Skies 8012ab84 (`bl; lwz r3,4(r3)` as the 17th call) and the allocator loops of 801978xx had no
   valid vector before. A run of 16 calls or fewer, and any vector that never faults through a later result, is byte for
-  byte as before (`tests/test_gc_calls.py`; stamp scope `save_helper_frame`, `hooks.late_calls`).
+  byte as before (stamp scope `save_helper_frame`, `hooks.late_calls`).
 - a store into a hardware register (`memory.mmio`: 0xcc000000..0xcc00ffff, the GX FIFO at 0xcc008000 and the video,
   DMA and audio registers; 0xe0000000..0xe0003fff, the locked cache) is not memory. `TcBank` logs it in order (address,
   size, value; a store of the same step to the same address and size, the `stfs` rewrite, replaces the entry) and does
@@ -197,7 +199,6 @@ symbols) are the workspace's `project.json` `"match"` object; the dtk config, sp
 workspace, never here. Original-style C is `<work>.mw.c` beside the behaviour C or `<src_dir>/<addr>.c`;
 `match_include/gc_types.h` gives the fixed-width types. Standalone (pilots, flag searches):
 `python targets/gamecube_ppc/ppc_match.py --project <ws> <addr> <file.c> [--compiler GC/x] [--cflags "..."]`.
-Tests: `tests/test_gamecube_match.py` (synthetic objects, fake compiler and objdiff).
 
 Checked against objdiff-cli 3.8.2: `diff -1 <target.o> -2 <base.o> <symbol> --format json -o <file>`; the report's
 `left.symbols[]` entries carry `name` and `match_percent`. Diff split units, not dtk's whole-section `auto_*` objects (a
@@ -233,7 +234,9 @@ handlers use. Each entry: what the p-code does, and what the target does about i
 | mtfsf / mtfsfi / mtfsb0/1 / mffs | FPSCR moves | the rounding mode changes | refused: the p-code float ops always round to nearest |
 | dcbf, dcbst, dcbt, dcbtst, icbi, sync, isync, eieio | CALLOTHERs with no callback | no register or memory effect a single-threaded program sees | **modelled**: `TcCallOther.install` registers empty callbacks; the C drops them |
 | dcbz | `dataCacheBlockClearToZero(ea)` CALLOTHER | zeroes the 32-byte block holding ea | **modelled**: the callback zeroes that block in RAM; the C already zeroed it |
-| dcbz_l, rfi, tw, twi, mftb | cache/system | dcbz_l writes the locked cache, rfi/tw/twi leave the function, mftb reads a clock | refused |
+| dcbz_l, mftb | cache/system | dcbz_l writes the locked cache, mftb reads a clock | refused |
+| rfi | `MSR = returnFromInterrupt(MSR, SRR1); return[SRR0]` | MSR from SRR1, the PC from SRR0 | **modelled**: the callback keeps MSR and ends the run, as the translator turns rfi into a return (`TcCallOther`, `TcFixups.leave`) |
+| tw / twi | `trapWord(TO, a, b)` CALLOTHER | a program exception when a TO bit matches the signed or unsigned comparison | **modelled** as the translator does: TO 31 leaves the function; any other TO that does not trap is a no-op; one that traps is a vector dropped as invalid (`TcSystem.trap`) |
 | mtmsr, mfmsr | `MSR = MSR & 0x9000 \| rS` (EE and ME only) | the whole register | fixed (TcFixups): MSR = rS. MSR enters as 0xB032 on both sides (EE ME FP IR DR RI), and its exit value is compared when not that (expected.txt "MSR"; tc_xmsr) |
 | sc | `syscall()` CALLOTHER | the OS handler at 0x80000c00: r9 = HID0, r10 = HID0 \| 8, HID0 restored, rfi | fixed (TcFixups callback); the translator writes r9 and r10 (it called 0x80000c00 as a mocked callee, which clobbered registers the handler keeps) |
 | dcbi | `dataCacheBlockInvalidate(ea)` CALLOTHER | drops the line, a dirty one's writes with it | no-op (memory is the line); a vector whose run wrote the block before the dcbi is invalid and dropped |
@@ -254,5 +257,5 @@ rate per judged function, readable naming agreement as numbers. Clean room: noth
 an agent; reports hold addresses and numbers and are refused inside the repository or a workspace. `check-disc`
 tells which version a dumped .iso's main.dol is. REL modules are scored too, per module, through the workspace's
 `gcrel` link record (`link.json`). Code: `tools/gc_truth.py` (commands), `gc_truth_decomp.py` (the decomp's
-config), `gc_truth_dp.py` (DP's side and the scores). Tests: `python -W error tests/test_gc_truth.py`. Games, discs
+config), `gc_truth_dp.py` (DP's side and the scores). Games, discs
 and REL scoring: [TRUTH_GAMES.md](TRUTH_GAMES.md).

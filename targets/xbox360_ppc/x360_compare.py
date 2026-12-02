@@ -94,6 +94,8 @@ def parse_results(path):
             cur[k.lower()] = [int(x, 16) for x in t[1:]]
         elif k == "XV" and len(t) == 6:
             cur.setdefault("xv", {})[int(t[1])] = tuple(int(x, 16) for x in t[2:])
+        elif k == "VR":  # the caller-visible vector registers changed (TcVSeed / tc_exit.c tcx_vreport)
+            cur["vr"] = {int(n): tuple(int(w, 16) for w in ws.split(".")) for n, ws in (x.split(":") for x in t[1:])}
         elif k == "XW":
             a, data = int(t[1], 16), bytes.fromhex(t[2]) if len(t) > 2 else b""
             for i, b in enumerate(data):
@@ -297,6 +299,12 @@ def compare_vector(meta, image, vec, exp, act, strict=None, report=None, exit_ac
     for f in act["faults"]:
         diffs.append(f"invalid guest memory access: {f}")
     diffs += compare_return(meta, exp, act) + compare_memory(image, vec, exp, act) + compare_calls(meta, exp, act)
+    if "vr" in exp:   # an oracle that seeds and records the vector registers (TcVSeed): the C must leave the same ones
+        ev, av = exp["vr"], act.get("vr", {})
+        for n in sorted(set(ev) | set(av)):
+            if ev.get(n) != av.get(n):
+                e_, a_ = (("unchanged" if t is None else ".".join(f"{w:08x}" for w in t)) for t in (ev.get(n), av.get(n)))
+                diffs.append(f"vector register v{n} at return: expected {e_}, got {a_}")
     diffs += strict_judge.compare(meta, exp, act, STRICT_INDEX, strict_judge.XR_PPC, int.__eq__, strict, report, ">I")
     if modes is not None and "xs" in exp:
         for cls, ds in compare_exit(meta, image, vec, exp, exit_act or {"done": False}).items():

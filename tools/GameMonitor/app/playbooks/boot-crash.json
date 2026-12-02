@@ -1,0 +1,40 @@
+{
+ "kind": "boot-crash",
+ "title": "The headless boot check fails",
+ "step": 2,
+ "model": "opus",
+ "tries": 2,
+ "up": 1,
+ "minutes": 45,
+ "game_copy": true,
+ "problem": "The headless boot check of {game} ({console}) failed on {machine}: {why}\nIts verdict: {gamedir}\\.work\\onboard\\boot.json (fields: status, message, numbers: built, vertical blanks, ended by, stubs hit, first stubs, entry). Its stage log: {gamedir}\\.work\\onboard\\boot.log. The run's log: {log}\nThe last lines of the run's log:\n{log_lines}",
+ "do": [
+  "Find exactly why the build does not boot (a build error, a crash or fault, a watchdog, a must_work stub that was hit, a missing file) and fix that one cause, so the headless boot check passes."
+ ],
+ "how": [
+  "Read {gamedir}\\LOCATIONS.md, {kit}\\AGENTS.md and {kit}\\docs\\NEW_GAME.md (sections 8.x) first.",
+  "Read boot.json's message and numbers, then the run log: {gamedir}\\port\\build\\onboard_run\\port.log (Dreamcast). The END: line says FAULT (with registers) or CRASH; EXIT: <reason> after N vertical blanks; STUB #n addr name lines list the stubs hit. Exit codes are in {kit}\\port\\CONTRACT.md (1 crash or fault, 2 watchdog, 3 must_work stub or run-time check, 4 disc missing).",
+  "Name crash addresses with python {kit}\\port\\tools\\symbolize.py <the build's port.map> <port.log>; guest functions are fn_<addr>. {kit}\\port\\README.md (the crash section) gives the replay commands a crash log prints.",
+  "A build error (ninja, compiler): fix the cause in the file it names.",
+  "A stub that must work: implement it in the game's own port glue ({gamecopy}\\port), or in the kit's port runtime or SDK when every game of the console needs it (then add its line to {kit}\\port\\README.md's module table).",
+  "A wrong entry or first function: the game copy's port\\game.json (tx_first, entry) and must_work.txt (docs/NEW_GAME.md 8.4).",
+  "A crash inside translated code: find the translator rule behind it and fix that rule (the judge-failure playbook's rules apply); never edit the generated C.",
+  "You may build the port to read the error yourself, bounded and with no window: python {kit}\\tools\\bounded.py 1800 python {kit}\\port\\tools\\build.py --game {gamedir}\\port --build-dir agent --no-build-gc. The build reads {gamedir}, without your game fix; the check builds the fix itself. Do not run the game.",
+  "Commit kit changes in {kit} and game changes in {gamecopy}, each on its current branch, one commit each, titled 'Boot: <what it fixes>'. Never commit in {gamedir}. Do not push."
+ ],
+ "may_touch": [
+  "{gamecopy}\\port\\ (the game's own port glue, game.json, must_work.txt)",
+  "{kit}\\port\\runtime\\, {kit}\\port\\sdk\\, {kit}\\port\\base\\ and {kit}\\port\\README.md (a kit fix every game of the console needs)",
+  "{translator}\\ (only for a crash that a translator rule causes)",
+  "{work}\\ (your notes and copies)"
+ ],
+ "must_not": [
+  "edit generated C (runs/*/translated, translated_port, native/gen), the judge, harness vectors or locked scripts",
+  "open a window or run the game on the main laptop; run the boot check, onboarding, translate and judge, replays, playtests or timing runs yourself; write tests or test cases",
+  "fix a second problem after the first, tidy code or rename anything; note it in your report",
+  "change anything in {gamedir} itself (read it only), the user's disc, BIOS, game or save files, the launcher's mirrors in play\\src, or anything on the live line",
+  "push, merge or open a pull request"
+ ],
+ "check": "The Game Monitor sends your game commit to the game's checkout on laptop2 or MAGNUS (whichever the user ticked) and runs the headless boot check again there (tools/AutoOnboard/autoonboard.py --only boot, with your kit copy). The fix counts only if boot.json then says the build built and booted.",
+ "report": "The first line starts with Fixed, Could not fix, or Needs from the user: <plain ask>. Then: the cause in one plain line (the crash address and function, or the error); the commits (hash and title) and files changed; anything you noticed but left alone."
+}

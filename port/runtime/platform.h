@@ -22,6 +22,13 @@ f32 port_widescreen(void);
  * always; kept in the recording). port_movie_show_yuv422: each decoded picture, the YUV422 bytes the game would load
  * into texture memory (stride bytes a row), converted as the renderer converts them; shown until port_movie_hide. */
 int port_movie_native(void);
+int port_movie_open(const char *file); /* port_movie_native, with the movie's game.json "media" clip in the log */
+void port_movie_end(int skipped); /* the game's player ended its movie (1: skipped): the video interface's event */
+int port_movie_skip_pressed(void); /* the game's own skip check: any button newly down (base/media/video.h) */
+/* gfx/gfx_movie.c: a movie frame (planes Y, Cb, Cr; chroma at half size) drawn over the picture from now on, and taken
+ * away: the Core media player's picture (base/media, through runtime/media_dc.c) */
+void gfx_movie_show(const u8 *y, const u8 *cb, const u8 *cr, u32 y_stride, u32 c_stride, u32 w, u32 h);
+void gfx_movie_hide(void);
 void port_movie_show_yuv422(const void *pixels, u32 w, u32 h, u32 stride);
 void port_movie_hide(void);
 f32 port_tallscreen(void);

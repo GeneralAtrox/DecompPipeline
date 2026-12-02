@@ -293,6 +293,7 @@ static DWORD WINAPI show_thread(void *arg)
         if (s >= 0 && g_slot[s].gpu) ok = show_gpu(g_gslot[s].tex, g_gslot[s].w, g_gslot[s].h, g_slot[s].w, g_slot[s].h, g_slot[s].sw);
         else if (s >= 0) ok = upload(g_check && g_ck_px ? g_ck_px : g_slot[s].px, g_slot[s].w, g_slot[s].h, g_slot[s].sw);
         if (g_show) draw_and_show();
+        pov_drain(4); /* textures a console let go (present_overlay.c): released here, not on the console's thread */
         play_stats_draw(0);
         gfx_unlock();
         g_ck_new += ok;

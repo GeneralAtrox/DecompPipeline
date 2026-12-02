@@ -34,3 +34,7 @@ copied from, or ported line by line out of, any project below that is not the us
 - **dcrecomp-dp** (`<projects>/External/dcrecomp-dp`): only its saved judge results
   (`results/final_7ae9e0d.json`, `results/parity/*_a483fa3.json`) were read, to compare verdicts per function.
   Nothing else was used.
+- **Flycast** (upstream `flyinghead/flycast`, GPL): its SH-4 interpreter and dynarec source (`core/hw/sh4/interpr/
+  sh4_fpu.cpp`, `sh4_opcodes.cpp`, `sh4_core.h`, `dyna/shil_canonical.h`) was read on 2026-11-23 to say what the
+  console does for fsrra, fipr/ftrv, NaN results, fcnvsd/fcnvds and `mov Rm,@-Rn` (target README, "Console
+  behaviour"). None of its code is in this repository.

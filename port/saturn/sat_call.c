@@ -49,6 +49,13 @@ u32 tc_call_sp(u32 target, const TcArgs *a, u32 sp) { g_call_sp = sp; return tc_
 void sat_sp_at(u32 sp) { cur->sp = sp; }
 static u32 g_trace, g_trace_ret, g_trace_from, g_trace_count, g_trace_vb;
 void sat_set_trace(u32 n) { g_trace = n; g_trace_ret = n != 0; }
+/* --trace: a call the interpreter makes in place (sat_interp.c), logged as call_in logs one, with the time counts */
+void sat_trace_icall(u32 tgt, u32 sp)
+{
+    if (g_trace && g_trace--)
+        port_log("icall %s %08x sp %08x s %08x %08x %08x reads %u steps %llu\n", cur == &g_cpu[SLAVE] ? "S" : "M", tgt, sp, sat_peek32(sp),
+                 sat_peek32(sp + 4u), sat_peek32(sp + 8u), sat_mem_reads(), (unsigned long long)sat_steps);
+}
 void sat_set_trace_vb(u32 vb, u32 n) { g_trace_vb = vb ? vb : 0; g_trace_count = n; }
 void sat_set_trace_from(u32 addr, u32 n) { g_trace_from = addr, g_trace_count = n; }
 
@@ -64,6 +71,13 @@ static void frame_site(SatCpu *c, u32 site)
 
 u32 sh4_r(int index) { return cur->r[index & 15]; }
 u32 sat_in_r(int i) { return cur->in_r[i & 3]; }
+/* T across a jump. The translator splits a function at a block a jump reaches, and the block can start with a bt/bf on
+ * the T the jumper set (Dragon Force's load menu, 060143f8 to 06014464: its row loop never ended, its sprites ran over
+ * /0's code at 060e9cc8 and the menu hung). The jumper hands T over (sat_set_t); only the jump's target gets it. */
+static u32 g_t_next[2], g_t_has[2], g_t_in[2];
+#define T_CPU (cur == &g_cpu[SLAVE])
+void sat_set_t(u32 t) { g_t_next[T_CPU] = t & 1u, g_t_has[T_CPU] = 1; }
+u32 sat_in_t(void) { return g_t_in[T_CPU]; }
 void sh4_set_r(int index, u32 value) { cur->r[index & 15] = value; }
 u32 sh4_stc_sr(void) { return cur->sr; }
 void sh4_ldc_sr(u32 value)
@@ -85,25 +99,80 @@ void sat_set_slave_sp(u32 sp) { g_slave_sp = sp; }
 
 int sat_fn_resident(const SatFn *f)
 {
-    return !f->guard || sat_resident(f->addr, f->guard[0], f->guard[1], f->guard[2], f->guard[3]);
+    return (!f->sig || sat_sig_ok(f->sig)) && (!f->guard || sat_resident(f->addr, f->guard[0], f->guard[1], f->guard[2], f->guard[3]));
 }
 
 /* The table is sorted by address. Overlays that load at the same place (Dragon Force's DF.BIN and FIELD0..7.BIN over /0
  * at 06010000) each have their own translation of an address (gen_saturn.py --overlay): the one whose guard words are in
  * memory now runs; with none of them there, the first, whose guard then hands the call to sat_absent. */
+/* --interp-range LO-HI[,LO-HI...] (hex, HI excluded; a bisecting aid, with --fallback on): the translated functions whose
+ * address is in a range are treated as untranslated, so the SH-2 interpreter runs them as it runs code with no translation.
+ * Halving the ranges finds the translation behind a fault the interpreter does not have. */
+static u32 g_ir[16][2], g_oir[16][2];
+static int g_nir, g_noir;
+static int parse_ranges(const char *v, u32 r[16][2])
+{
+    int n = 0;
+    while (v && *v && n < 16) {
+        char *e;
+        u32 lo = (u32)strtoul(v, &e, 16), hi;
+        if (*e != '-') break;
+        hi = (u32)strtoul(e + 1, &e, 16);
+        r[n][0] = lo, r[n][1] = hi, n++;
+        v = *e == ',' ? e + 1 : e;
+    }
+    return n;
+}
+void sat_interp_range_option(const char *v) { g_nir = parse_ranges(v, g_ir); }
+/* --ovl-interp LO-HI[,LO-HI...]: the overlay rows (SatFn.ovl) in a range are left out, as the build without translated
+ * overlays had them (its interpreter ran that code); the image's rows stay. 0-ffffffff is the live build's table: the same
+ * exe then runs as it, the answer key for the overlays' translation, and halving the ranges finds a function that differs. */
+void sat_ovl_interp_option(const char *v) { g_noir = parse_ranges(v, g_oir); }
+static int ovl_out(const SatFn *f)
+{
+    for (int i = 0; f->ovl && i < g_noir; i++)
+        if (f->addr - g_oir[i][0] < g_oir[i][1] - g_oir[i][0]) return 1;
+    return 0;
+}
+
 static const SatFn *find(u32 addr)
 {
     int lo = 0, hi = sat_nfns;
+    for (int i = 0; i < g_nir; i++)
+        if (addr - g_ir[i][0] < g_ir[i][1] - g_ir[i][0]) return NULL;
     while (lo < hi) {
         int mid = (lo + hi) >> 1;
         if (sat_fns[mid].addr < addr) lo = mid + 1;
         else hi = mid;
     }
     if (lo >= sat_nfns || sat_fns[lo].addr != addr) return NULL;
-    if (lo + 1 < sat_nfns && sat_fns[lo + 1].addr == addr)
+    int first = -1, n = 0;
+    for (int i = lo; i < sat_nfns && sat_fns[i].addr == addr; i++)
+        if (!ovl_out(&sat_fns[i])) n++, first = first < 0 ? i : first;
+    if (first < 0) return NULL;
+    if (n > 1)
         for (int i = lo; i < sat_nfns && sat_fns[i].addr == addr; i++)
-            if (sat_fn_resident(&sat_fns[i])) return &sat_fns[i];
-    return &sat_fns[lo];
+            if (!ovl_out(&sat_fns[i]) && sat_fn_resident(&sat_fns[i])) return &sat_fns[i];
+    return &sat_fns[first];
+}
+
+/* --time-trace on: a line per vertical blank with what drives the fixed clock's blanks (sat_sys.c sat_irq_poll: a spin is
+ * a blank at once; the call count's, bus reads' and wait hints' polls count towards one), so two runs can be lined up and
+ * the first blank whose time differs found */
+static int g_tt;
+static u32 g_tt_spin, g_tt_callpoll, g_tt_hint, g_tt_busy, g_tt_calls_vb;
+/* "on", or "calls:VB": also a line per counted call (its target and return address) in blank VB */
+void sat_time_trace_option(const char *v)
+{
+    g_tt = v && (!strcmp(v, "on") || !strncmp(v, "calls:", 6));
+    g_tt_calls_vb = v && !strncmp(v, "calls:", 6) ? (u32)strtoul(v + 6, NULL, 10) : 0u;
+}
+void sat_time_trace_vb(void)
+{
+    if (g_tt)
+        port_log("time vb %u steps %llu calls %u %u reads %u spins %u callpolls %u hints %u busy %u\n", sat_vblank_count(),
+                 (unsigned long long)sat_steps, g_cpu[MASTER].calls, g_cpu[SLAVE].calls, sat_mem_reads(), g_tt_spin, g_tt_callpoll,
+                 g_tt_hint, g_tt_busy);
 }
 
 SatCpu *sat_cpu_cur(void) { return cur; }
@@ -138,6 +207,15 @@ int sat_resident(u32 addr, u32 w0, u32 w1, u32 w2, u32 w3)
         return 1;
     }
     return 0;
+}
+
+/* Files loaded at one address can start a function with the same 16 bytes and differ after them (Dragon Force's FIELD0..7.BIN
+ * at 06010000 share their first 0x64 bytes): such a translation also checks words of its own file the others hold otherwise. */
+int sat_sig_ok(const u32 *sig)
+{
+    for (u32 i = 0; i < sig[0]; i++)
+        if (sat_peek32(sig[1 + 2 * i]) != sig[2 + 2 * i]) return 0;
+    return 1;
 }
 
 u32 sat_absent(u32 addr)
@@ -190,6 +268,7 @@ void sat_poll_hint(u32 every)
     if (++cur->hint >= every) {
         cur->hint = 0;
         if (cur == &g_cpu[MASTER]) {
+            g_tt_hint++;
             sat_perf_poll();
             sat_wait_poll(); /* the flag may be one the vertical-blank handler sets */
         }
@@ -208,6 +287,7 @@ void sat_busy_poll(void)
         g_slave_run = 0;
     }
     if (cur == &g_cpu[MASTER]) {
+        g_tt_busy++;
         sat_perf_poll();
         sat_wait_poll();
     }
@@ -291,6 +371,7 @@ static u32 run_frame(const SatFn *f, u32 top, const TcArgs *a, int stack_args)
         c->r[1] = a->rlo[1], c->r[2] = a->rlo[2], c->r[3] = a->rlo[3]; /* r1..r3 for exit_regs: a callee that does not write one hands the caller's back */
         if (stack_args)
             for (int i = 0; i < 8; i++) wr32(top + 4u * (u32)i, a->s[i]);
+        { int k = c == &g_cpu[SLAVE]; g_t_in[k] = stack_args == 2 && g_t_has[k] ? g_t_next[k] : 0; g_t_has[k] = 0; } /* a jump's T only */
         stack_args = 1;
         sat_entry_sp = top;
         c->sp = top - f->frame;
@@ -299,6 +380,7 @@ static u32 run_frame(const SatFn *f, u32 top, const TcArgs *a, int stack_args)
         c = cur;
         if (!c->tail) return r;
         c->tail = 0;
+        stack_args = 2; /* (a jump: its T, sat_set_t; the stack words are written all the same) */
         a = &c->tail_args;
         f = find(c->tail_target);
         if (c->tail_sp) top = c->tail_sp; /* the CPU keeps r15 across a jump: the target's pops and pushes meet the frame it was jumped from */
@@ -339,7 +421,12 @@ static u32 fallback_run(u32 addr, u32 top, const TcArgs *a, int stack_args, u32 
  * window must agree (r0 is logged apart: a function with no result hands back whatever r0 held). A call during which the
  * other CPU ran, an interrupt came or a vertical blank passed, and a run that reached hardware or a BIOS service, are not
  * comparable and only counted. */
-static int g_in_check;
+/* A check is open from its translated run's start until it ends or something makes it not comparable (a CPU switch, an
+ * interrupt, a vertical blank). Only an open one stops calls inside it being checked: the first checked call is often one
+ * that never returns (a game's main loop), and blocking every call under it compared 0 calls in Dragon Force's runs. A
+ * call checked inside a dead one takes the snapshots over; the dead one sees its generation gone and counts as moved. */
+static u32 g_ck_gen, g_ck_open, g_ck_sw, g_ck_vb;
+static int check_busy(void);
 static u32 g_ck_same, g_ck_diff, g_ck_hw, g_ck_moved, g_ck_r0;
 static u8 *g_ck[4];
 
@@ -373,19 +460,20 @@ static u32 run_frame(const SatFn *f, u32 top, const TcArgs *a, int stack_args);
 static u32 check_call(const SatFn *f, u32 top, const TcArgs *a)
 {
     SatCpu *c = cur;
-    static SatCpu c0, c1; /* never nested (g_in_check) */
+    static SatCpu c0, c1; /* one open check at a time (check_busy) */
     TcArgs a0 = *a;
     u8 *h = sat_ram_h(), *l = sat_ram_l();
     u32 e0 = sat_entry_sp, sw = g_switches, vb = sat_vblank_count(), e1, r, ri, nh, nl, fh = 0, fl = 0;
     int ok;
     for (int i = 0; i < 4; i++)
         if (!g_ck[i] && !(g_ck[i] = (u8 *)malloc(SAT_WRAM_SIZE))) return run_frame(f, top, a, 1);
+    u32 gen = ++g_ck_gen;
     c0 = *c;
     memcpy(g_ck[0], h, SAT_WRAM_SIZE), memcpy(g_ck[1], l, SAT_WRAM_SIZE);
-    g_in_check = 1;
+    g_ck_open = gen, g_ck_sw = sw, g_ck_vb = vb;
     r = run_frame(f, top, a, 1);
-    g_in_check = 0;
-    if (cur != c || g_switches != sw || sat_vblank_count() != vb || c->popped[c->depth]) {
+    if (g_ck_open == gen) g_ck_open = 0;
+    if (gen != g_ck_gen || cur != c || g_switches != sw || sat_vblank_count() != vb || c->popped[c->depth]) {
         g_ck_moved++;
         return r;
     }
@@ -416,6 +504,8 @@ static u32 check_call(const SatFn *f, u32 top, const TcArgs *a)
     *c = c1, sat_entry_sp = e1;
     return r;
 }
+
+static int check_busy(void) { return g_ck_open && g_ck_sw == g_switches && g_ck_vb == sat_vblank_count(); }
 
 void sat_check_counts(u32 n[5]) { n[0] = g_ck_same, n[1] = g_ck_diff, n[2] = g_ck_hw, n[3] = g_ck_moved, n[4] = g_ck_r0; }
 void sat_check_report(void)
@@ -458,23 +548,35 @@ static int hook_logos(const TcArgs *a, u32 *r) { int d; g_hook++, d = sat_logos_
 static int hook_movie(const TcArgs *a, u32 *r) { int d; g_hook++, d = sat_movie_play(a, r), g_hook--; return d; }
 static int hook_menus(u32 fn, const TcArgs **a, TcArgs *tmp, u32 *r) { int d; g_hook++, d = sat_menus_enter(fn, a, tmp, r), g_hook--; return d; }
 
-u32 tc_call(u32 target, const TcArgs *a)
+/* every 4096th call: pending interrupts and the other CPU's turn (translated code's time, sat.h) */
+static void call_tick(u32 target, u32 ret)
 {
-    u32 site = sat_ret; sat_ret = SAT_PR_NONE; /* the PR this call hands the callee (sat.h sat_at), taken before anything runs */
-    u32 csp = g_call_sp; g_call_sp = 0; /* the caller's r15 at the call, from tc_call_sp */
-    if (save_state_pending && cur == &g_cpu[MASTER]) sat_state_point(target, a, site, csp); /* a save or load waits (sat_state.c) */
-    work_add(WC_GUEST_CALLS, 1);
-    const SatFn *f;
     SatCpu *c = cur;
-    u32 top, saved_sp = c->sp, saved_entry = sat_entry_sp, r;
+    if (g_tt_calls_vb && sat_vblank_count() == g_tt_calls_vb)
+        port_log("tick %s %08x ret %08x depth %d reads %u steps %llu\n", c == &g_cpu[SLAVE] ? "S" : "M", target, ret, c->depth,
+                 sat_mem_reads(), (unsigned long long)sat_steps);
     if ((++c->calls & 0xfffu) == 0) {
         if (c == &g_cpu[SLAVE] && g_slave_run && g_slave_budget) g_slave_budget = g_slave_budget > 4096u ? g_slave_budget - 4096u : 0;
         else {
-            if (c == &g_cpu[MASTER]) sat_irq_poll();
+            if (c == &g_cpu[MASTER]) g_tt_callpoll++, sat_irq_poll();
             sat_cpu_yield();
-            c = cur;
         }
     }
+}
+
+/* quiet: a call the live build's interpreter made in place (sat_ovl_call): no save point, work count, call count, hooks */
+static u32 call_in(u32 target, const TcArgs *a, int quiet)
+{
+    u32 site = sat_ret; sat_ret = SAT_PR_NONE; /* the PR this call hands the callee (sat.h sat_at), taken before anything runs */
+    u32 csp = g_call_sp; g_call_sp = 0; /* the caller's r15 at the call, from tc_call_sp */
+    if (!quiet && save_state_pending && cur == &g_cpu[MASTER]) sat_state_point(target, a, site, csp); /* a save or load waits (sat_state.c) */
+    if (!quiet) work_add(WC_GUEST_CALLS, 1);
+    if (sat_prof_calls_on) sat_prof_call(target); /* --prof-calls: by caller and target (sat_prof.c) */
+    const SatFn *f;
+    SatCpu *c = cur;
+    u32 top, saved_sp = c->sp, saved_entry = sat_entry_sp, r;
+    if (!quiet) call_tick(target, site);
+    c = cur;
     f = find(target & 0xdfffffffu);
     if (sat_task_on && sat_task_call(target & 0xdfffffffu, a, &r)) return r; /* a setjmp or longjmp between guest tasks (sat_task.c) */
     if (!f) {
@@ -486,9 +588,9 @@ u32 tc_call(u32 target, const TcArgs *a)
         stub_named(target);
         return 0;
     }
-    if (f->addr == sat_logo_fn && hook_logos(a, &r)) return r; /* an opening logo skipped (sat_logos.c) */
-    if (f->addr == sat_movie_fn && hook_movie(a, &r)) return r; /* game.json movie: the host plays it (sat_movie.c) */
-    TcArgs menu; if (sat_menus_on && hook_menus(f->addr, &a, &menu, &r)) return r; /* the kit's in-game menus (sat_menus.c) */
+    if (!quiet && f->addr == sat_logo_fn && hook_logos(a, &r)) return r; /* an opening logo skipped (sat_logos.c) */
+    if (!quiet && f->addr == sat_movie_fn && hook_movie(a, &r)) return r; /* game.json movie: the host plays it (sat_movie.c) */
+    TcArgs menu; if (!quiet && sat_menus_on && hook_menus(f->addr, &a, &menu, &r)) return r; /* the kit's in-game menus (sat_menus.c) */
     top = csp ? csp : (c->sp ? c->sp : 0x060ffc00u) - 32u;
     if (g_trace_vb && sat_vblank_count() >= g_trace_vb) {
         g_trace_vb = 0;
@@ -498,7 +600,9 @@ u32 tc_call(u32 target, const TcArgs *a)
         g_trace_from = 0;
         sat_set_trace(g_trace_count);
     }
-    if (g_trace && g_trace--) port_log("call %s %08x (%08x %08x %08x %08x) sp %08x r8 %08x\n", c == &g_cpu[SLAVE] ? "S" : "M", f->addr, a->r[0], a->r[1], a->r[2], a->r[3], top, sh4_r(8));
+    if (g_trace && g_trace--) port_log("call %s %08x (%08x %08x %08x %08x) sp %08x r8 %08x s %08x %08x %08x reads %u steps %llu\n", c == &g_cpu[SLAVE] ? "S" : "M", f->addr, a->r[0], a->r[1], a->r[2], a->r[3], top, sh4_r(8),
+                                       a->s[0], a->s[1], a->s[2],
+                                       sat_mem_reads(), (unsigned long long)sat_steps);
     c->last[c->nlast++ & 63u] = target;
     if (c->depth < 512) c->stack[c->depth] = f->addr;
     if (++c->depth > MAXDEPTH) {
@@ -509,11 +613,11 @@ u32 tc_call(u32 target, const TcArgs *a)
     frame_site(c, site);
     c->ftop[c->depth] = top | (csp ? 0u : 1u);
     u32 keep[7]; for (int k = 0; k < 7; k++) keep[k] = sh4_r(8 + k);
-    SatFeat feat; g_hook++, a = sat_feat_enter(f->addr, a, &feat), g_hook--; /* the feature hooks on this call, before and after (sat_call_feat.c) */
-    r = sat_fallback_on == 2 && !g_in_check && !(sat_task_flags && sat_task_flags[f - sat_fns]) && sat_fallback_ok(f->addr) && check_want(f->addr)
+    SatFeat feat; if (!quiet) g_hook++, a = sat_feat_enter(f->addr, a, &feat), g_hook--; /* the feature hooks on this call, before and after (sat_call_feat.c) */
+    r = !quiet && sat_fallback_on == 2 && !check_busy() && !(sat_task_flags && sat_task_flags[f - sat_fns]) && sat_fallback_ok(f->addr) && check_want(f->addr)
             ? check_call(f, top, a)
             : run_frame(f, top, a, 1);
-    g_hook++, r = sat_feat_leave(f->addr, a, r), g_hook--;
+    if (!quiet) g_hook++, r = sat_feat_leave(f->addr, a, r), g_hook--;
     if (g_watch_saved) sat_saved_note(f->addr, keep);
     cur->last_top = top;
     if (g_trace_ret && g_trace) port_log("ret %08x = %08x\n", f->addr, r);
@@ -522,6 +626,46 @@ u32 tc_call(u32 target, const TcArgs *a)
     c->sp = saved_sp;
     sat_entry_sp = saved_entry;
     return r;
+}
+
+u32 tc_call(u32 target, const TcArgs *a) { return call_in(target, a, 0); }
+
+/* sat.h sat_ovl_call: what the interpreter's translated() said in the live build, where overlay rows were not there */
+static int live_translated(u32 t)
+{
+    const SatFn *f = find(t);
+    if (f && !f->ovl) return sat_fn_resident(f);
+    return sat_bios_native(t) != 0;
+}
+
+/* the 8 stack words read as the interpreter's call out reads them (counted bus reads) */
+static void stack_reads(TcArgs *b, const TcArgs *a, u32 sp)
+{
+    *b = *a;
+    for (int i = 0; i < 8; i++) b->s[i] = rd32(sp + 4u * (u32)i);
+}
+
+u32 sat_ovl_call(u32 target, const TcArgs *a, u32 sp)
+{
+    TcArgs b;
+    if (sat_time_calls || live_translated(target & 0xdfffffffu)) {
+        stack_reads(&b, a, sp ? sp : sat_entry_sp); /* sp 0: a caller that never moved r15 (the kit places the frame) */
+        return tc_call_sp(target, &b, sp);
+    }
+    g_call_sp = sp;
+    return call_in(target, a, 1);
+}
+
+u32 sat_ovl_tail(u32 target, const TcArgs *a, u32 sp)
+{
+    TcArgs b;
+    u32 t = target & 0xdfffffffu;
+    if (!sat_time_calls && !live_translated(t)) return tc_tail_sp(target, a, sp); /* in place, quiet */
+    stack_reads(&b, a, sp);
+    if (sat_time_calls) return tc_tail_sp(target, &b, sp);
+    if (!find(t)) return tc_call_sp(target, &b, sp); /* a BIOS service: the interpreter's call out */
+    call_tick(target, sat_ret); /* the interpreter's jump out is a call: counted, then the target runs in this frame */
+    return tc_tail_sp(target, &b, sp);
 }
 
 /* A call that comes back to a label of the function that made it (see sat_pr_popped) is one routine split in two: the
@@ -534,6 +678,9 @@ void sat_window_back(u32 sp)
 /* A function that restores pr from its stack returns past the call site that set pr to one of its own labels (the way SGL
  * jumps into the middle of a handler); sat_pr_popped marks the running frame, and the call site asks sat_pr_took. */
 void sat_pr_popped(void) { if (cur->depth <= MAXDEPTH) cur->popped[cur->depth] = 1; }
+/* A routine that ends add #n,r15 / rts takes its caller's pushed arguments off the stack (Dragon Force's FIELD0 06050b0c).
+ * A translated caller adds n back itself (gen_saturn's callee_pops); an interpreted one asks here, through call_out. */
+void sat_sp_popped(u32 n) { if (cur->depth <= MAXDEPTH) cur->sp_pop[cur->depth] = n; }
 int sat_pr_took(void)
 {
     int d = cur->depth + 1, v;
@@ -605,6 +752,7 @@ void tc_halt(void)
 void tc_spin(void)
 {
     if (cur == &g_cpu[MASTER]) {
+        g_tt_spin++;
         sat_cpu_yield();
         sat_spin();
     } else {
@@ -629,7 +777,7 @@ const char *sat_call_unsafe(int saving, u32 site, u32 csp)
     if (c != &g_cpu[MASTER]) return "the slave SH-2 is running";
     if (g_irq) return "an interrupt handler is running";
     if (g_hook) return "a kit hook is running (a movie, the logos, a kit menu)";
-    if (g_in_check) return "--fallback check is comparing a call";
+    if (check_busy()) return "--fallback check is comparing a call";
     if (sat_task_on) return "the game switches KRNL tasks";
     if (!saving) return NULL;
     if (c->tail) return "a jump is waiting";
@@ -692,7 +840,7 @@ void sat_call_loaded(void)
     SatCpu *m = &g_cpu[MASTER], *s = &g_cpu[SLAVE];
     cur = m, sat_interp_depth[0] = sat_interp_depth[1] = 0; /* a load left frames open */
     sat_mem_cpu(MASTER);
-    sat_ret = SAT_PR_NONE, g_call_sp = 0, g_in_check = 0, g_irq = 0, g_hook = 0;
+    sat_ret = SAT_PR_NONE, g_call_sp = 0, g_ck_open = 0, g_irq = 0, g_hook = 0;
     m->tail = 0, s->tail = 0, m->ret_next = 0, s->ret_next = 0;
     if (g_dead) {
         DeleteFiber(g_dead);

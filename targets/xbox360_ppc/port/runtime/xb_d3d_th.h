@@ -219,6 +219,96 @@ static u32 stream0_at(u32 b, u32 *size, u32 stride)
     return hdr;
 }
 
+/* XB_IDX_KEPT (on by default; =0 the old loop; =N ranges of N bytes and more are kept, 16384 when unset or 1): check_indexed's highest index. Each
+ * draw read its indices one at a time to find it (check_indexed and byteswap_ushort, 5.3 ms of a 63 ms gameplay frame on MAGNUS, 2026-11-15). Now
+ * they are read 16 bytes at a time (an SSE4.1 max), and a range's answer is kept while no page of it is written (xb_mem_write_gen, as XB_HASH_KEPT
+ * keeps a hash). XB_IDX_KEPT_CHECK=1: every answer is found again by the old loop and the disagreements counted, logged every 100 frames (none is
+ * the proof) */
+static size_t idx_kept_min(void)
+{
+    static long long m = -1;
+    if (m < 0) {
+        const char *e = getenv("XB_IDX_KEPT");
+        long long v = e ? _atoi64(e) : 1;
+        m = e && e[0] == '0' && !e[1] ? 0 : v <= 1 ? 16384 : v;
+    }
+    return (size_t)m;
+}
+
+static int idx_kept_check_on(void)
+{
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("XB_IDX_KEPT_CHECK"); on = e && e[0] == '1'; }
+    return on;
+}
+
+static u32 idx_top_loop(u32 at, u32 n, u32 wide)
+{
+    u32 i, idx, top = 0;
+    for (i = 0; i < n; i++) {
+        idx = wide ? rd32(at + i * 4) : (u32)rd16(at + i * 2);
+        if (idx > top) top = idx;
+    }
+    return top;
+}
+
+static u32 idx_top_vec(u32 at, u32 n, u32 wide)
+{
+    const u8 *p = tc_base + at;
+    __m128i m = _mm_setzero_si128();
+    u32 i = 0, top;
+    if (wide) {
+        const __m128i sw = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
+        for (; i + 4 <= n; i += 4) m = _mm_max_epu32(m, _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(p + 4u * i)), sw));
+        m = _mm_max_epu32(m, _mm_shuffle_epi32(m, 0x4e));
+        m = _mm_max_epu32(m, _mm_shuffle_epi32(m, 0xb1));
+        top = (u32)_mm_cvtsi128_si32(m);
+        for (; i < n; i++)
+            if (rd32(at + 4u * i) > top) top = rd32(at + 4u * i);
+    } else {
+        const __m128i sw = _mm_setr_epi8(1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14);
+        for (; i + 8 <= n; i += 8) m = _mm_max_epu16(m, _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(p + 2u * i)), sw));
+        m = _mm_max_epu16(m, _mm_shuffle_epi32(m, 0x4e));
+        m = _mm_max_epu16(m, _mm_shuffle_epi32(m, 0xb1));
+        m = _mm_max_epu16(m, _mm_srli_epi32(m, 16));
+        top = (u32)_mm_cvtsi128_si32(m) & 0xffffu;
+        for (; i < n; i++)
+            if ((u32)rd16(at + 2u * i) > top) top = rd16(at + 2u * i);
+    }
+    return top;
+}
+
+typedef struct { u32 a, n, wide, top; unsigned long long gen; } IdxKept;
+static __declspec(thread) IdxKept t_idx_kept[1024];
+static LONG64 s_ik_asks, s_ik_kept, s_ik_bad;   /* XB_IDX_KEPT_CHECK: answers, answers kept, answers that differ from the old loop */
+
+static u32 idx_top(u32 at, u32 n, u32 wide)
+{
+    u32 bytes = n << (wide ? 2 : 1), top = 0;
+    unsigned long long now = 0, g;
+    IdxKept *e = 0;
+    int check = idx_kept_check_on(), kept = 0;
+    if (bytes >= idx_kept_min() && (g = xb_mem_write_gen(at, bytes, &now)) != ~0ull) {
+        e = &t_idx_kept[((at >> 2) * 2654435761u ^ n * 40503u ^ wide) & 1023u];
+        if (e->a == at && e->n == n && e->wide == wide && e->gen && g <= e->gen) top = e->top, kept = 1;   /* no page written since it was read */
+    }
+    if (!kept) {
+        top = idx_top_vec(at, n, wide);
+        if (e) e->a = at, e->n = n, e->wide = wide, e->top = top, e->gen = now;
+    }
+    if (check) {
+        static unsigned said_frame = ~0u;
+        InterlockedIncrement64(&s_ik_asks);
+        if (kept) InterlockedIncrement64(&s_ik_kept);
+        if (idx_top_loop(at, n, wide) != top) InterlockedIncrement64(&s_ik_bad);
+        if (s_frame % 100u == 0u && said_frame != s_frame) {
+            said_frame = s_frame;
+            port_log("idx kept check (XB_IDX_KEPT_CHECK) at frame %u: %lld answers, %lld kept, %lld differ from the old loop\n", s_frame, s_ik_asks, s_ik_kept, s_ik_bad);
+        }
+    }
+    return top;
+}
+
 static int check_indexed(u32 b, u32 ib, u32 first, u32 n, u32 base, u32 stride, u32 wide, u32 data, u32 vat, u32 vsize)
 {
     u32 isize = rd32(ib + 0x1cu), i, idx, top = 0, offset = 0;
@@ -230,10 +320,12 @@ static int check_indexed(u32 b, u32 ib, u32 first, u32 n, u32 base, u32 stride, 
     }
     if (((first + n) << (wide ? 2 : 1)) > isize && said_i++ < 8)
         port_log("d3d indexed draw: indices %u..%u (%s) past the index buffer's %u bytes, header %08x data %08x (drawn, as the GPU does)\n", first, first + n, wide ? "32-bit" : "16-bit", isize, rd32(ib), data);
-    for (i = 0; i < n; i++) {
-        idx = wide ? rd32(data + (first + i) * 4) : (u32)rd16(data + (first + i) * 2);
-        if (idx > top) top = idx;
-    }
+    if (idx_kept_min()) top = idx_top(data + (first << (wide ? 2 : 1)), n, wide);   /* XB_IDX_KEPT */
+    else
+        for (i = 0; i < n; i++) {
+            idx = wide ? rd32(data + (first + i) * 4) : (u32)rd16(data + (first + i) * 2);
+            if (idx > top) top = idx;
+        }
     if (offset + (base + top + 1) * stride > vsize && said_v++ < 8)
         port_log("d3d indexed draw: vertex %u (base %u, highest index %u) of stride %u at %08x past the vertex buffer's %u bytes (fetch %08x %08x), %u indices from %u, %s, index data %08x, shader %08x/%08x (drawn, as the GPU does)\n",
                  base + top, base, top, stride, vat, vsize, rd32(b + 24), rd32(b + 28), n, first, wide ? "32-bit" : "16-bit", data, s_vs_container, s_ps_container);

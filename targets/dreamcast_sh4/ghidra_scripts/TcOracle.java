@@ -229,7 +229,7 @@ public abstract class TcOracle extends TcInputs {
                 @Override
                 public boolean uninitializedRead(Address address, int size, byte[] buf, int bufOffset) {
                     long off = address.getOffset();
-                    if (address.isMemoryAddress() && (off < RAM_LO || off + size > RAM_HI) && fault[0] == null) {
+                    if (address.isMemoryAddress() && (off < MEM_LO || off + size > RAM_HI) && fault[0] == null) {
                         fault[0] = "read " + address + where(off);
                         faultAt[0] = off;
                     }

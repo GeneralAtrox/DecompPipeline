@@ -1,6 +1,6 @@
 """Regression check: translate a fixed list of functions again, every signature generic (no harness meta, so the C
 depends only on the translator and the executable), and show that every byte of C is the same as the recorded
-baseline (regress/<name>.json, which tests/test_own_translators.py checks too). Run after any translator change;
+baseline (regress/<name>.json). Run after any translator change;
 --update records a new baseline (only after the differences it prints are understood).
 
 usage: python tools/regress.py --ws <workspace> [--set <translator_set.json>] [--update] [--name toohuman_set]

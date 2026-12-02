@@ -58,6 +58,31 @@ def file_hash(path):
     return h
 
 
+class FileHashes:
+    """file_hash for one scan: each path is hashed (and its stat and path resolve paid) once, then answered from a dict.
+    One per oracle_fresh.Stamper, which is itself the scan's snapshot of the scripts: it is dropped with the Stamper, so
+    no process keeps a hash past the scan that took it. verify() is the built-in check: a sample re-hashed uncached."""
+
+    def __init__(self):
+        self.memo = {}
+
+    def __call__(self, path):
+        k = str(path)
+        if k not in self.memo:
+            self.memo[k] = file_hash(path)
+        return self.memo[k]
+
+    def verify(self, n=6):
+        """Re-hash an evenly spread sample of the files taken so far straight from disk; raise on any difference (a file
+        edited during the scan, or a wrong memo): the scan's stamps then cannot be trusted."""
+        keys = sorted(self.memo)
+        for k in keys[::max(1, len(keys) // n)][:n]:
+            p = pathlib.Path(k)
+            now = hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else "-"
+            if now != self.memo[k]:
+                raise RuntimeError(f"oracle_stamp: {k} hashes {now[:12]} now but {self.memo[k][:12]} when the scan took it")
+
+
 def _stat(p):
     try:
         st = pathlib.Path(p).stat()
@@ -176,16 +201,21 @@ FINDERS = {"regout_tail": _regout_tail}  # a "flags" scope's "finder": with its 
 _FINDER_CACHE = {}
 
 
-def scoped_hashes(cfg, addr, scripts):
+def scoped_hashes(cfg, addr, scripts, fh=file_hash, memo=None):
     """{file name: hash} of the scripts whose "before" hash stands for this function (config "stamp_scopes"); None
     for a file the change added. A "flags" scope with a "finder" (FINDERS) holds, with its flags on, only for the
-    functions the finder names: the rest keep their stamps (a superset finder, as TcOut's tail jumps)."""
+    functions the finder names: the rest keep their stamps (a superset finder, as TcOut's tail jumps).
+    memo: a scan's dict (cfg, scripts and fh fixed): which scopes the scripts' current hashes select is taken once."""
     out = {}
     hook = target_hooks.get("stamp_scope")
-    for sc in cfg.get("stamp_scopes") or []:
-        files, flags = sc.get("scripts") or {}, sc.get("flags")
-        if (not hook and flags is None) or any(n not in scripts or file_hash(scripts[n]) != h[1] for n, h in files.items()):
-            continue
+    live = memo.get("scopes") if memo is not None else None
+    if live is None:
+        live = [(sc, sc.get("scripts") or {}, sc.get("flags")) for sc in cfg.get("stamp_scopes") or []]
+        live = [(sc, files, flags) for sc, files, flags in live
+                if (hook or flags is not None) and all(n in scripts and fh(scripts[n]) == h[1] for n, h in files.items())]
+        if memo is not None:
+            memo["scopes"] = live
+    for sc, files, flags in live:
         on = any(cfg.get(f) for f in flags) if flags is not None else hook(cfg, addr, sc["scope"])
         if on and sc.get("finder"):
             on = FINDERS[sc["finder"]](cfg, addr)
@@ -194,7 +224,7 @@ def scoped_hashes(cfg, addr, scripts):
     return out
 
 
-def common(scripts, facts, before=None):
+def common(scripts, facts, before=None, fh=file_hash):
     """The inputs every function's stamp shares, hashed once: (sha256 fed the scripts and facts lines, the catalog's
     hash). stamp_of(shared=...) with it gives the same stamp as without, minus the 54 file stats and path resolves
     per function (PS2: 18 ms per function, 2 minutes per scan of its 6,541 matched harnesses). before: scoped_hashes
@@ -204,45 +234,59 @@ def common(scripts, facts, before=None):
     for name in sorted(scripts):
         if name in before and before[name] is None:
             continue  # a file a scoped change added, outside its scope: stamped as before the file was there
-        h.update(f"script {name} {before.get(name) or file_hash(scripts[name])}\n".encode())
+        h.update(f"script {name} {before.get(name) or fh(scripts[name])}\n".encode())
     h.update(f"facts {facts}\n".encode())
-    return h, file_hash(paths.CATALOG)
+    return h, fh(paths.CATALOG)
 
 
-def stamp_of(cfg, addr, scripts, facts, hints, ndev, nhidden, shared=None):
+def stamp_of(cfg, addr, scripts, facts, hints, ndev, nhidden, shared=None, fh=file_hash, memo=None):
     """stamp() from its inputs: scripts {file name: path} (the *.java of the scripts folder), facts (facts_text).
-    shared: common(scripts, facts) taken earlier (oracle_fresh.Stamper: one per scan), else taken now."""
-    before = scoped_hashes(cfg, addr, scripts)
-    head, catalog = common(scripts, facts, before) if before or not shared else shared
+    shared: common(scripts, facts) taken earlier (oracle_fresh.Stamper: one per scan), else taken now. fh: the file hasher
+    (a Stamper's FileHashes: the scripts' hashes of one scan, taken once). memo: a dict one scan owns (the Stamper's,
+    with its scripts, facts and cfg fixed): the image's SZ facts (sz_entry) and common() per scoped "before", taken once."""
+    memo = {} if memo is None else memo
+    before = scoped_hashes(cfg, addr, scripts, fh, memo)
+    if before or not shared:
+        key = ("common", tuple(sorted(before.items())))
+        if key not in memo:
+            memo[key] = common(scripts, facts, before, fh)
+        head, catalog = memo[key]
+    else:
+        head, catalog = shared
+    if "sz" not in memo:
+        memo["sz"] = (sz_entry.entry_modes(cfg, paths), sz_entry.callees(cfg, paths))
     h = head.copy()
     h.update(f"function {addr} dev {int(ndev)} hidden {int(nhidden)}\n".encode())
     if compare.spin_wait(cfg, addr):
         h.update(b"spin wait\n")
         if compare.spin_arg(cfg, addr) != "spin":
             h.update(f"spin words {compare.spin_arg(cfg, addr)[5:]}\n".encode())
-    if hw_ops.arg(cfg, addr) != "-":
-        h.update(f"hw ops {hw_ops.arg(cfg, addr)}\n".encode())
+    if (hw := hw_ops.arg(cfg, addr)) != "-":
+        h.update(f"hw ops {hw}\n".encode())
     if compare.run_flag(cfg, addr):
         h.update(f"run flag {compare.run_flag_arg(cfg, addr)}\n".encode())
-    if sz_entry.arg(cfg, paths, addr) != "-":
-        h.update(f"fpscr sz {sz_entry.arg(cfg, paths, addr)}\n".encode())
-    if oracle_limits.arg(cfg, addr) != "-":
-        h.update(f"limits {oracle_limits.arg(cfg, addr)}\n".encode())
-    if ret_reg.fret_arg(paths.STATE, addr) != "-":
-        h.update(f"float callees {ret_reg.fret_arg(paths.STATE, addr)}\n".encode())
+    if (sz := sz_entry.arg(cfg, paths, addr, memo["sz"])) != "-":
+        h.update(f"fpscr sz {sz}\n".encode())
+    if (lim := oracle_limits.arg(cfg, addr)) != "-":
+        h.update(f"limits {lim}\n".encode())
+    if (fret := ret_reg.fret_arg(paths.STATE, addr, memo.get("fret"))) != "-":  # memo["fret"]: a scan's one file version
+        h.update(f"float callees {fret}\n".encode())
     h.update(f"hints {file_hash(hints) if hints else '-'}\n".encode())
     table = fsca.FILE_SHA256 if cfg.get("fsca_table") else "-"  # every prepare makes it the table TcPrepare reads
     h.update(f"fsca {table} catalog {catalog}\n".encode())
-    h.update(f"binary {cfg.get('binary_sha256')} ghidra {ghidra_identity(cfg)}\n".encode())
+    if "ghidra" not in memo:
+        memo["ghidra"] = ghidra_identity(cfg)  # one install, one stat check, for the scan
+    h.update(f"binary {cfg.get('binary_sha256')} ghidra {memo['ghidra']}\n".encode())
     return h.hexdigest()[:16]
 
 
-def current(meta, now, harness_dir=None):
+def current(meta, now, harness_dir=None, sig_of=None):
     """Why the harness with this meta.json is not current, or None: its stamp is not `now` (the stamp of today's
-    inputs), or a callee record differs from the callee's own harness under harness_dir (default the project's)."""
+    inputs), or a callee record differs from the callee's own harness under harness_dir (default the project's).
+    sig_of: a callee_drift.Signatures to share between calls (a list check), else one is made."""
     if not meta or meta.get("oracle_stamp") != now:
         return "oracle inputs changed"
-    bad = callee_drift.drift(meta, callee_drift.Signatures(harness_dir or paths.HARNESS))
+    bad = callee_drift.drift(meta, sig_of or callee_drift.Signatures(harness_dir or paths.HARNESS))
     if bad:
         return "callee records differ from the callees' harnesses: " + ", ".join(c for c, _, _ in bad)
     return None

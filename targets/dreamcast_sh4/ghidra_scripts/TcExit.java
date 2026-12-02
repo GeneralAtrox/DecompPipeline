@@ -16,7 +16,31 @@ import ghidra.program.model.listing.*;
 import java.util.*;
 
 public class TcExit {
+    // TcMemo: halts per address, for one listing (made again for another; TcServe puts both back to null per request).
+    private static Listing haltsListing;
+    private static TcMemo.Table<TcMemo.Entry<Boolean>> haltsKept;  // by address offset
+
     static boolean halts(Listing listing, Address pc) {
+        if (!TcMemo.on()) return haltsFresh(listing, pc);
+        if (haltsListing != listing || haltsKept == null) {
+            haltsListing = listing;
+            haltsKept = new TcMemo.Table<>();
+        }
+        TcMemo.Entry<Boolean> e = haltsKept.get(pc.getOffset());
+        if (e == null) {
+            TcMemo.miss(TcMemo.HALTS);
+            e = new TcMemo.Entry<>(haltsFresh(listing, pc));
+            haltsKept.put(pc.getOffset(), e);
+            return e.value;
+        }
+        TcMemo.hit(TcMemo.HALTS);
+        if (e.checked) return e.value;
+        e.checked = true;
+        boolean fresh = haltsFresh(listing, pc);
+        return TcMemo.same(TcMemo.HALTS, pc, fresh == e.value) ? e.value : fresh;
+    }
+
+    private static boolean haltsFresh(Listing listing, Address pc) {
         Instruction in = listing.getInstructionAt(pc);
         if (in == null || !in.getMnemonicString().equalsIgnoreCase("bra")) return false;
         Address[] to = in.getFlows();
@@ -56,7 +80,7 @@ public class TcExit {
                 if (TcHw.on != null) TcHw.on.atExit = false;
                 continue;
             }
-            if (lo < TcBase.RAM_LO || hi > TcBase.RAM_HI) {
+            if (lo < TcBase.MEM_LO || hi > TcBase.RAM_HI) {  // the system area is RAM too (TcBase.MEM_LO)
                 res.reason = "write outside RAM";
                 res.faultAddr = lo;
                 res.faultWrite = true;

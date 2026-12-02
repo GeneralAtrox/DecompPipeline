@@ -8,7 +8,8 @@
  * In step, a frame's sound runs at the vertical blank, before the game's next tick, so the tick sees the sound RAM, the
  * registers and the 68000 as that frame left them. On the worker that order holds by waiting: every way the SH-2 side
  * reads or changes the sound side (a sound RAM read, the SCSP's registers, SMPC's SNDON/SNDOFF, a save state, the frame's
- * samples and whether they were silent) joins first (sat_scsp_sync). A sound RAM write does not: in step the 68000 sees
+ * samples and whether they were silent) joins first (sat_scsp_sync), after anything in the access that can bring a blank
+ * (sram_read's busy poll). A sound RAM write does not: in step the 68000 sees
  * it only at the next frame, so it is held, in order, and applied at the join, after the worker's frame, as in step. The one result that goes the other way, the SCSP's sound request
  * interrupt to the SH-2 (MCIEB), cannot wait for a join: a frame that starts with MCIEB set runs in step, and a driver that
  * sets it on the worker has its interrupt delivered at the join and the rest of the run in step (logged). The work counts
@@ -462,12 +463,16 @@ void sat_scsp_frame(void)
 #endif
 
 static u32 g_sram_reads;
+/* The busy poll comes before the join: it can deliver a vertical blank, which starts the next frame of sound on the worker,
+ * and the read must then see that frame finished, as in step. Joined first, the read raced the new frame (Dragon Force,
+ * 2026-11-23: the mailbox poll saw the old byte a pass more or less, the count of reads moved the next busy polls, the battle
+ * load's blanks then came at other places in its sector loop, and the same replay drew other battles run to run from vb 9130). */
 static u32 sram_read(u32 p, u32 size)
 {
+    if ((++g_sram_reads & 0x3ffu) == 0) sat_busy_poll(); /* a loop on a mailbox byte: the frame (and the 68K's answer) must come */
 #ifdef SAT_SOUND_CPU
     join(JOIN_RAM);
 #endif
-    if ((++g_sram_reads & 0x3ffu) == 0) sat_busy_poll(); /* a loop on a mailbox byte: the frame (and the 68K's answer) must come */
     return load_be(g_sram, (p - SRAM_LO) & (SRAM_SIZE - 1u), size);
 }
 

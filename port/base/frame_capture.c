@@ -29,7 +29,7 @@ static void put(const char *s, size_t n)
         size_t cap = g_cap ? g_cap * 2 : 1u << 20;
         char *p;
         while (cap < g_n + n + 1) cap *= 2;
-        if (cap > FCAP_CAP || !(p = (char *)realloc(g_buf, cap))) {
+        if (cap > FCAP_CAP || (p = (char *)realloc(g_buf, cap)) == NULL) {
             g_truncated = 1;
             return;
         }
@@ -93,7 +93,7 @@ int fcap_write_png(const char *path, unsigned w, unsigned h, const u8 *rgba, uns
     u8 ihdr[13], *z;
     u32 a = 1, b = 0;
     FILE *f = NULL;
-    if (!w || !h || n > 0xFFFFFFF0u || !(z = (u8 *)malloc(n))) return 0;
+    if (!w || !h || n > 0xFFFFFFF0u || (z = (u8 *)malloc(n)) == NULL) return 0;
     z[at++] = 0x78, z[at++] = 0x01;   /* zlib, stored blocks: sizes in MB is enough for a few pictures a capture */
     for (unsigned y = 0; y < h; y++)
         for (size_t x = 0; x < row; x++) {

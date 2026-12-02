@@ -8,8 +8,8 @@ mention a call are not matched: the scan strips comments and looks for the call 
 
 Usage: python port/tools/base_drift.py [--root DIR]   (exit 1 and the findings when a kit has drifted)
 
-Nearest existing: tests/test_port_kit.py (compiles the Dreamcast kit but checks nothing about who owns the window) -
-this is the one scan every kit goes through, and tests/test_port_base.py runs it on the tree and on a planted copy.
+Nearest existing: none for who owns the window (the Dreamcast kit's build checks nothing about it) -
+this is the one scan every kit goes through, and tools/merge_check.py runs it on the merged tree.
 """
 from __future__ import annotations
 

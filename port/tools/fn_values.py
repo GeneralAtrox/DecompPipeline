@@ -89,7 +89,8 @@ def header_macros(include, names):
             if not params and body.strip() in names:
                 alias[name] = names[body.strip()]
                 continue
-            own = {k: v for k, v in names.items() if k not in set(re.findall(r"\w+", params))}
+            shadow = set(re.findall(r"\w+", params))  # once per macro, not once per name (9.9 million calls)
+            own = {k: v for k, v in names.items() if k not in shadow} if shadow & names.keys() else names
             spans = value_spans(body, own)
             notes += [f"{h}: macro {name} ends on {w}: its user may call it (not rewritten)"
                       for _, e, w in spans if not body[e:].strip()]
@@ -125,18 +126,23 @@ def tail(game_h):
     return f'{head}#include "fn_values.h"  /* function names used as values: guest addresses (fn_values.py) */\n#endif{end}'
 
 
-def write(out, readable, files, protos, names, write_if_changed, notes):
+def write(out, readable, files, protos, names, write_if_changed, notes, keep=None):
     """Write include/fn_values.h and fnv/ADDR.c for the readable files that use a function name as a value; return
     Sources over readable.SRC with those copies. A summary goes first in notes, the header notes after it.
-    names, protos: {addr: name}, {addr: prototype} of every function the port's game.h declares."""
+    names, protos: {addr: name}, {addr: prototype} of every function the port's game.h declares. keep: a
+    src_keep.SrcKeep (DP_GEN_SRC_KEEP), which answers for a file that uses no name as a value without reading it."""
     by_name = {n: x for x, n in names.items()}
     lines, used, alias, hnotes = header_macros(readable.INCLUDE, {n: n for n in by_name})
     tokens = {n: n for n in by_name} | {a: n for a, n in alias.items() if a not in by_name}
+    if keep:
+        keep.bind(tokens, value_spans)
     (out / "fnv").mkdir(exist_ok=True)
     copies, uses = {}, 0
     for x in files:
         src = readable.SRC / f"{x}.c"
-        original = src.read_text(encoding="utf-8")
+        if keep and not keep.row(x)[0]:
+            continue
+        original = keep.text(x) if keep else src.read_text(encoding="utf-8")
         spans = value_spans(original, tokens)
         if spans:
             text, got = rewrite(original, tokens, spans)

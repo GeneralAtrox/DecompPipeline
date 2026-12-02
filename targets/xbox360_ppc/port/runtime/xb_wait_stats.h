@@ -1,7 +1,8 @@
 /* xb_imports.c, XB_WAIT_STATS=1 (one translation unit with it; here for the 400-line cap): how long each guest thread waits, and on whom. Every
  * kernel wait (KeWaitForSingleObject, NtWaitForSingleObjectEx, KeWaitForMultipleObjects) and contended critical section is timed, and charged
  * to the thread that last set or released the object that ended it (the section's owner when it was found held). Every 100 frames the log
- * has a line per waiting thread with its waits in ms a frame by the thread they waited on, each named by the guest function it started in:
+ * has a line per waiting thread with its waits in ms a frame by the thread they waited on, each named by its ExCreateThread start routine (the
+ * game's start-up wrapper, Too Human's 82a78630, is passed over: every created thread runs through it), else the guest function it started in:
  * does Too Human's game thread wait on the mix thread 82a041b8 (fn_82a03608)? 00000000: an object no guest thread set (a host clock, the
  * vertical blank); 00000001: a section whose owner was not known. Off: one test of a flag per wait and per set.
  * Nearest existing: xb_cs_waits_dump (who holds a critical section now, for the watchdog) - a moment, not time summed per pair of threads. */
@@ -11,6 +12,29 @@ static int ws_on(void)
     static int on = -1;
     if (on < 0) { const char *e = getenv("XB_WAIT_STATS"); on = e && e[0] == '1'; }
     return on;
+}
+
+static __declspec(thread) u32 s_ws_start;   /* this thread's ExCreateThread start routine (ws_thread_start); 0 the entry thread or a host thread */
+static struct { volatile unsigned long tid; u32 start; } s_ws_tid[128];   /* the same by host thread id, for a critical section's owner */
+static volatile LONG s_ws_tid_n;
+
+/* guest_thread (xb_imports.c), first thing on a created thread: its start routine names it */
+static void ws_thread_start(u32 start)
+{
+    LONG k;
+    s_ws_start = start;
+    if (!ws_on() || (k = InterlockedIncrement(&s_ws_tid_n) - 1) >= 128) return;
+    s_ws_tid[k].start = start, s_ws_tid[k].tid = GetCurrentThreadId();   /* the start first: a reader matching the id finds it set */
+}
+
+static u32 ws_me(void) { return s_ws_start ? s_ws_start : xb_thread_entry(); }
+
+static u32 ws_of(unsigned long tid)
+{
+    LONG k, n = s_ws_tid_n < 128 ? s_ws_tid_n : 128;
+    for (k = 0; k < n; k++)
+        if (s_ws_tid[k].tid == tid) return s_ws_tid[k].start;
+    return xb_thread_entry_of(tid);
 }
 
 static struct { HANDLE h; u32 by; } s_ws_set[1024];   /* the last thread to set or release each object (racy: a stale name only misnames one wait) */
@@ -26,7 +50,7 @@ static void ws_signal(HANDLE h)
     unsigned k;
     if (!ws_on() || !h) return;
     k = ws_slot(h);
-    s_ws_set[k].by = xb_thread_entry(), s_ws_set[k].h = h;
+    s_ws_set[k].by = ws_me(), s_ws_set[k].h = h;
 }
 
 #define WS_SIGNAL(e) (ws_on() ? ws_signal(e) : (void)0)   /* the object is looked up only when counting */
@@ -77,8 +101,8 @@ static void ws_waited(LONG64 t0, HANDLE h, unsigned long owner_tid)
     unsigned i, frame;
     if (!t0) return;
     QueryPerformanceCounter(&t);
-    me = xb_thread_entry();
-    on = h ? (s_ws_set[ws_slot(h)].h == h ? s_ws_set[ws_slot(h)].by : 0u) : (xb_thread_entry_of(owner_tid) | (owner_tid ? 0u : 1u));
+    me = ws_me();
+    on = h ? (s_ws_set[ws_slot(h)].h == h ? s_ws_set[ws_slot(h)].by : 0u) : (ws_of(owner_tid) | (owner_tid ? 0u : 1u));
     frame = xb_frame_number();
     AcquireSRWLockExclusive(&s_ws_lock);
     if (s_ws_from == ~0u) s_ws_from = frame;

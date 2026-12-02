@@ -1,7 +1,8 @@
 /* "Copy agent prompt" (scene_dump.h): the JSON an agent gets, with the frame and the session recording beside it.
  *   task          the game and the scene fields its map names for the task, on one line
  *   problem       empty: the user says what is wrong
- *   how_to_reach  the port.exe command that replays the session to this frame (session.c), and how to compare
+ *   how_to_reach  first, with a state: the port.exe command that loads the dump's save state and dumps this frame again (in
+ *                 seconds; a Dreamcast's state replays: PORT_CONSOLE_STATE_REPLAY); then the command that replays the session from boot to this frame (session.c), the proof
  *   scene         the vertical blank, the frame, the pad reads, and the map's fields read from guest RAM
  *   files         what to read and edit in this scene (the map's rules), relative to files.root
  *   capture       the files written; build: the version, the executable, the arguments and the launcher
@@ -11,9 +12,17 @@
  * --watch-ram A@V1:V2 (A hex: logs each write to guest word A, with the stack, in vertical blanks V1 to V2; the same
  * debug-register watch as --lockstep-watch, for a replay that has no lockstep: tools/lockstep.py names the stack),
  * --poke-ram A=V@V1:V2 (A hex, V a byte: writes V to guest address A on each frame of vertical blanks V1 to V2, a test's
- * way to a late scene, such as a stage the game would take a playthrough to reach; both sides of a compare pass it). */
+ * way to a late scene, such as a stage the game would take a playthrough to reach; both sides of a compare pass it),
+ * --scene-state off (no save state with a dump).
+ *
+ * The dump's save state (U142, base/save_state.h): a dump first asks for <id>.state, written compressed at the kit's next
+ * safe point, then dumps the next frame presented, so loading the state and running to that vertical blank shows the
+ * dumped frame again. A kit without states (no provider, a build without save_state_slots.c), Game > Save states off,
+ * --scene-state off, or no safe point in SCENE_STATE_WAIT blanks: the dump is taken without one and says why. The state
+ * is evidence for the fix: the card that closes the dump's U entry deletes it (tools/scene_dump_states.py --delete). */
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "base.h"
 #include "console.h"
 #include "frame_capture.h"
@@ -23,12 +32,34 @@
 #include "session.h"
 
 #define PATH_CAP 520u
+#define SCENE_STATE_WAIT 60u /* vertical blanks a dump waits for its state's safe point */
 
-static int g_requested;
-static u32 g_at, g_stop;
+/* base/save_state.h: a build without save_state_slots.c takes these (no state with a dump) */
+int save_state_file_request(const char *path), save_state_file_status(u32 *vblank, u32 *bytes);
+void save_state_file_cancel(void);
+int scene_state_none_request(const char *path) { (void)path; return 0; }
+int scene_state_none_status(u32 *vblank, u32 *bytes) { (void)vblank; (void)bytes; return -2; } void scene_state_none_cancel(void) {}
+#if defined(_M_IX86)
+#pragma comment(linker, "/alternatename:_save_state_file_request=_scene_state_none_request")
+#pragma comment(linker, "/alternatename:_save_state_file_status=_scene_state_none_status")
+#pragma comment(linker, "/alternatename:_save_state_file_cancel=_scene_state_none_cancel")
+#else
+#pragma comment(linker, "/alternatename:save_state_file_request=scene_state_none_request")
+#pragma comment(linker, "/alternatename:save_state_file_status=scene_state_none_status")
+#pragma comment(linker, "/alternatename:save_state_file_cancel=scene_state_none_cancel")
+#endif
+
+static int g_requested, g_state_off, g_waiting; /* g_state_off: --scene-state off; g_waiting: a dump waits for its state */
+static u32 g_at, g_stop, g_wait_vb;
 static u32 g_watch_word, g_watch_from, g_watch_to, g_watch_on; /* --watch-ram */
 static u32 g_poke_addr, g_poke_value, g_poke_from, g_poke_to, g_poked; /* --poke-ram */
 static char g_dir[PATH_CAP];
+static clock_t g_wait_t0;
+static char g_base[PATH_CAP];        /* the waiting dump's path, without the extension */
+typedef struct {
+    int have;                        /* 1: <base>.state written */
+    u32 vblank, bytes; const char *why; /* none: why */
+} DumpState;
 
 int scene_dump_option(const char *arg, const char *value)
 {
@@ -36,21 +67,19 @@ int scene_dump_option(const char *arg, const char *value)
     if (!strcmp(arg, "--scene-dump-at")) g_at = (u32)strtoul(value, NULL, 10);
     else if (!strcmp(arg, "--scene-dir")) strcpy_s(g_dir, sizeof g_dir, value);
     else if (!strcmp(arg, "--stop-at")) g_stop = (u32)strtoul(value, NULL, 10);
+    else if (!strcmp(arg, "--scene-state")) g_state_off = !strcmp(value, "off");
     else if (!strcmp(arg, "--watch-ram")) {
         if (sscanf_s(value, "%x@%u:%u", &g_watch_word, &g_watch_from, &g_watch_to) != 3) exit(2);
-    }
-    else if (!strcmp(arg, "--poke-ram")) {
+    } else if (!strcmp(arg, "--poke-ram")) {
         if (sscanf_s(value, "%x=%u@%u:%u", &g_poke_addr, &g_poke_value, &g_poke_from, &g_poke_to) != 4 || g_poke_value > 0xffu)
             exit(2);
-    }
-    else return 0;
+    } else return 0;
     return 2;
 }
 
 void scene_dump_request(void) { g_requested = 1; }
 
-/* An argument for the replay command: the option and its value from this run, if it had one (a file: absolute, so
- * the command works from any folder). */
+/* An argument for the replay command: this run's option and value, if it had one (a file: absolute, for any folder). */
 void scene_carry(Json *c, const char *opt, int file)
 {
     char full[PATH_CAP];
@@ -78,6 +107,26 @@ char *scene_replay_command(const char *rec, const char *rdir, u32 frame, u32 sto
     return c.p;
 }
 
+/* The command that loads the dump's state and dumps the frame at vertical blank vb again into rdir (the state route) */
+static char *scene_state_command(const char *state, const char *rdir, u32 vb)
+{
+    Json c = {0};
+    char exe[PATH_CAP];
+    PortView v;
+    scene_exe_path(exe, sizeof exe);
+    console_view(&v);
+    json_f(&c, "\"%s\"", exe);
+    console_replay_args(&c, 0);
+    json_f(&c, " --state-load \"1:%s\"%s --present tick --headless --size %ux%u", state, port_console.no_replay ? "" : " --fixed-clock 1",
+           v.out_w, v.out_h);
+    if (v.warp) json_put(&c, " --warp");
+    console_replay_args(&c, 1);
+    json_f(&c, " --record off --seconds %u --scene-state off --scene-dir \"%s\" --scene-dump-at %u --stop-at %u --log \"%s\\state.log\"",
+           port_console.flags & PORT_CONSOLE_STATE_REPLAY ? vb / (port_console.replay_fps ? port_console.replay_fps : 150u) + 60u : 120u,
+           rdir, vb, vb, rdir);
+    return c.p;
+}
+
 static void strings(Json *j, char *const *list, int n)
 {
     json_put(j, "[");
@@ -88,7 +137,7 @@ static void strings(Json *j, char *const *list, int n)
     json_put(j, "]");
 }
 
-static void document(Json *j, const char *base, u32 frame, int bmp, int rec)
+static void document(Json *j, const char *base, u32 frame, int bmp, int rec, const DumpState *st)
 {
     char exe[PATH_CAP], env[PATH_CAP], path[PATH_CAP], rdir[PATH_CAP];
     int argc = 0;
@@ -108,6 +157,23 @@ static void document(Json *j, const char *base, u32 frame, int bmp, int rec)
     json_str(j, task.p, 4096);
     free(task.p);
     json_put(j, ",\n  \"problem\": \"\",\n  \"how_to_reach\": [\n    ");
+    if (st->have) {
+        sprintf_s(path, sizeof path, "%s.state", base);
+        char *cmd = scene_state_command(path, rdir, port_vblank_count());
+        json_str(j, cmd, 8192);
+        free(cmd);
+        json_f(j, ",\n    \"That loads this dump's save state (capture.state, made at vertical blank %u, just before this frame)%s runs "
+                  "without a window to vertical blank %u, where it dumps the frame again into the _replay folder (a .json and a .bmp: "
+                  "compare the .bmp with capture.screenshot), and stops (exit code 0)%s. It loads on any build of this game "
+                  "with the same translated code, so a rebuilt game.exe with a fix in native or kit code takes it (the log notes the other "
+                  "build); another game or disc, other translated code or another state format refuse it, and the log says why. Nothing "
+                  "is pressed after the state's moment, and the game's native code starts from boot, not from the state. The replay "
+                  "below is the proof.\",\n    ", st->vblank, port_console.flags & PORT_CONSOLE_STATE_REPLAY ? ": this console's state is the session's recording from boot, replayed on the "
+                  "fixed clock to that moment (as long as the replay below takes), where the log's 'state: check' line says whether the "
+                  "machine matches the hashes the state holds. It then" : " and", port_vblank_count(), port_console.flags & PORT_CONSOLE_STATE_REPLAY ? "" : ", in seconds");
+    } else if (st->why) {
+        json_f(j, "\"No save state with this dump (%s): the replay below reaches the frame.\",\n    ", st->why);
+    }
     if (rec) {
         sprintf_s(path, sizeof path, "%s.ptrec", base);
         char *cmd = scene_replay_command(path, rdir, frame, port_vblank_count());
@@ -154,6 +220,13 @@ static void document(Json *j, const char *base, u32 frame, int bmp, int rec)
     sprintf_s(path, sizeof path, "%s.ptrec", base);
     json_put(j, ",\n    \"recording\": ");
     json_str(j, rec ? path : "", PATH_CAP);
+    sprintf_s(path, sizeof path, "%s.state", base);
+    json_put(j, ",\n    \"state\": ");
+    json_str(j, st->have ? path : "", PATH_CAP);
+    if (st->have)
+        json_f(j, ",\n    \"state_vblank\": %u,\n    \"state_bytes\": %u,\n    \"state_note\": \"evidence for the fix: the card that "
+                  "closes this dump's U entry deletes it (tools/scene_dump_states.py --delete); the .json, .ptrec and .bmp stay\"",
+               st->vblank, st->bytes);
     json_put(j, ",\n    \"replay_folder\": ");
     json_str(j, rdir, PATH_CAP);
     if (port_console.flags & PORT_CONSOLE_FCAP) {
@@ -191,28 +264,39 @@ static void document(Json *j, const char *base, u32 frame, int bmp, int rec)
     json_put(j, "\n  }\n}\n");
 }
 
-static void dump(u32 frame)
+/* The dump's path without its extension: <dir>\\<stamp>, or <stamp>_N for a second dump in one second. 0: no folder. */
+static int dump_base(char *base)
 {
-    char dir[PATH_CAP], stamp[32], base[PATH_CAP], path[PATH_CAP], env[PATH_CAP];
-    Json j = {0};
+    char dir[PATH_CAP], stamp[32], path[PATH_CAP];
     FILE *f = NULL;
     sprintf_s(path, sizeof path, "%s", g_dir[0] ? g_dir : host_data_folder());
     if (!g_dir[0]) strcat_s(path, sizeof path, "\\scene_dumps");
     scene_full_path(path, dir, sizeof dir);
     if (!scene_make_dir(dir)) {
         port_log("scene: cannot make the folder %s\n", dir);
-        return;
+        return 0;
     }
-    port_log_flush(); /* the dump quotes the log's tail */
     scene_stamp(stamp, sizeof stamp);
-    sprintf_s(base, sizeof base, "%s\\%s", dir, stamp);
-    for (int n = 2; n < 100; n++) { /* two dumps in one second */
-        sprintf_s(path, sizeof path, "%s.json", base);
-        if (fopen_s(&f, path, "rb") || !f) break;
-        fclose(f);
-        f = NULL;
-        sprintf_s(base, sizeof base, "%s\\%s_%d", dir, stamp, n);
+    sprintf_s(base, PATH_CAP, "%s\\%s", dir, stamp);
+    for (int n = 2; n < 100; n++) { /* two dumps in one second (a .state alone: a dump that wrote its state first) */
+        int taken = 0;
+        for (int k = 0; k < 2 && !taken; k++) {
+            sprintf_s(path, sizeof path, k ? "%s.state" : "%s.json", base);
+            if (!fopen_s(&f, path, "rb") && f) taken = 1, fclose(f);
+            f = NULL;
+        }
+        if (!taken) break;
+        sprintf_s(base, PATH_CAP, "%s\\%s_%d", dir, stamp, n);
     }
+    return 1;
+}
+
+static void dump(u32 frame, const char *base, const DumpState *st, clock_t t0)
+{
+    char path[PATH_CAP], env[PATH_CAP];
+    Json j = {0};
+    FILE *f = NULL;
+    port_log_flush(); /* the dump quotes the log's tail */
     sprintf_s(path, sizeof path, "%s.bmp", base);
     int bmp = console_capture_bmp(path);
     sprintf_s(path, sizeof path, "%s.ptrec", base);
@@ -225,7 +309,7 @@ static void dump(u32 frame)
         sprintf_s(path, sizeof path, "%s_frame", base);
         if (scene_make_dir(path)) fcap_arm(path);
     }
-    document(&j, base, frame, bmp, rec);
+    document(&j, base, frame, bmp, rec, st);
     sprintf_s(path, sizeof path, "%s.json", base);
     if (!j.p || fopen_s(&f, path, "wb") || !f || fwrite(j.p, 1, j.n, f) != j.n) {
         port_log("scene: cannot write %s\n", path);
@@ -248,9 +332,10 @@ static void dump(u32 frame)
     free(extra);
     int clip = j.p && prompt.p && scene_clipboard(prompt.p);
     free(prompt.p);
-    port_log("scene: dumped %s.json at frame %u (vertical blank %u)%s%s%s\n", base, frame, port_vblank_count(),
-             clip ? ", copied to the clipboard" : ", NOT copied to the clipboard", bmp ? "" : ", no frame image",
-             rec ? "" : ", no session recording");
+    port_log("scene: dumped %s.json at frame %u (vertical blank %u)%s%s%s; save state: %s%s, %.0f ms from the request\n", base, frame,
+             port_vblank_count(), clip ? ", copied to the clipboard" : ", NOT copied to the clipboard", bmp ? "" : ", no frame image",
+             rec ? "" : ", no session recording", st->have ? "written" : "none", st->have ? "" : st->why ? st->why : "",
+             (double)(clock() - t0) * 1000.0 / CLOCKS_PER_SEC);
     free(j.p);
 }
 
@@ -284,9 +369,32 @@ void scene_dump_poll(u32 frame)
     }
     if (g_fcap_on) fcap_frame_end(frame); /* a frame recorded since the last dump is written now (PORT_CONSOLE_FCAP only) */
     if (port_extra_drawing()) return;
-    if (g_requested) {
+    if (g_requested && !g_waiting) {
         g_requested = 0;
-        dump(frame);
+        g_wait_t0 = clock();
+        if (dump_base(g_base)) {
+            char path[PATH_CAP];
+            sprintf_s(path, sizeof path, "%s.state", g_base);
+            if (!g_state_off && save_state_file_request(path)) {
+                g_waiting = 1, g_wait_vb = port_vblank_count();
+            } else {
+                DumpState st = {0, 0, 0, g_state_off ? "--scene-state off" : "this build or its settings take no save states"};
+                dump(frame, g_base, &st, g_wait_t0);
+            }
+        }
     }
-    if (g_stop && port_vblank_count() >= g_stop) port_exit("--stop-at reached", 0);
+    if (g_waiting) {
+        DumpState st = {0, 0, 0, NULL};
+        int s = save_state_file_status(&st.vblank, &st.bytes);
+        if (s == 1) {
+            st.have = 1, g_waiting = 0;
+            dump(frame, g_base, &st, g_wait_t0);
+        } else if (s < 0 || port_vblank_count() - g_wait_vb >= SCENE_STATE_WAIT) {
+            if (s == 0) save_state_file_cancel();
+            st.why = s < 0 ? "the state could not be written: the log says why" : "no moment to write the state in 60 vertical blanks";
+            g_waiting = 0;
+            dump(frame, g_base, &st, g_wait_t0);
+        }
+    }
+    if (g_stop && port_vblank_count() >= g_stop && !g_requested && !g_waiting) port_exit("--stop-at reached", 0);
 }

@@ -21,4 +21,4 @@ The translator stage runs it (target.json `translator`, adapter `targets/gamecub
   all 6751 functions are identical to the old pass run fresh.
 - `ppctranslate/workspace.py`: the harness folder is listed once instead of one file check per function.
 
-tests/test_own_translators.py runs it inside DP's test suite, through the adapter too.
+

@@ -5,12 +5,12 @@ How the pipeline works (layout, judge, tools, docs map): read `AGENTS.md` first.
 ## Nothing appears on the user's desktop
 
 The user's rule (2026-10-30), in full at the top of the games folder's `CLAUDE.md`: on the main laptop, never open a visible
-window or take focus, and never restart something the user has open. Run tests with `--headless` (or the kit's no-window run
-when it exists); a test that needs a real window runs on laptop2 or MAGNUS. Never let a test read the user's real input.
+window or take focus, and never restart something the user has open. Run checks and replays with `--headless` (or the kit's no-window run
+when it exists); a run that needs a real window goes on laptop2 or MAGNUS. Never let a run read the user's real input.
 
 ## Ports support any aspect ratio
 
-The user's rule (2026-10-31), in full in `docs/RUNTIME_TARGET.md`, "Any aspect ratio": "all projects should support widescreen and not be hardlocked to 4:3. It should support any aspect ratio." In play runs the game world fills the window at any shape, on by default with the original 4:3 selectable. Nothing is stretched or cropped, gameplay results don't change, and the 144 fps target holds at every shape. Checks and goldens stay at the original shape.
+The user's rule (2026-10-31), in full in `docs/RUNTIME_TARGET.md`, "Any aspect ratio": "all projects should support widescreen and not be hardlocked to 4:3. It should support any aspect ratio." In play runs the game world fills the window at any shape, on by default with the original 4:3 selectable. Nothing is stretched or cropped, gameplay results don't change, and the fps target (60 now) holds at every shape. Checks and goldens stay at the original shape.
 
 ## Ports let every controller button be used
 
@@ -20,9 +20,9 @@ The user's rule (2026-10-31), in full in `docs/RUNTIME_TARGET.md`, "Modern contr
 
 The user's rules (2026-10-31): "We should ensure all projects have a consistent titlebar menu" and "We should have a consistent project base for all projects to use, so we dont have to reset this up". Every port stands on one console-free base: window, menu bar, settings, Copy agent prompt (copy icon, Help entry, F9), session recording and replay, game log, crash handling, controllers, aspect options, presenting and the launcher's path. Menus, order, names and shortcuts are the same on every console; a console-only entry comes through a per-console hook. A console kit supplies only its machine: no kit makes its own window, reads pads itself, opens its own log or builds its own menu.
 
-## Ports target 144 fps at 2560x1600, without emulated hardware in the play path
+## Ports target 60 fps at 2560x1600 for now, without emulated hardware in the play path
 
-The user's rule (2026-10-31), in full in `docs/RUNTIME_TARGET.md`. On the user's laptop at 2560x1600, through the launcher, with 150 fps of headroom under the 144 cap (the user, 2026-11-05): 99% of frames made (game tick plus draw, ready to show) within 6.67 ms, and at most 1 in 1,000 shown frames missing its 144 slot, with loading screens the only exception. It applies to every port and every new project, and new gameplay and native feature work on a game pauses while that game is below the target; raw C, readable C and translators carry on. Emulated hardware is for bring-up and as the answer key for tests; it does not stay in a game's default play path. Replace it only by recording its behaviour, proving the replacement with zero differences side by side, switching per game with the old model still selectable, and only then modernising, one switched change at a time. Raw C and readable C are still judged exactly; native code matches the behaviour, proven on the whole game by replays and side-by-side runs, and is free to change anything behind that boundary for maximum performance (the document lists both sides). Checks and the judge keep their flags and fixed clock. Report performance against this target, and keep the emulated-layers table in that document current.
+The user's rule (2026-10-31), moved to 60 fps on 2026-11-24 ("Lets stick with 60fps instead for future titles for now", "60fps covers existing games too"), in full in `docs/RUNTIME_TARGET.md`. On the user's laptop at 2560x1600, through the launcher: 99% of frames made (game tick plus draw, ready to show) within 16.67 ms, with loading screens the only exception; the verdict comes only from that laptop. 144 fps (6.67 ms) is the later aim, not the bar. It applies to every port and every new project, and new gameplay and native feature work on a game pauses while that game is below 60; raw C, the nativiser and translators carry on. The route is raw C, then the nativiser (automatic, game-agnostic, a generated third codebase, switchable, full optimisation allowed, judged on what the caller can see), then cherry-picked native rewrites; readable C is made on demand, not a required stage (`docs/NATIVISER.md`). Emulated hardware is for bring-up and as the answer key for tests; it does not stay in a game's default play path. Replace it only by recording its behaviour, proving the replacement with zero differences side by side, switching per game with the old model still selectable, and only then modernising, one switched change at a time. Raw C is still judged exactly; native code matches the behaviour, proven on the whole game by replays and side-by-side runs, and is free to change anything behind that boundary for maximum performance. Checks and the judge keep their flags and fixed clock. Report performance against this target, and keep the emulated-layers table in that document current.
 
 ## No redundant work
 
@@ -36,7 +36,7 @@ Waste has been fixed several times in this pipeline and keeps coming back (see `
 2. If something already does it, or nearly does it, reuse or extend that. Never write a parallel version.
 3. If something new really is needed, say what it does, the nearest existing thing and why that doesn't fit, and the time it saves.
 
-**Before running any heavy job** (Ghidra prepare, rejudge, mutation audit, test suite, re-check or long build):
+**Before running any heavy job** (Ghidra prepare, rejudge, mutation audit, re-check or long build):
 4. Say what it computes. Check that no existing result, running job or planned later step already covers it.
    - If a result already exists for the same inputs (commit or oracle stamp, workspace, function list and flags), reuse it.
    - A planned later step that covers it means, for example, a re-check that re-prepares everything anyway.
@@ -48,7 +48,5 @@ Waste has been fixed several times in this pipeline and keeps coming back (see `
 **How it's checked:**
 - **Heavy jobs go through the job registry:** `py -3.12 tools/jobreg.py run --why "<what it computes>" -- <command>`, run on the machine doing the work: inside the ssh call, `ssh laptop2 "py -3.12 tools/jobreg.py run ... -- <command>"`, never around it. It refuses a copy of a running job and a re-run of one that failed or timed out with the same limits, and it points to a finished job's result instead of running it again. Ask first with `jobreg.py check -- <command>`; see what ran with `jobreg.py list`. A named cross-check is `--cross-check "<what it cross-checks>"`; an input the key can't see (laptop2's workspace was re-copied, a network fault was fixed) is `--changed "<what>"`. Both are logged.
 - **A hook watches every Bash and PowerShell command** (`.claude/settings.json`) and tells you when a heavy job starts outside the registry. It warns for now; it may later refuse.
-- **New files in `tools/` and `core/` need a docstring with a line** `Nearest existing: <tool or module> - <why it doesn't fit>`. `tests/test_tool_index.py` fails without it. A new `docs/proofs/*/` script without that line gets a warning.
+- **New files in `tools/` and `core/` need a docstring with a line** `Nearest existing: <tool or module> - <why it doesn't fit>`. `tools/merge_check.py` refuses a merge without it. A new `docs/proofs/*/` script without that line gets a warning.
 - **`tools/scorecard.py` reports per day:** jobs run, reuses and refusals (with the hours saved), cross-checks, and heavy jobs started outside the registry.
-
-**End every report with one line:** `Redundancy check: <what you reused, what you didn't run because something covers it, and anything new you made with why>`. A report without that line is incomplete.

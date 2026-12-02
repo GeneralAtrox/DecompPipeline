@@ -10,6 +10,10 @@
 //  - sc: the SLEIGH calls a syscall() CALLOTHER. The GameCube OS's system-call handler (0x80000c00, copied there by
 //    OSInit) is mfspr r9,HID0; ori r10,r9,8; mtspr HID0,r10; isync; sync; mtspr HID0,r9; rfi: its only effects a
 //    program sees are r9 = HID0 and r10 = HID0 | 8. The callback writes those.
+//  - rfi: MSR = returnFromInterrupt(MSR, SRR1); return[SRR0]. The translator treats rfi as a return, so the callback
+//    leaves MSR as it is and ends the run (TcFixups.leave). tw / twi: trapWord(TO, a, b) is a trap when a TO bit
+//    matches the comparison. TO 31 always traps and, as in the translator, leaves the function; a trap taken under any
+//    other TO is machine state the translator does not model, so that vector is invalid; a trap not taken is a no-op.
 import ghidra.app.emulator.EmulatorHelper;
 import ghidra.program.model.address.AddressSpace;
 import java.math.BigInteger;
@@ -44,5 +48,12 @@ public class TcSystem {
         if (!bank.written.intersects(ram.getAddress(lo), ram.getAddress(lo + 31))) return null;
         return "dcbi at " + String.format("%08x", emu.getExecutionAddress().getOffset() - 4)
             + " discards block " + String.format("%08x", lo) + ", which the run wrote";
+    }
+
+    // trapWord(to, a, b) with 32-bit a and b (b sign-extended from a twi's 16 bits): does a TO bit match?
+    static boolean trap(long to, long a, long b) {
+        int x = (int) a, y = (int) b;
+        return ((to & 16) != 0 && x < y) || ((to & 8) != 0 && x > y) || ((to & 4) != 0 && x == y)
+            || ((to & 2) != 0 && Integer.compareUnsigned(x, y) < 0) || ((to & 1) != 0 && Integer.compareUnsigned(x, y) > 0);
     }
 }

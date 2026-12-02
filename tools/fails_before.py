@@ -1,4 +1,4 @@
-"""A bug fix's check must fail on the unfixed build (AGENTS.md "Test rules"). A check that passes there didn't reproduce the bug.
+"""A bug fix's check must fail on the unfixed build. A check that passes there didn't reproduce the bug.
 
 Nearest existing: tools/mutation_check.py - it seeds its own faults into matched C; this runs the author's check on the real old code.
 

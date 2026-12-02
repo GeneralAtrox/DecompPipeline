@@ -6,16 +6,34 @@ test, landing, recatalog, re-prepare of matched harnesses); it never prepares a 
 agent or the readable stage. This route chains the stage tools that exist (prepare_list.py, translate_backlog.py,
 decomp.py investigate, refine.py run) under one start, with wave.py's STOP file and RAM guard.
 
-usage: python tools/wave.py run --game WS [--slots 2] [--jobs 4] [--workers 3] [--readable-workers 4]
+usage: python tools/wave.py run --game WS [--slots N] [--jobs N] [--workers 3] [--readable-workers 4]
            [--draft off|adopt|start] [--rd-chunk 60] [--only a,b|@FILE] [--rd-max N] [--stop-after STEP]
-           [--tx-chunk N] [--fn-seconds S] [--fn-seconds-late L] [--late-max N] [--retry-late]
-           [--novectors-max N] [--novectors-give-up] [--normal-priority]
+           [--tx-chunk N] [--fn-seconds S] [--fn-seconds-late L] [--late-max N] [--retry-late] [--first @FILE]
+           [--novectors-max N] [--novectors-give-up] [--normal-priority] [--no-overlap]
+  --slots, --jobs  Ghidra slots (warm slot servers, prepare_list --serve) and translate+judge jobs. Default: sized to
+             this machine (tools/machine_size.plan: cores and free RAM, a quarter of the cores and some GB kept, the
+             Ghidra broker's cap), at the start and again at each --tx-chunk boundary (the wave's own children are not
+             counted as outside load), logged when it changes. A number given is charged first and the other is sized
+             from what it leaves. When the plan says prepare and judge do not fit at once, that chunk runs them one
+             after the other; a stage that does not fit even alone waits for RAM, then stops the run. Before
+             2026-11-24 they were 2 and 4
+  --no-overlap  with --tx-chunk, the old barrier path: each chunk's translate starts only after its prepare and ends
+             before the next chunk's prepare. The default streams (Run.stream): one prepare pass over the list and one
+             translate_backlog --follow beside it, fed each function the moment its harness is final (Feed: its prepare
+             row, after the rows of the callees it names in the pass) and the ones already current at once; recorded
+             per function (--rows) as before. No slot waits for a chunk's judge, no judge for a chunk's slowest prepare
+  The slow class (prepare_list.slow_class: a loop in the catalog), with --tx-chunk and --fn-seconds-late L > S, is
+             not tried at S: it is prepared at L at once. The late pass would retry its S-second kills at L anyway, so
+             those S seconds were lost (PenPen, 2026-11-24: 165 of the 173 prepares killed at 60 s had a loop).
+             Streaming it goes last in the same pass (prepare_list --kill-s-slow L), so a slot a fast function frees
+             takes it at once; with --no-overlap it is prepared after every other function, in chunks of its own
   --only     the run's list is these functions of the scope, not the whole scope (a sample workspace's first run)
   --rd-max   the readable step takes at most N of the matched functions (a seeded draw, kept in the state file)
   --stop-after STEP  the run ends after that step (and the summary): `translate` is the translator-only first pass
              (tools/AutoOnboard/autoonboard.py). A later run without it goes on at the next step. A run that stops at or before
              translate needs no harness_reuse: recording refuses a stale harness, and the agent step is never reached
-  --tx-chunk N  the translate step takes N functions at a time: it prepares the chunk's functions that have no current
+  --tx-chunk N  the translate step takes N functions at a time (--no-overlap; the default streams them, below, and N
+             only turns it on): it prepares the chunk's functions that have no current
              harness, then translates them (one translate_backlog call), and records the chunk when it ends; the
              prepare step leaves its work to these chunks. A run stopped or killed part way (an outer tools/bounded.py)
              has every finished chunk judged, and the next run translates only the chunks not done. Inside a chunk
@@ -24,6 +42,9 @@ usage: python tools/wave.py run --game WS [--slots 2] [--jobs 4] [--workers 3] [
   --fn-seconds-late L  a second pass: once no unrecorded function is left, the functions whose prepare was killed at a
              limit under L are prepared once more with --kill-s L (translated if that works); one killed at L is
              final. The first pass runs at a short --fn-seconds so a hung function costs little (FN_FIRST_S, FN_LATE_S)
+  --first @FILE  these functions go ahead of the rest of the translate step: the unrecorded ones are prepared and
+              translated first, then those of them killed at under --fn-seconds-late get that longer try at
+              once, not after the whole pass (AutoOnboard's boot path: the entry and what it calls)
   --late-max N  the late pass tries at most N of those functions (the first N of the scope; a later run, with the
              tried ones now prepared or killed at L, takes the next N)
   --retry-late  run the translate step again although wave_game.json says it is done: its late pass and the
@@ -70,6 +91,7 @@ import pathlib
 import random
 import subprocess
 import sys
+import threading
 import time
 
 TOOL = pathlib.Path(__file__).resolve().parents[1]
@@ -80,6 +102,8 @@ PY = [sys.executable, "-B"]
 BELOW_NORMAL = 0x00004000  # Windows BELOW_NORMAL_PRIORITY_CLASS (subprocess has it on Windows only)
 NOVEC_DEV_X, NOVEC_SEED = 4, 1  # the NOVECTORS re-prepare: dev vectors x4, seed offset (core/ghidra.vector_seed)
 CHUNK_S, TRANSLATE_S, AGENT_S, RD_CHUNK_S, POLL_S = 7200, 7200, 10800, 14400, 2.0
+STREAM_S, FEED_S = 86400, 1.0  # the streamed judge's bound (it ends at END; the run's outer bound is the real one), feed poll
+START_LOCK = threading.Lock()
 RAM_WAIT_S = 10  # between RAM readings while waiting out a guard kill (wave.py's levels)
 WHOLE_CHUNK = 5  # --tx-chunk: a chunk this size or more with no prepare at all stops the run instead of being recorded as done
 LEDGER_DONE = ("matched", "failed", "skipped")  # the main ledger's final statuses (core/orch), none of core/proof's
@@ -135,8 +159,10 @@ class Run:
     def start(self, cmd):
         logs = self.ws / "state" / "wave_game_logs"  # one per child: a pool's children run at once
         logs.mkdir(exist_ok=True)
-        self.n = getattr(self, "n", 0) + 1
-        out = open(logs / f"{time.strftime('%m%d-%H%M%S')}-{self.n}.log", "a", encoding="utf-8")
+        with START_LOCK:  # the overlapped translate starts children from its own thread
+            self.n = getattr(self, "n", 0) + 1
+            n = self.n
+        out = open(logs / f"{time.strftime('%m%d-%H%M%S')}-{n}.log", "a", encoding="utf-8")
         out.write(f"$ {' '.join(map(str, cmd))}\n")
         out.flush()
         flags = BELOW_NORMAL if sys.platform == "win32" and not getattr(self.o, "normal_priority", False) else 0
@@ -147,12 +173,19 @@ class Run:
         """Run cmds, `width` at a time, each bounded by `limit` s. A STOP kills them all (exit 3); RAM at wave.py's
         KILL_AT kills the newest (its function stays to do: the next run takes it). [rc] in cmds' order."""
         w, todo, live, rcs = wave(), list(enumerate(cmds)), {}, [None] * len(cmds)
+        ended = threading.Event()  # set by a child's exit: the next one starts at once, not up to POLL_S later
+
+        def watch(p):
+            p.wait()
+            ended.set()
         while todo or live:
             while todo and len(live) < width:
                 i, cmd = todo.pop(0)
                 p, out = self.start(cmd)
                 live[i] = (p, out, time.monotonic())
-            time.sleep(POLL_S)
+                threading.Thread(target=watch, args=(p,), daemon=True, name="wave_game-exit").start()
+            ended.wait(POLL_S)  # STOP, RAM and the limit are still read every POLL_S
+            ended.clear()
             stop, ram = self.stopped(), w.ram()
             for i, (p, out, t0) in sorted(live.items(), key=lambda x: -x[1][2]):
                 why = "stop" if stop else 124 if time.monotonic() - t0 > limit else (
@@ -249,20 +282,80 @@ class Run:
     def fn_seconds(self):
         return int(getattr(self.o, "fn_seconds", 0) or 0)
 
-    def prepare(self, funcs, fn_s=None):
+    def slow_split(self, funcs):
+        """(fast, slow): funcs split by the catalog's slow class (prepare_list.slow_class), each in funcs' order."""
+        try:
+            cat = {f["addr"]: f for f in json.loads((pathlib.Path(self.ws) / "state" / "catalog.json").read_text(
+                encoding="utf-8")).get("functions", [])}
+        except (OSError, ValueError):
+            cat = {}
+        slow = {a for a in funcs if int((cat.get(a) or {}).get("loops") or 0) > 0}  # prepare_list.slow_class
+        return [a for a in funcs if a not in slow], [a for a in funcs if a in slow]
+
+    def slots(self):
+        """--slots, else sized to this machine (tools/machine_size.plan; sized())."""
+        return self.sized()["slots"]
+
+    def jobs(self):
+        """--jobs, else sized to this machine, as slots()."""
+        return self.sized()["jobs"]
+
+    def sized(self, again=False):
+        """{"slots", "jobs", "overlap"}: given widths charged first, the rest from machine_size.plan; read once, and
+        again (again=True) at each translate chunk's boundary, with this process's own children left out of the busy
+        reading. A stage with no room even alone: one RAM wait (wait_ram), then the run stops with the plan's why."""
+        if again or not hasattr(self, "_sized"):
+            import machine_size
+            got = {k: getattr(self.o, k, None) for k in ("slots", "jobs")}
+            got = {k: v if isinstance(v, int) and v > 0 else None for k, v in got.items()}
+            both = bool(getattr(self.o, "tx_chunk", 0)) and getattr(self.o, "no_overlap", False) is not True
+            if got["slots"] and got["jobs"]:  # both given: nothing to read
+                self._sized = {"slots": got["slots"], "jobs": got["jobs"], "overlap": both}
+                return self._sized
+            cfg = json.loads((TOOL / "config.json").read_text(encoding="utf-8"))
+            for tries in (1, 2):
+                p = machine_size.plan(cfg, slots=got["slots"], jobs=got["jobs"], overlap=both, own=os.getpid())
+                if p["slots"] and p["jobs"]:
+                    break
+                if tries == 2:
+                    raise SystemExit(f"wave_game: no room on this machine: {p['why']}")
+                self.log(f"sizing: {p['why']}; waiting for RAM")
+                self.wait_ram()
+            new = {"slots": p["slots"], "jobs": p["jobs"], "overlap": both and p.get("overlap", True)}
+            if new != getattr(self, "_sized", None):
+                machine_size.say("wave_game", p, **{k: (new[k], got[k] is not None) for k in got})
+                self.log(f"slots {new['slots']}, jobs {new['jobs']}"
+                         + ("" if new["overlap"] or not both else ", prepare and judge one after the other")
+                         + f" ({p['why']})")
+            self._sized = new
+        return self._sized
+
+    def gone(self, fn_s, slow=(), slow_s=0):
+        """given_up at fn_s, and for the functions in slow at slow_s (a slow-class function killed at fn_s gets its
+        slow_s try in the same pass)."""
+        out = given_up(self.ws, fn_s)
+        if slow and slow_s:
+            late = given_up(self.ws, slow_s)
+            out = {a: v for a, v in out.items() if a not in slow or a in late}
+        return out
+
+    def prepare(self, funcs, fn_s=None, slow=(), slow_s=0):
         """prepare_list.py --serve over those of funcs without a current harness, in CHUNK_S-bounded runs, until one
         exits 0 or two running prepare nothing new. Returns how many of funcs are left without one. Each function's
-        result goes to state/wave_game_prepare.tsv as it ends; one given up (given_up) is not tried again."""
+        result goes to state/wave_game_prepare.tsv as it ends; one given up (given_up) is not tried again. slow,
+        slow_s: those functions (the slow class) are killed at slow_s (prepare_list --kill-s-slow)."""
         idle = 0
         fn_s = self.fn_seconds() if fn_s is None else fn_s
         while True:
-            cur, gone = self.current(funcs), given_up(self.ws, fn_s)
+            cur, gone = self.current(funcs), self.gone(fn_s, slow, slow_s)
             todo = [a for a in funcs if a not in cur and a not in gone]
             if not todo:
                 return sum(1 for a in funcs if a not in cur)
             rc = self.one(PY + ["tools/prepare_list.py", "--project", self.ws, f"@{self.listfile('prepare', todo)}",
-                                "--serve", "--slots", self.o.slots, "--rows", self.ws / "state" / PREPARE_ROWS]
-                          + (["--kill-s", fn_s] if fn_s else []), CHUNK_S)
+                                "--serve", "--slots", self.slots(), "--rows", self.ws / "state" / PREPARE_ROWS]
+                          + (["--kill-s", fn_s] if fn_s else [])
+                          + (["--kill-s-slow", slow_s] if slow and slow_s else []),
+                          CHUNK_S)
             if rc == "guard" and getattr(self.o, "tx_chunk", 0):  # another job's memory: wait, then the rest
                 self.log("prepare: killed by the RAM guard; waiting for RAM, then the functions not yet done")
                 self.wait_ram()
@@ -278,8 +371,25 @@ class Run:
         per = getattr(self.o, "tx_chunk", 0)
         done = recorded(self.ws, self.st, self.fn_seconds()) if per else set(self.st.get("translated", []))
         left = [a for a in self.st["scope"] if a not in done]
-        self.chunks(left, per, self.fn_seconds(), done)
         late = int(getattr(self.o, "fn_seconds_late", 0) or 0)
+        first = only_list(self.o.first) if getattr(self.o, "first", None) else set()
+        if first:  # --first: its unrecorded functions, then its timeouts' longer try, before everything else
+            ahead = [a for a in left if a in first]
+            left = [a for a in left if a not in first]
+            self.log(f"translate: --first, {len(ahead)} unrecorded listed function(s) first")
+            self.chunks(ahead, per, self.fn_seconds(), done)
+            if per and late > self.fn_seconds():
+                rows = prepare_rows(self.ws)
+                slow = [a for a in self.st["scope"] if a in first and a in rows and rows[a][0] == "timeout"
+                        and rows[a][1] is not None and rows[a][1] < late]
+                self.log(f"translate: --first, {len(slow)} listed function(s) killed at under {late} s are prepared "
+                         f"again at {late} s now")
+                self.chunks(slow, per, late, set())
+        if per and late > self.fn_seconds():  # the slow class: last, at the late limit at once
+            fast, slow = self.slow_split(left)
+            self.chunks(fast + slow, per, self.fn_seconds(), done, slow_s=late)
+        else:
+            self.chunks(left, per, self.fn_seconds(), done)
         if per and late > self.fn_seconds():  # nothing unrecorded is left: the 60 s timeouts get one longer try
             rows = prepare_rows(self.ws)
             slow = [a for a in self.st["scope"] if a in rows and rows[a][0] == "timeout" and rows[a][1] is not None
@@ -327,39 +437,104 @@ class Run:
             self.log(f"novectors: {len(rest)} not re-prepared, recorded NEEDS_INPUTS")
             self.save()
 
-    def chunks(self, left, per, fn_s, done):
+    def chunks(self, left, per, fn_s, done, slow_s=0):
+        """left's prepare and translate: streamed (stream) when --tx-chunk is on, --no-overlap is not, and the plan
+        fits both stages at once; else chunk by chunk, each prepared then translated (the barrier path), the slow
+        class (with slow_s) after the rest in chunks of its own at slow_s."""
         n = per or max(len(left), 1)
+        stream = bool(per and left) and self.sized(again=True)["overlap"]
         self.log(f"translate: {len(done & set(self.st['scope']))} of {len(self.st['scope'])} recorded by an earlier "
-                 f"start, {len(left)} left" + (f", in chunks of {n}, each prepared then translated" if per else ""))
-        for i in range(0, len(left), n):
-            chunk = left[i:i + n]
-            failed = self.prepare(chunk, fn_s) if per else 0
-            gone = set(given_up(self.ws, fn_s)) if per else set()
-            if per and len(chunk) >= WHOLE_CHUNK and failed == len(chunk) and not gone & set(chunk):
-                # not the functions (none was recorded as failing on its own): Ghidra, a lock, a disk
-                raise SystemExit(f"prepare chunk: none of its {len(chunk)} function(s) prepared, so it is not recorded "
-                                 f"(a fault around them, e.g. Ghidra's project refused): see {self.log_file}")
-            todo = chunk
-            while True:
-                rc = self.one(PY + ["tools/translate_backlog.py", "--project", self.ws, "--only",
-                                    f"@{self.listfile('translate', todo)}", "--jobs", self.o.jobs, "--record", "--rows",
-                                    self.ws / "state" / TRANSLATE_ROWS], TRANSLATE_S)
-                if rc != "guard" or not per:
-                    break
-                got = recorded(self.ws, {}, fn_s)  # the rows written before the kill are kept
-                todo = [a for a in chunk if a not in got]
-                self.log(f"translate: killed by the RAM guard; waiting for RAM, then {len(todo)} not yet judged")
-                self.wait_ram()
-                if not todo:
-                    rc = 0
-                    break
-            self.log(f"translate: rc {rc}, {i + len(chunk)} of {len(left)} function(s)")
-            if rc != 0:
-                raise SystemExit(f"translate_backlog.py ended rc {rc}: see {self.log_file}")
-            self.st.setdefault("translated", []).extend(chunk)
-            if per:
-                self.st["prepare_failed"] = self.st.get("prepare_failed", 0) + failed
-            self.save()
+                 f"start, {len(left)} left" + ("" if not per else ", streamed: each judged once its prepare is final"
+                                               if stream else f", in chunks of {n}, each prepared then translated"))
+        if stream:
+            return self.stream(left, fn_s, slow_s)
+        groups = [(left, fn_s)]
+        if per and slow_s:
+            fast, slow = self.slow_split(left)
+            groups = [(fast, fn_s), (slow, slow_s)]
+            if slow:
+                self.log(f"translate: the slow class (a loop), {len(slow)} function(s), prepared last at {slow_s} s")
+        for funcs, lim in groups:
+            for i in range(0, len(funcs), n):
+                chunk = funcs[i:i + n]
+                if per and i:
+                    self.sized(again=True)  # re-sized at each chunk boundary
+                failed = self.prepare(chunk, lim) if per else 0
+                self.whole_check(chunk, failed, lim) if per else None
+                self.tx_done(Tx(self, chunk, per, lim, failed, i + len(chunk), len(funcs)))
+
+    def whole_check(self, funcs, failed, fn_s, slow=(), slow_s=0):
+        """None of WHOLE_CHUNK or more functions prepared and none recorded as failing on its own: not the functions
+        (Ghidra, a lock, a disk), so they are not recorded: the run stops."""
+        if len(funcs) >= WHOLE_CHUNK and failed == len(funcs) and not set(self.gone(fn_s, slow, slow_s)) & set(funcs):
+            raise SystemExit(f"prepare chunk: none of its {len(funcs)} function(s) prepared, so it is not "
+                             f"recorded (a fault around them, e.g. Ghidra's project refused): see {self.log_file}")
+
+    def stream(self, left, fn_s, slow_s=0):
+        """One prepare pass over left (the slow class last in it, at slow_s) and one translate_backlog --follow beside
+        it (Feed), fed each function once its harness is final and the ones already current at once. Recorded as a
+        chunk was: the state file's translated list and prepare_failed when the judge ends."""
+        slow = set(self.slow_split(left)[1]) if slow_s else set()
+        cur = self.current(left)
+        gone = self.gone(fn_s, slow, slow_s)
+        if slow:
+            self.log(f"translate: the slow class (a loop), {len(slow)} function(s), last in the same pass at {slow_s} s")
+        feed = Feed(self, left, {a for a in left if a not in cur and a not in gone})
+        feed.put([a for a in left if a in cur])
+        failed = None
+        try:
+            failed = self.prepare(left, fn_s, slow, slow_s)
+            self.whole_check(left, failed, fn_s, slow, slow_s)
+        finally:  # a prepare that stops the run still lets what was fed be judged and its rows kept
+            rc = feed.end()
+        self.log(f"translate: rc {rc}, {len(left)} function(s) streamed, {len(feed.fed)} judged")
+        if rc != 0:
+            raise SystemExit(f"translate_backlog.py ended rc {rc}: see {self.log_file}")
+        self.st.setdefault("translated", []).extend(left)
+        self.st["prepare_failed"] = self.st.get("prepare_failed", 0) + failed
+        self.save()
+
+    def follow(self, feed):
+        """translate_backlog.py --follow over feed's file (--record, --rows), until its END; after a RAM guard kill, a
+        wait, then the fed functions with no verdict yet. Its rc."""
+        while True:
+            rc = self.one(PY + ["tools/translate_backlog.py", "--project", self.ws, "--follow", feed.file,
+                                "--jobs", self.jobs(), "--record", "--rows", self.ws / "state" / TRANSLATE_ROWS], STREAM_S)
+            if rc != "guard":
+                return rc
+            self.log("translate: killed by the RAM guard; waiting for RAM, then the fed functions not yet judged")
+            self.wait_ram()
+            feed.restart()
+
+    def translate_chunk(self, chunk, per, fn_s):
+        """translate_backlog.py over chunk (--record, --rows); after a RAM guard kill, a wait and the rest. Its rc."""
+        todo = chunk
+        while True:
+            rc = self.one(PY + ["tools/translate_backlog.py", "--project", self.ws, "--only",
+                                f"@{self.listfile('translate', todo)}", "--jobs", self.jobs(), "--record", "--rows",
+                                self.ws / "state" / TRANSLATE_ROWS], TRANSLATE_S)
+            if rc != "guard" or not per:
+                return rc
+            got = recorded(self.ws, {}, fn_s)  # the rows written before the kill are kept
+            todo = [a for a in chunk if a not in got]
+            self.log(f"translate: killed by the RAM guard; waiting for RAM, then {len(todo)} not yet judged")
+            self.wait_ram()
+            if not todo:
+                return 0
+
+    def tx_done(self, tx):
+        """Wait for a chunk's translate (Tx) and record it: the state file's translated list, prepare_failed."""
+        if tx is None or tx.recorded:
+            return
+        tx.recorded = True
+        rc = tx.result()
+        self.log(f"translate: rc {rc}, {tx.upto} of {tx.of} function(s)")
+        if rc != 0:
+            raise SystemExit(f"translate_backlog.py ended rc {rc}: see {self.log_file}")
+        self.st.setdefault("translated", []).extend(tx.chunk)
+        if tx.per:
+            self.st["prepare_failed"] = self.st.get("prepare_failed", 0) + tx.failed
+        self.save()
 
     def agent(self):
         cur = self.current()
@@ -479,10 +654,10 @@ def internal(cmd, ws, extra):
         paths.write_json(f, over)
         return {a: over[a] for a in addrs}
     if cmd == "_current":
-        from core import job
-        cfg = paths.config()
+        from core import job, reuse_batch
+        batch = reuse_batch.ReuseBatch.make(cfg := paths.config())
         want = pathlib.Path(extra[0]).read_text(encoding="utf-8").split()
-        return [a for a in want if job.reusable_harness(cfg, a)]
+        return [a for a in want if job.reusable_harness(cfg, a, batch=batch)]
     raise SystemExit(f"unknown internal command {cmd}")
 
 
@@ -550,6 +725,125 @@ def recorded(ws, st, fn_s=None):
     return out | set(given_up(ws, fn_s))
 
 
+class Feed:
+    """Run.stream's judge: Run.follow on a thread, and a watcher appending each function of the pass to its file
+    (state/wave_game_follow.txt) once its harness is final: its latest prepare row of this pass says prepared, and each
+    callee its meta.json names that is still to prepare in this pass (wait) has a row before it (prepare_list prepares
+    callees first and re-prepares a caller whose callee landed after it, "again", which writes a later row). end(): every
+    function of the pass with a meta.json not fed yet (what translate_backlog --only judged of a chunk), then END."""
+
+    def __init__(self, run, todo, wait):
+        self.run, self.todo, self.wait = run, list(todo), set(wait)
+        self.file = run.ws / "state" / "wave_game_follow.txt"
+        self.file.write_text("", encoding="utf-8")
+        rows, txr = run.ws / "state" / PREPARE_ROWS, run.ws / "state" / TRANSLATE_ROWS
+        self.pos = rows.stat().st_size if rows.exists() else 0  # this pass's rows only
+        self.tx_at = txr.stat().st_size if txr.exists() else 0
+        self.fed, self.seen, self.ended = [], set(), False
+        self.idx, self.state, self.n = {}, {}, 0
+        self.lock, self.done = threading.Lock(), threading.Event()
+        self.rc, self.exc = None, None
+
+        def judge():
+            try:
+                self.rc = run.follow(self)
+            except BaseException as e:  # noqa: BLE001  (a STOP's exit 3 among them: re-raised by end())
+                self.exc = e
+        self.judge = threading.Thread(target=judge, name="wave_game-judge")
+        self.watch = threading.Thread(target=self.watcher, name="wave_game-feed", daemon=True)
+        self.judge.start()
+        self.watch.start()
+
+    def put(self, addrs):
+        with self.lock:
+            new = [a for a in addrs if a not in self.seen]
+            self.seen.update(new)
+            self.fed.extend(new)
+            if new:
+                with open(self.file, "a", encoding="utf-8", newline="\n") as f:
+                    f.write("".join(a + "\n" for a in new))
+
+    def callees(self, a):
+        try:
+            meta = json.loads((self.run.ws / "harness" / a / "meta.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        return [c["addr"] for c in meta.get("callees") or [] if isinstance(c, dict) and c.get("addr")]
+
+    def scan(self):
+        """This pass's new prepare rows, then every function now final, in the pass's order."""
+        try:
+            with open(self.run.ws / "state" / PREPARE_ROWS, "rb") as f:
+                f.seek(self.pos)
+                data = f.read()
+        except OSError:
+            return
+        data = data[:data.rfind(b"\n") + 1]
+        self.pos += len(data)
+        for ln in data.decode("utf-8", "replace").splitlines():
+            p = ln.split("\t")
+            if len(p) >= 2 and p[0] in self.wait:
+                self.n += 1
+                self.idx[p[0]], self.state[p[0]] = self.n, p[1]
+        self.put([a for a in self.todo if a not in self.seen and self.state.get(a) == "prepared"
+                  and all(self.idx.get(c, 1 << 62) < self.idx[a] for c in self.callees(a) if c in self.wait and c != a)])
+
+    def watcher(self):
+        while not self.done.wait(FEED_S):
+            self.scan()
+
+    def restart(self):
+        """After a guard kill: the file again, with the fed functions that have no verdict line yet (and END if sent)."""
+        txr = self.run.ws / "state" / TRANSLATE_ROWS
+        try:
+            with open(txr, "rb") as f:
+                f.seek(self.tx_at)
+                got = {ln.split("\t", 1)[0] for ln in f.read().decode("utf-8", "replace").splitlines() if "\t" in ln}
+        except OSError:
+            got = set()
+        with self.lock:
+            rest = [a for a in self.fed if a not in got]
+            self.file.write_text("".join(a + "\n" for a in rest) + ("END\n" if self.ended else ""), encoding="utf-8")
+
+    def end(self):
+        """The last scan, every function of the pass with a harness not fed yet, END; waits for the judge. Its rc."""
+        self.done.set()
+        self.watch.join()
+        self.scan()
+        self.put([a for a in self.todo if a not in self.seen and (self.run.ws / "harness" / a / "meta.json").is_file()])
+        with self.lock:
+            self.ended = True
+            with open(self.file, "a", encoding="utf-8", newline="\n") as f:
+                f.write("END\n")
+        self.judge.join()
+        if self.exc is not None:
+            raise self.exc
+        return self.rc
+
+
+class Tx:
+    """One chunk's translate on a thread of its own (Run.chunks' barrier path; streaming is Feed). result() joins it
+    and re-raises what ended it (a STOP's exit 3 among them)."""
+
+    def __init__(self, run, chunk, per, fn_s, failed, upto, of):
+        self.chunk, self.per, self.failed, self.upto, self.of, self.recorded = chunk, per, failed, upto, of, False
+        self.rc, self.exc = None, None
+
+        def go():
+            try:
+                self.rc = run.translate_chunk(chunk, per, fn_s)
+            except BaseException as e:  # noqa: BLE001  (SystemExit from a STOP included: re-raised by result())
+                self.exc = e
+        self.thread = threading.Thread(target=go, name="wave_game-translate")
+        self.thread.start()
+
+    def result(self):
+        self.thread.join()
+        if self.exc is not None:
+            raise self.exc
+        return self.rc
+
+
 def only_list(arg):
     """--only's addresses: 'a,b' or @FILE (whitespace-separated, '#' comments), lower-case 8-digit hex."""
     text = pathlib.Path(arg[1:]).read_text(encoding="utf-8") if arg.startswith("@") else arg.replace(",", " ")
@@ -560,8 +854,9 @@ def only_list(arg):
 def main(cmd, game, rest):
     """wave.py's `run --game WS [options]`."""
     ap = argparse.ArgumentParser(prog="wave.py run --game WS", description=__doc__.splitlines()[0])
-    for k, v in (("--slots", 2), ("--jobs", 4), ("--workers", 3), ("--readable-workers", 4), ("--rd-chunk", 60)):
+    for k, v in (("--slots", 0), ("--jobs", 0), ("--workers", 3), ("--readable-workers", 4), ("--rd-chunk", 60)):
         ap.add_argument(k, type=int, default=v)
+    ap.add_argument("--no-overlap", action="store_true")
     ap.add_argument("--draft", choices=("off", "adopt", "start"))
     ap.add_argument("--only")
     ap.add_argument("--rd-max", type=int)
@@ -571,6 +866,7 @@ def main(cmd, game, rest):
     ap.add_argument("--fn-seconds-late", type=int, default=0)
     ap.add_argument("--late-max", type=int, default=0)
     ap.add_argument("--retry-late", action="store_true")
+    ap.add_argument("--first")
     ap.add_argument("--novectors-max", type=int, default=0)
     ap.add_argument("--novectors-give-up", action="store_true")
     ap.add_argument("--normal-priority", action="store_true")

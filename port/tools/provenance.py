@@ -1,4 +1,4 @@
-"""Where a golden or expected file came from (AGENTS.md "Test rules"): a provenance.json beside the files, read by regress.py
+"""Where a golden or expected file came from: a provenance.json beside the files, read by regress.py
 and tools/golden_survey.py.
 
 Nearest existing: oracle_stamp (a harness's stamp) - it names the inputs of one oracle run; goldens have no oracle run.

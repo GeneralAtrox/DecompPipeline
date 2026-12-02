@@ -439,28 +439,42 @@ def camel(name):
     return "".join(w[:1].upper() + w[1:] for w in re.findall(r"[A-Za-z0-9]+", name))
 
 
-def catalogue_entry(project, name):
+class Shape:
+    """What a console's launcher files differ in: the Start Game.bat template (formatted with name, exe, image, args, disc),
+    the exe's name, the default build folder, the disc image suffixes the bat falls back on, and the catalogue's platform
+    and repository tag. SATURN here; onboard_dc_boot.DREAMCAST."""
+
+    def __init__(self, bat, exe, default_dir, suffixes, platform, repo):
+        self.bat, self.exe, self.default_dir, self.suffixes, self.platform, self.repo = (bat, exe, default_dir, suffixes,
+                                                                                         platform, repo)
+
+
+SATURN = Shape(START_BAT, "game.exe", EXE_REL.rsplit("/", 1)[0], (".cue",), "Saturn", "Saturn")
+
+
+def catalogue_entry(project, name, shape=None):
     """The game's entry for Phangrade's Base/data/catalogue.json, named from the game (not the workspace folder: Dragon
     Force's first one said folder "auto", repository "auto_Saturn_NativePort"). Base starts sourceRoot/localExecutable
     itself with no arguments (Base src/platform.cpp play, content_storage.cpp launch_arguments), and the Saturn exe needs
     --image, --disc and the proven flags: so localExecutable is the game folder's Start Game.bat, which passes them. No
     `port` object (only once a published release passes scripts\\check-port.ps1) and no `profile` (scripts/game.ps1 has
     no Saturn build recipe; dcpipeline builds the Dreamcast kit)."""
+    shape = shape or SATURN
     words = re.findall(r"[A-Za-z0-9]+", name)
-    return {"id": slug(name), "title": name, "platform": "Saturn",
+    return {"id": slug(name), "title": name, "platform": shape.platform,
             "short": ("".join(w[0] for w in words)[:3] or name[:2]).upper(), "folder": camel(name),
-            "repository": f"{camel(name)}_Saturn_NativePort", "executable": "game.exe",
+            "repository": f"{camel(name)}_{shape.repo}_NativePort", "executable": shape.exe,
             "localExecutable": "Start Game.bat", "logs": "logs"}
 
 
 DISC_NOTE = "disc.txt"  # the disc image this project was onboarded from on this machine (--disc), for Start Game.bat
 
 
-def local_disc(project, disc=None):
+def local_disc(project, disc=None, suffixes=(".cue",)):
     """The disc image Start Game.bat falls back on when no .cue sits beside it: --disc when given (kept in
     .work/onboard/disc.txt), else the one kept. None when neither (or it is gone)."""
     note = project / S.STATE_DIR / DISC_NOTE
-    if disc and pathlib.Path(disc).suffix.lower() == ".cue" and pathlib.Path(disc).is_file():
+    if disc and pathlib.Path(disc).suffix.lower() in suffixes and pathlib.Path(disc).is_file():
         note.parent.mkdir(parents=True, exist_ok=True)
         if not note.is_file() or note.read_text(encoding="utf-8").strip() != str(pathlib.Path(disc).resolve()):
             note.write_text(str(pathlib.Path(disc).resolve()) + "\n", encoding="utf-8")
@@ -478,7 +492,7 @@ def local_disc(project, disc=None):
 LAUNCH_FILE = "launch.json"
 
 
-def launch_of(project):
+def launch_of(project, shape=None):
     """The build folder and arguments the last ok boot proved (boot.json "launch": dir, files, args), else Boot's default
     build with no arguments. Dragon Force, 2026-11-16: the bat named port\\build\\onboard and no flags while the build was
     proven on MAGNUS with --fallback on and copied here by hand; the windowed launch nobody had run crashed."""
@@ -486,11 +500,12 @@ def launch_of(project):
         v = json.loads((project / S.STATE_DIR / "boot.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         v = {}
+    shape = shape or SATURN
     got = v.get("launch") if v.get("status") == "ok" else None
     if isinstance(got, dict) and got.get("dir"):
         return got
     if v.get("status") == "stale" and v.get("was") == "ok" and isinstance(v.get("launch"), dict) and v["launch"].get("dir") \
-            and (project / v["launch"]["dir"] / "game.exe").is_file():
+            and (project / v["launch"]["dir"] / shape.exe).is_file():
         return v["launch"]  # an earlier stage ran again: the build boot proved still runs until a new boot proves another
     # no ok boot verdict: the launch kept beside its build (keep_launch), newest first, while its game.exe is there
     kept = sorted((project / "port" / "build").glob(f"*/{LAUNCH_FILE}"), key=lambda f: f.stat().st_mtime, reverse=True)
@@ -499,9 +514,9 @@ def launch_of(project):
             got = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if isinstance(got, dict) and got.get("dir") and (project / got["dir"] / "game.exe").is_file():
+        if isinstance(got, dict) and got.get("dir") and (project / got["dir"] / shape.exe).is_file():
             return got
-    return {"dir": EXE_REL.rsplit("/", 1)[0], "args": []}
+    return {"dir": shape.default_dir, "args": []}
 
 
 def keep_launch(project, launch):
@@ -526,20 +541,20 @@ def root_target(text):
     return m.group(1).decode("ascii", "replace") if m else None
 
 
-def launcher_files(project, name, disc=None):
+def launcher_files(project, name, disc=None, shape=None):
     """Start Game.bat (Core shape, Saturn's exe and arguments: the build and flags boot proved, launch_of) and the
     launcher's catalogue entry. A bat is written when missing or when the one there is tool-made (it names
     tools/AutoOnboard/autoonboard.py) and differs, so a person's edits stay. The game folder's root bat is left alone
     when it calls another project (the live one: a second onboarding of the same game must not repoint the user's
     launcher). Returns what was made (and a "kept ..." note for a root bat left alone)."""
-    made = []
+    shape, made = shape or SATURN, []
     bat = project / "Start Game.bat"
-    launch = launch_of(project)
+    launch = launch_of(project, shape)
     if launch.get("args"):
         keep_launch(project, launch)
-    exe = (launch["dir"].strip("/") + "/game.exe").replace("/", "\\")
-    cue = local_disc(project, disc)
-    text = START_BAT.format(name=name, exe=exe, image=exe.rsplit("\\", 1)[0] + "\\image.bin",
+    exe = (launch["dir"].strip("/") + "/" + shape.exe).replace("/", "\\")
+    cue = local_disc(project, disc, shape.suffixes)
+    text = shape.bat.format(name=name, exe=exe, image=exe.rsplit("\\", 1)[0] + "\\image.bin",
                             args="".join(" " + str(x) for x in launch.get("args", ())),
                             disc=f'if not defined CUE if exist "{cue}" set "CUE={cue}"\n' if cue else "")
     old = bat.read_bytes() if bat.exists() else None
@@ -561,7 +576,7 @@ def launcher_files(project, name, disc=None):
             write_bat(top, text)
             made.append(str(top))
     ent = project / S.STATE_DIR / CATALOGUE_ENTRY
-    want = json.dumps(catalogue_entry(project, name), indent=1) + "\n"
+    want = json.dumps(catalogue_entry(project, name, shape), indent=1) + "\n"
     if not ent.is_file() or ent.read_text(encoding="utf-8") != want:  # a fix to the naming reaches an old record too
         ent.parent.mkdir(parents=True, exist_ok=True)
         ent.write_text(want, encoding="utf-8", newline="\n")
@@ -643,7 +658,8 @@ ENV_OVER = {"vcvars": "VCVARS32", "vcpkg": "VCPKG_ROOT"}  # port/tools/game_conf
 
 def machine_settings(tool, project=None):
     """(keys to set {key: value}, [(key, what, supply)] still missing, notes) for this machine's Saturn build settings: a
-    key whose config value works stays; else another checkout's value (onboard_stages.sibling_configs) or a known place.
+    key whose config value works stays; a key set to a path that does not work is missing (the working one found is its
+    supply, never written over it); else another checkout's value (onboard_stages.sibling_configs) or a known place.
     vcpkg is not needed while the project holds SDL3 from an earlier build (sdl3_ready)."""
     import os
     sys.path.insert(0, str(tool))
@@ -670,7 +686,11 @@ def machine_settings(tool, project=None):
             continue
         got = next(((str(v), f"from {f}") for f, c in others for v in [c.get(key)] if ok(v)), None)
         got = got or next(((str(k), "a known place") for k in _known(known) if ok(k)), None)
-        if got:
+        if cfg.get(key):  # set but not there (laptop2's vcpkg named another machine's folder, 2026-11-24): never
+            # overwritten (set_config_local keeps a person's value), said plainly with the working one found, if any
+            gone.append((key, f"{what}: config.local.json names {cfg[key]}, which is not one (not there or incomplete)",
+                         f"{got[0]} ({got[1]})" if got else supply))
+        elif got:
             sets[key] = got[0]
             notes.append(f"{key} = {got[0]} ({got[1]})")
         else:
@@ -797,16 +817,17 @@ class Register(S.Built):
     into Phangrade.exe, so a rebuild of Base shows it), named from the game and starting the game folder's Start Game.bat.
     Never a dist folder, never a commit or a release (publish-release.ps1 is the only way out)."""
     tools = ()
+    shape = None  # the console's launcher files (Shape): SATURN when None
 
     def calls(self, ctx):
         return ["Base/data/catalogue.json: the game's entry added, or its missing keys filled (onboard_stages.phangrade_catalogue)",
                 f"{S.STATE_DIR}/{CATALOGUE_ENTRY}: the same entry, kept with the project"]
 
     def run(self, ctx):
-        ent = catalogue_entry(ctx.project, ctx.name)
+        ent = catalogue_entry(ctx.project, ctx.name, self.shape)
         cat = S.phangrade_catalogue(ctx)
         done, differ = put_in_catalogue(cat, ent)
-        launcher_files(ctx.project, ctx.name, getattr(ctx, "disc", None))
+        launcher_files(ctx.project, ctx.name, getattr(ctx, "disc", None), self.shape)
         root = game_root(ctx.project)
         top = (root / "Start Game.bat") if root else None
         target = root_target(top.read_bytes()) if top and top.is_file() else None
@@ -1124,6 +1145,9 @@ SIMPLIFY = "shift,const,copy,params,struct"  # Robo Pit's port/build.py: no dead
 # --call-sites: each call's return address for the kit (gen_saturn.py turns it into the PR the callee is handed, as the
 # SH-2 sets it): the frames a save state resumes (port/saturn/sat_call.c). Comments in the C, so the code is the same.
 TX_FLAGS = ("--simplify", SIMPLIFY, "--pointers", "--call-sites")
+# an overlay (code loaded at run time) ran in the kit's interpreter before it was translated: its C counts the SH-2
+# instructions as the interpreter does (overlay.py --count-steps, port/saturn/sat.h tc_steps), so time keeps its pace
+OVL_TX_FLAGS = TX_FLAGS + ("--count-steps",)
 TX_FOUND = ("call", "pointer", "table")
 # --fallback on (the default here): the kit runs code with no translated function in its SH-2 interpreter and counts it
 # (port/saturn/sat_interp.c) instead of a STUB that returns 0 and stalls the game. Each address is a seed: the next boot
@@ -1428,10 +1452,11 @@ def tx_args(img, bodies, out, flags=TX_FLAGS):
             f"0x{LOAD:08x}", f"0x{RAM_END:08x}", "--bodies", bodies, *flags, "--out", out]
 
 
-def seg_args(seg_bin, base, size, entries, out):
-    """overlay.py's arguments for a work RAM low block (an image of its own at its run address)."""
+def seg_args(seg_bin, base, size, entries, out, flags=TX_FLAGS):
+    """overlay.py's arguments for a work RAM low block or an overlay (an image of its own at its run address); an
+    overlay's flags are OVL_TX_FLAGS."""
     return [f"targets/{T}/translator/tools/overlay.py", "--image", seg_bin, "--load", f"0x{base:08x}", "--range",
-            f"0x{base:08x}", f"0x{base + size:08x}", "--bodies", entries, *TX_FLAGS, "--out", out]
+            f"0x{base:08x}", f"0x{base + size:08x}", "--bodies", entries, *flags, "--out", out]
 
 
 def overlaid(plan):
@@ -1859,17 +1884,17 @@ class Boot(S.Built):
                 obin, ents, otx = build / f"{name}.bin", build / f"{name}.txt", build / f"{name}_tx"
                 obin.write_bytes(datas[o["path"]])
                 ents.write_text("".join(a + "\n" for a in o["entries"]), encoding="utf-8")
-                jobs.append((o, obin, ents, otx, not tx_current(otx, ents, trans)))
+                jobs.append((o, obin, ents, otx, not tx_current(otx, ents, trans, OVL_TX_FLAGS)))
 
             def translate(job):
                 o, obin, ents, otx, _ = job
                 if otx.exists():
                     shutil.rmtree(otx)
-                S.run_tool(ctx, "boot", seg_args(obin, o["base"], o["size"], ents, otx), BOOT_TX_S,
+                S.run_tool(ctx, "boot", seg_args(obin, o["base"], o["size"], ents, otx, OVL_TX_FLAGS), BOOT_TX_S,
                            why=f"onboard boot of {ctx.name}: translate the overlay {o['path']} at {o['base']:08x}",
                            produces=otx / "c")
                 if any((otx / "c").glob("*.c")):
-                    tx_stamp(otx, ents, trans)
+                    tx_stamp(otx, ents, trans, OVL_TX_FLAGS)
 
             # Dragon Force has 17 overlays: OVERLAY_JOBS translations at once, each its own overlay.py process
             with concurrent.futures.ThreadPoolExecutor(OVERLAY_JOBS) as pool:

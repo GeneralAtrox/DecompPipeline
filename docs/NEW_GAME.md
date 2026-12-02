@@ -6,8 +6,10 @@ of a finished workspace is the Toy Commander repository (`decomp/`: project.json
 headers, names, the design briefs and the progress log).
 
 The short version: the target's own translator writes every function's raw C, DP's judge checks it on the
-original code's test vectors, and an agent works only on what the translator could not pass (step 4). The
-readable round and a native port follow (steps 6 and 8); a port can already run on the translator's C.
+original code's test vectors, and an agent works only on what the translator could not pass (step 4). A native port
+follows on the translator's judged C (step 8), then the nativiser and cherry-picked native rewrites until the game meets
+60 fps (`docs/NATIVISER.md`, `docs/RUNTIME_TARGET.md`). The readable round (step 6) is on demand since 2026-11-24: run it
+for a function picked for rewrite, or one someone must debug or change, not for the whole game.
 
 ## What changed since the last public update (26 October 2026)
 
@@ -115,7 +117,7 @@ functions it calls by matched name. Boot lists the inputs only.
   `"10.0.28000.0 -vcvars_ver=14.44"`. Both must be fully installed (the SDK with its UCRT); a cached compiler
   environment of another setting is loaded again. With `vcvars_args`, `vcvars` must be Visual Studio's own
   vcvars64.bat (in `VC/Auxiliary/Build`), not a wrapper that passes its own pins: those would be passed twice.
-  The judge warns when it is not. For the regression suite, `tests/patterns.local.json`
+  The judge warns when it is not. For `tools/regress.py`, `tests/patterns.local.json`
   (also git-ignored) maps each `projects` key of tests/patterns.json to its workspace path.
 - Install the SH-4 language once: `python targets/dreamcast_sh4/ghidra_lang/install_lang.py <ghidra_home>`.
 - The translator needs nothing more: it is part of DP (`targets/dreamcast_sh4/translator/`, sh4-translate), and
@@ -258,7 +260,7 @@ figures and the causes of the rest). How the stage works: docs/TRANSLATOR_STAGE.
   Ghidra; stop the server first. A harness made before a judge change has an old stamp, and `--record` records
   nothing on it: re-prepare it first.
 - **Hands-off, in one start:** `python tools/wave.py run --game WS` runs this whole round and the readable round
-  (section 6) with no one at the controls: prepare (served slots), translate and record, an agent only on each
+  (section 6, on demand since 2026-11-24: end the wave before it with `--stop-after`) with no one at the controls: prepare (served slots), translate and record, an agent only on each
   translator FAIL (`decomp.py investigate`, a few at once), then `refine.py run` over the matched functions. It
   needs `"harness_reuse": true` in project.json, resumes where it stopped (`--stop-after STEP` ends after a step,
   `--tx-chunk N` translates and records N functions at a time), and writes
@@ -312,6 +314,10 @@ figures and the causes of the rest). How the stage works: docs/TRANSLATOR_STAGE.
 
 ## 6. Readable round
 
+On demand since 2026-11-24 (the user: "We only cherry pick what Raw C we want to rewrite"; `docs/NATIVISER.md`): run it
+for the functions picked for a native rewrite, or one someone must debug or change. A game is not done without it, and a
+port does not wait for it (step 8). Existing readable C stays.
+
 `python refine.py --project <workspace> run SYSTEM` rewrites each matched function as normal C (typed
 pointers, structs, named callees and globals), judged on the same harness. A machine draft goes first and is
 adopted when it passes and reads as named C. `docs/HAIKU_WORKFLOW.md` describes what an attempt sees and costs.
@@ -333,9 +339,9 @@ The round also writes the game's `docs/ENGINE.md` (in the game's folder): how it
 
 ## 8. A port
 
-After the readable round, DecompPipeline's `port/` kit (port/README.md) builds your game as a 32-bit x86 Windows
+Once the raw C is judged, DecompPipeline's `port/` kit (port/README.md) builds your game as a 32-bit x86 Windows
 program: it maps guest RAM at its Dreamcast addresses, loads the boot file from your own disc at run time,
-compiles the readable C at `/W4 /WX`, and stubs every SDK and engine function until a platform layer replaces it.
+compiles the judged C (the translator's, and readable C where a function has it) at `/W4 /WX`, and stubs every SDK and engine function until a platform layer replaces it.
 The kit holds no game code; your game's repository holds a port folder with:
 
 1. `game.json`: `decomp` (this workspace), `entry` (the first function to call, `void name(void)`, with its
@@ -351,7 +357,7 @@ The kit holds no game code; your game's repository holds a port folder with:
    (`--engine` adds the `extra_functions` readable C). Each stub is logged at its first call. Put the ones
    start-up cannot get past in `must_work.txt`: the run stops at the first (exit code 3). Replace them one by one
    with engine readable C, a kit module or your own source, until the main loop runs.
-5. Translator C, before or beside the readable round (off by default): judge the port form once,
+5. Translator C, the route since 2026-11-24 (readable C only where a function has it; the game.json key is off by default): judge the port form once,
    `python targets/dreamcast_sh4/translator/tools/dp_judge.py --ws <workspace> --out <dir> --sp-input --all`,
    then set game.json `"translator_c": {"dir": "<dir>", "mode": "mix"}`. `mix` compiles readable C where it
    passes and the translator's judged C for the rest; `only` uses translator C everywhere; `tx_first` lists

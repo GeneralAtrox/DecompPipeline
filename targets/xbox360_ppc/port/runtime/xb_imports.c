@@ -228,13 +228,14 @@ static u32 thread_pcr(u32 handle)
 }
 
 /* A guest thread: a host thread, its own guest stack, and its own processor block. */
-typedef struct { u32 entry, r3, r4, sp, pcr; } XbThread;
+typedef struct { u32 entry, r3, r4, sp, pcr, start; } XbThread;   /* start: ExCreateThread's own start routine (XB_WAIT_STATS names) */
 
 static DWORD WINAPI guest_thread(LPVOID p)
 {
     XbThread t = *(XbThread *)p;
     TcArgs a;
     free(p);
+    ws_thread_start(t.start);
     xb_databp_thread();
     tc_r13 = t.pcr;
     memset(&a, 0, sizeof a);

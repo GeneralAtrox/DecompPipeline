@@ -66,17 +66,6 @@ Write Ghidra's setup list (the functions TcSetup creates; `--proof` keeps the pr
 python targets/xbox360_ppc/tools/ghidra_setup.py OUT_DIR/catalog_inputs.json WORKSPACE/ghidra_setup.txt --proof targets/xbox360_ppc/proof_set.json
 ```
 
-Run the tests (about 40 s; the MSVC parts need `vcvars` and the script parts `ghidra_home` and `java_home` in
-`config.local.json`; the real-disc test runs when it also names the disc, `"xbox360_disc"`, and has the key):
-
-```
-python tests/test_xbox360_ppc.py
-python tests/test_xbox360_glue.py
-python tests/test_xbox360_helpers.py
-python tests/test_xbox360_scripts.py
-python tests/test_x360_readable.py
-```
-
 Readable C runs as on the other targets (`refine.py --project WS run ADDR...`); the agent's Bash runs `python
 check.py`, so `python` must be on the PATH of the machine that runs the agents (MAGNUS has only the `py` launcher on
 it: put the Python 3.12 folder first).

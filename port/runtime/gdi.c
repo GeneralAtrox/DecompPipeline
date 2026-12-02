@@ -18,7 +18,7 @@
 #define RAW 2352u
 #define DATA GDI_DATA
 #define HEAD 16u
-#define MAX_TRACKS 32
+#define MAX_TRACKS 99 /* a CD's limit: PenPen's GD-ROM has 48 tracks (46 in the HD area), its boot file in the last */
 
 typedef struct {
     u32 lba;   /* the track's first data sector */
@@ -69,7 +69,10 @@ static long long file_size(const char *path)
 
 static Track *add_track(PortDisc *d, const char *dir, const char *name, u32 lba, long long offset)
 {
-    if (d->n >= MAX_TRACKS) return NULL;
+    if (d->n >= MAX_TRACKS) {
+        port_log("disc: more than %d tracks: %s and later are not read\n", MAX_TRACKS, name);
+        return NULL;
+    }
     Track *t = &d->t[d->n++];
     t->lba = lba;
     t->offset = offset;

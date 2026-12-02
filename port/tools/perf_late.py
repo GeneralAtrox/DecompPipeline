@@ -1,14 +1,15 @@
 r"""Why each frame was late: one timed run of a segment, and every late frame and long tick named by its cause.
 
     py -3.12 port/tools/perf.py segment --a BUILD_DIR --exe game.exe --out OUT_DIR --state FILE [--state-at 120]
-        [--warmup 600] [--sample-us 500] [--symbols FILE] [--signed-in] -- <the game's own arguments, its stop>
+        [--warmup 600] [--sample-us 500] [--symbols FILE] [--signed-in] [--calls] -- <the game's own arguments, its stop>
     py -3.12 port/tools/perf.py segment --report OUT_DIR [--a BUILD_DIR --exe game.exe --symbols FILE]   (again, from kept files)
 
 The run is the launcher's play path on the real clock (a window; --signed-in starts it in the machine's signed-in
 session, which a window over ssh needs). It loads the state at --state-at, measures from --warmup blanks after the load
 (--perf-from load+N: the game log's play summary and verdict count from there too) and keeps three files: the frame rows,
 the tick rows with the kit's parts (base/perf_trace.c) and the samples (base/perf.c). With --replay REC and --from V it
-measures a replay from blank V instead. On the main laptop it runs only as MAIN_LAPTOP_OK=final-timing.
+measures a replay from blank V instead. --calls adds, after the timed run, the fixed-clock call-counting pass of perf.py
+profile on the same segment (headless, never timed): calls.txt in the run folder, for nativiser.py report --calls. On the main laptop it runs only as MAIN_LAPTOP_OK=final-timing.
 
 The report (late-<stamp>.md, late-<stamp>.html with the frame-time chart, late-<stamp>.json) gives the verdict against
 the bar, the late frames and long ticks grouped by cause, worst first, with the game's function names and whether each
@@ -31,23 +32,30 @@ import pathlib
 import platform
 import re
 import shutil
-import subprocess
 import sys
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import perf_cols as pc  # noqa: E402
+import perf_kept as kept_verdict  # noqa: E402
+from perf_html import render_html, verdict  # noqa: E402,F401  (moved there to keep this file under the cap)
 import perf_report as pr  # noqa: E402
+from perf_machine import calls_step, cannot_count, cpu_snapshot, load_notes, others_since, run_facts, run_signed_in, switch  # noqa: E402
 
 SLOT_US = 1000000 / 144
-MAIN_LAPTOP = os.environ.get("DP_MAIN_LAPTOP", "ALIENWARE_AW51")  # the user's laptop: only the final confirm runs there
+MAIN_LAPTOP = os.environ.get("DP_MAIN_LAPTOP", "MAIN-LAPTOP")  # the user's laptop: only the final confirm runs there
 PACING = "wait: pacing to the blank"
+NO_FRAME_ROWS = 3  # exit code: the run finished but the build wrote no frame rows, so there is no verdict (never a pass)
 
 
 def read_ticks(path):
     if not pathlib.Path(path).exists():
         return []
     with open(path, newline="") as f:
-        return [{k: int(v) for k, v in r.items()} for r in csv.DictReader(f)]
+        rows = list(csv.DictReader(f))
+    bad = next((i for i, r in enumerate(rows) if None in r or None in r.values()), None)
+    assert bad is None, f"{path}: tick row {bad + 2 if bad is not None else 0} has not the header's field count (perf_trace.c writes both)"
+    return [{k: int(v) for k, v in r.items()} for r in rows]
 
 
 def read_symbols(path):
@@ -110,16 +118,20 @@ def tick_cause(t, names):
 
 
 def analyse(frames, ticks, samples, nm, bar_us=pr.BAR_US):
-    rows = samples["rows"] if samples else []
-    busy = samples.get("busy") if samples else None
-    sections = samples["sections"] if samples else []
-    period = samples["period_us"] if samples else 0
-    times = [s[0] for s in rows]
+    lc = pc.LateCats(samples, nm, category) if isinstance(samples, pc.Cols) else None  # columns: one category per distinct key
+    rows = range(samples.n) if lc else samples["rows"] if samples else []
+    busy = samples.get("busy") if samples and not lc else None
+    sections = samples.sections if lc else samples["sections"] if samples else []
+    period = samples.period_us if lc else samples["period_us"] if samples else 0
+    times = lc.times if lc else [s[0] for s in rows]
     import bisect
 
     def window(t0, t1, thread):
+        """The categories of the thread's samples in (t0, t1], in order."""
+        if lc:
+            return lc.window(t0, t1, thread)
         i, j = bisect.bisect_right(times, t0), bisect.bisect_right(times, t1)
-        return [(rows[k], busy[k] if busy else True) for k in range(i, j) if rows[k][3] == thread]
+        return [category(rows[k], busy[k] if busy else True, sections, nm) for k in range(i, j) if rows[k][3] == thread]
 
     part_names = [k for k in (ticks[0].keys() if ticks else []) if k not in ("t_us", "tick", "vblank")]
     tick_t = [t["t_us"] for t in ticks]
@@ -128,13 +140,11 @@ def analyse(frames, ticks, samples, nm, bar_us=pr.BAR_US):
 
     def blame(t0, t1, what, f=None):
         cost = collections.Counter()
-        for s, b in window(t0, t1, 0):
-            c = category(s, b, sections, nm)
+        for c in window(t0, t1, 0):
             if c[0] != PACING:
                 cost[c] += period
         if not cost:
-            for s, b in window(t0, t1, 1):
-                c = category(s, b, sections, nm)
+            for c in window(t0, t1, 1):
                 if not c[0].startswith("OS: show thread blocked (present"):
                     cost[c] += period
         if cost:
@@ -180,8 +190,8 @@ def analyse(frames, ticks, samples, nm, bar_us=pr.BAR_US):
         if len(g["vblanks"]) < 8:
             g["vblanks"].append(ev["vblank"])
     order = sorted(groups.values(), key=lambda g: (-g["late_slots"], -g["over_bar"], -g["long_ticks"], -g["worst_ms"]))
-    share = collections.Counter()
-    for k, s in enumerate(rows):
+    share = lc.share(collections.Counter()) if lc else collections.Counter()
+    for k, s in () if lc else enumerate(rows):
         if s[3] == 0:
             c = category(s, busy[k] if busy else True, sections, nm)[0]
             share["waiting" if c.startswith("wait") else "the system (OS)" if c.startswith("OS") else "work"] += 1
@@ -200,12 +210,6 @@ def analyse(frames, ticks, samples, nm, bar_us=pr.BAR_US):
     return {"stats": stats, "events": events, "groups": order, "share": {k: v / n for k, v in share.items()} if n else {},
             "tick_share": tick_share, "top_functions": [[fn, c, round(ms, 2)] for (fn, c), ms in tops.most_common(15)],
             "samples": len(rows), "period_us": period, "frames": len(frames), "ticks": len(ticks)}
-
-
-def verdict(st):
-    ok = st["make_ms"]["p99"] <= pr.BAR_US / 1000 + 1e-9 and st["late"] * 1000 <= st["frames"]
-    return (f"{'pass' if ok else 'fail'}: make p99 {st['make_ms']['p99']:.2f} ms (bar 6.67), late {st['late']} of {st['frames']} "
-            f"shown ({st['late_per_1000']:.2f} per 1000, bar 1), worst make {st['make_ms']['worst']:.2f} ms")
 
 
 def render_md(rep):
@@ -238,40 +242,8 @@ def render_md(rep):
     return "\n".join(out)
 
 
-def render_html(rep):
-    a = rep["analysis"]
-    fr = rep["frames"]
-    n, top = max(1, len(fr)), 40.0
-    colours = {}
-    pal = ["#d1495b", "#edae49", "#00798c", "#30638e", "#8d5a97", "#6a994e", "#bc6c25", "#495057"]
-    for i, g in enumerate(a["groups"][:8]):
-        colours[(g["cause"], g["function"])] = pal[i]
-    late = {e["t_us"]: e for e in a["events"] if e["kind"] != "long tick"}
-    w, h = 1200, 360
-    pts = " ".join(f"{i * w / n:.1f},{h - min(f['gap_us'] / 1000, top) * h / top:.1f}" for i, f in enumerate(fr))
-    mk = " ".join(f"{i * w / n:.1f},{h - min(f['make_us'] / 1000, top) * h / top:.1f}" for i, f in enumerate(fr))
-    dots = "".join(f'<circle cx="{i * w / n:.1f}" cy="{h - min(f["gap_us"] / 1000, top) * h / top:.1f}" r="3.5" fill="'
-                   f'{colours.get((late[f["t_us"]]["cause"], late[f["t_us"]]["function"]), "#888")}"><title>vb {f["vblank"]}: '
-                   f'{html.escape(late[f["t_us"]]["cause"])} {html.escape(late[f["t_us"]]["function"])}</title></circle>'
-                   for i, f in enumerate(fr) if f["t_us"] in late)
-    y = lambda ms: h - ms * h / top  # noqa: E731
-    legend = "".join(f'<li><span style="background:{colours.get((g["cause"], g["function"]), "#888")}"></span>{html.escape(g["cause"])} '
-                     f'{html.escape(g["function"] or "")}: {g["late_frames"]} late, {g["over_bar"]} over the bar, {g["long_ticks"]} long ticks</li>'
-                     for g in a["groups"][:8])
-    return f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Late frames</title>
-<style>:root{{--bg:#fff;--fg:#222;--grid:#ccc}}@media (prefers-color-scheme:dark){{:root{{--bg:#16181c;--fg:#ddd;--grid:#444}}}}
-body{{background:var(--bg);color:var(--fg);font:14px system-ui;margin:16px}}svg{{width:100%;height:auto}}
-li span{{display:inline-block;width:10px;height:10px;margin-right:6px}}</style></head><body>
-<h3>{html.escape(rep['meta']['name'])}: {html.escape(verdict(a['stats']))}</h3>
-<svg viewBox="0 0 {w} {h}"><line x1="0" x2="{w}" y1="{y(6.94):.1f}" y2="{y(6.94):.1f}" stroke="var(--grid)"/>
-<line x1="0" x2="{w}" y1="{y(6.67):.1f}" y2="{y(6.67):.1f}" stroke="var(--grid)" stroke-dasharray="4"/>
-<polyline points="{mk}" fill="none" stroke="#00798c" stroke-width="1" opacity="0.6"/>
-<polyline points="{pts}" fill="none" stroke="var(--fg)" stroke-width="1"/>{dots}</svg>
-<p>Gap before each shown frame (line, ms, cut at {top:.0f}) and its make time (blue); grid lines 6.94 ms (one 144 slot) and 6.67 ms
-(the make bar, dashed). Dots: late frames, coloured by cause.</p><ul>{legend}</ul></body></html>"""
-
-
-def build_cmd(a, out):
+def segment_cmd(a, out):
+    """The exe, the game's arguments and the segment: a state loaded (copied into its data folder) or a replay from a blank."""
     cmd = [str(pathlib.Path(a.a) / a.exe)] + list(a.game_args)
     if a.state:
         dd = next((cmd[i + 1] for i, x in enumerate(cmd[:-1]) if x == "--data-directory"), None)
@@ -280,33 +252,24 @@ def build_cmd(a, out):
             cmd += ["--data-directory", dd]
         (pathlib.Path(dd) / "states").mkdir(parents=True, exist_ok=True)
         shutil.copy2(a.state, pathlib.Path(dd) / "states" / f"slot{a.slot}.state")
-        cmd += ["--state-load", f"{a.state_at}:{a.slot}", "--perf-from", f"load+{a.warmup}"]
-    else:
-        cmd += ["--replay", a.replay, "--perf-from", str(a.from_blank)]
-    cmd += ["--play-summary", "on", "--record", "off", "--size", a.size, "--log", str(out / "run.log"),
+        return cmd + ["--state-load", f"{a.state_at}:{a.slot}", "--perf-from", f"load+{a.warmup}"]
+    return cmd + ["--replay", a.replay, "--perf-from", str(a.from_blank)]
+
+
+def calls_cmd(a, out):
+    """perf.py profile's exact call counts on the same segment: fixed clock and headless, so counting never changes a timed run.
+    --prof-from takes a blank only, so a state's segment counts from --state-at + --warmup."""
+    start = a.state_at + a.warmup if a.state else a.from_blank
+    return segment_cmd(a, out) + ["--headless", "--fixed-clock", "1", "--record", "off", "--prof", "on", "--prof-from", str(start),
+                                  "--prof-calls", str(out / "calls.txt"), "--log", str(out / "calls.log")]
+
+
+def build_cmd(a, out):
+    cmd = segment_cmd(a, out) + ["--play-summary", "on", "--record", "off", "--size", a.size, "--log", str(out / "run.log"),
             "--play-frames", str(out / "run.frames.csv")]
     if a.sample_us:
         cmd += ["--perf-sample", str(a.sample_us), "--perf-samples", str(out / "run.samples.bin")]
     return cmd
-
-
-def run_signed_in(cmd, out, timeout):
-    """A window over ssh cannot show: the run is started as a task in the machine's signed-in session, ended by its
-    task (schtasks /end) if it overruns."""
-    bat = out / "run.cmd"
-    bat.write_text("@echo off\r\n" + subprocess.list2cmdline(cmd) + f"\r\necho %errorlevel% > \"{out / 'rc.txt'}\"\r\n", encoding="ascii")
-    (out / "rc.txt").unlink(missing_ok=True)
-    tn = f"perfseg_{os.getpid()}"
-    subprocess.run(["schtasks", "/create", "/tn", tn, "/tr", str(bat), "/sc", "once", "/st", "23:59", "/it", "/f"], capture_output=True, timeout=60)
-    subprocess.run(["schtasks", "/run", "/tn", tn], capture_output=True, timeout=60)
-    t = time.time()
-    while not (out / "rc.txt").exists() and time.time() - t < timeout:
-        time.sleep(5)
-    rc = (out / "rc.txt").read_text().strip() if (out / "rc.txt").exists() else "timeout"
-    if rc == "timeout":
-        subprocess.run(["schtasks", "/end", "/tn", tn], capture_output=True, timeout=60)
-    subprocess.run(["schtasks", "/delete", "/tn", tn, "/f"], capture_output=True, timeout=60)
-    return rc
 
 
 def main(argv):
@@ -320,29 +283,49 @@ def main(argv):
     ap.add_argument("--size", default="2560x1600"), ap.add_argument("--symbols", help="original address and name per line")
     ap.add_argument("--signed-in", action="store_true", help="start the run in the signed-in session (a window over ssh)")
     ap.add_argument("--timeout", type=int, default=600), ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--again", action="store_true", help="measure again even when the same build and recording has a kept verdict (env DP_PERF_KEPT_VERDICT=0: never keep or show one)")
+    ap.add_argument("--calls", action="store_true", help="then the fixed-clock call-counting pass: calls.txt (nativiser.py report --calls)")
+    ap.add_argument("--no-reuse-calls", action="store_true", help="always run the call pass (else a repeat of the same exe, recording and flags reuses calls.txt; env DP_PERF_REUSE_CALLS=0)")
+    ap.add_argument("--force-stale", action="store_true", help="time a build that cannot count anyway (else stops at once; env DP_PERF_STALE_CHECK=0)")
     ap.add_argument("game_args", nargs="*")
     a = ap.parse_args(argv)
     out = pathlib.Path(a.report or a.out or ap.error("--out or --report"))
     out.mkdir(parents=True, exist_ok=True)
-    notes = []
+    notes, key = [], None
     if not a.report:
         if not a.a or not (a.state or a.replay):
             ap.error("--a and --state (or --replay) are needed")
         if platform.node().upper() == MAIN_LAPTOP and os.environ.get("MAIN_LAPTOP_OK") != "final-timing":
             sys.exit("refused: the user's laptop runs only the final confirm, as MAIN_LAPTOP_OK=final-timing; compare on MAGNUS or laptop2")
         cmd = build_cmd(a, out) + ["--seconds", str(a.timeout)]  # the kit's own watchdog, under the tool's
+        key, kept = kept_verdict.lookup(a, out, cmd)  # the same build, recording and flags: the verdict kept, no run
+        if kept is not None:
+            return kept
+        why = cannot_count(pathlib.Path(a.a) / a.exe) if switch("DP_PERF_STALE_CHECK") and not a.force_stale else ""
+        if why:
+            print(f"NO VERDICT: {why} (stopped before the run; --force-stale times it anyway)", file=sys.stderr)
+            return NO_FRAME_ROWS
+        snap, t_snap = cpu_snapshot(), time.time()  # before the timed run starts, never inside it
         if a.signed_in:
             rc = run_signed_in(cmd, out, a.timeout + 120)
         else:
             from perf import ABOVE_NORMAL, run_exe  # perf.py dispatches here; imported again as a module, without running main
             rc = run_exe(cmd, str(pathlib.Path(a.a)), out / "run.out.txt", a.timeout + 120, ABOVE_NORMAL)
-        (out / "segment.json").write_text(json.dumps({"cmd": cmd, "exit": rc, "name": a.name, "state": a.state, "warmup": a.warmup,
-                                                      "replay": a.replay, "from": a.from_blank, "size": a.size}, indent=1))
+        others = others_since(snap, time.time() - t_snap)  # the machine's other work while the timed run went
+        crc, seg_calls = None, {}
+        if a.calls:  # after the timed run, never during it; a kit without the counter writes no calls.txt
+            from perf import run_exe
+            crc, seg_calls, line = calls_step(calls_cmd(a, out), out, pathlib.Path(a.a) / a.exe, a, run_exe)
+            notes.append(line)
+        notes += load_notes(others)
+        (out / "segment.json").write_text(json.dumps({"cmd": cmd, "exit": rc, "calls_exit": crc, "name": a.name, "state": a.state, "warmup": a.warmup,
+                                                      "replay": a.replay, "from": a.from_blank, "size": a.size, **seg_calls,
+                                                      **run_facts(others, pathlib.Path(a.a) / a.exe, a.replay)}, indent=1))
         notes.append(f"Run exit {rc}.")
     seg = json.loads((out / "segment.json").read_text()) if (out / "segment.json").exists() else {}
     frames = pr.read_frames(out / "run.frames.csv") if (out / "run.frames.csv").exists() else []
     ticks = read_ticks(out / "run.ticks.csv")
-    samples = pr.read_samples(out / "run.samples.bin") if (out / "run.samples.bin").exists() else None
+    samples = (pc.Cols if pc.fast() else pr.read_samples)(out / "run.samples.bin") if (out / "run.samples.bin").exists() else None
     mp = None
     if a.a and (pathlib.Path(a.a) / a.exe).with_suffix(".map").exists():
         from perf_map import Map
@@ -351,11 +334,12 @@ def main(argv):
         notes.append("No map beside the exe: kit and system functions are named by offset (build with /MAP).")
     log = pr.log_lines(out / "run.log")
     if not frames:
-        sys.exit(f"no frame rows in {out} (the run failed or the build has no --play-frames): see run.log")
+        print(f"NO VERDICT: the build wrote no frame rows in {out} (it failed or has no --play-frames), so nothing was judged "
+              "against 60 fps: neither a pass nor a fail. Rebuild with the current kit. See run.log.", file=sys.stderr)
+        return NO_FRAME_ROWS
     an = analyse(frames, ticks, samples, Namer(mp, read_symbols(a.symbols)))
-    held = log.get("held_ms")
-    if held is not None and frames:
-        notes.append(f"The sampler held the threads {held:.0f} ms over {(frames[-1]['t_us'] - frames[0]['t_us']) / 1e6:.0f} s (its cost).")
+    if log.get("held_ms") is not None:
+        notes.append(f"The sampler held the threads {log['held_ms']:.0f} ms over {(frames[-1]['t_us'] - frames[0]['t_us']) / 1e6:.0f} s (its cost).")
     seg_text = (f"state {pathlib.Path(seg.get('state') or '').name} loaded, from {seg.get('warmup')} blanks after the load"
                 if seg.get("state") else f"replay {pathlib.Path(seg.get('replay') or '').name} from blank {seg.get('from')}")
     rep = {"meta": {"name": seg.get("name", a.name), "machine": platform.node().upper(), "when": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -372,6 +356,8 @@ def main(argv):
         print(f"  {g['late_frames']:3d} late ({g['late_slots']} slots), {g['over_bar']} over, {g['long_ticks']} long ticks, "
               f"worst {g['worst_ms']:.1f} ms: {g['cause']} {g['function']}")
     print(f"report: {out / f'late-{stamp}.md'}")
+    if key:
+        kept_verdict.record(out, key, verdict(an["stats"]), out / f"late-{stamp}.md")
     if not a.keep and not a.report:  # the samples are the run's bulk; the rows and the report stay
         (out / "run.samples.bin").unlink(missing_ok=True)
     return 0

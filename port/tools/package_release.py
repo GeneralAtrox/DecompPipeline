@@ -1,4 +1,4 @@
-"""The release ZIP of a kit port: port.exe, the DLLs beside it and its texture packs, laid out as Phangrade extracts and
+r"""The release ZIP of a kit port: port.exe, the DLLs beside it and its texture packs, laid out as Phangrade extracts and
 runs them (port.exe at the top, packs in packs/<folder>, where pvr/pvr_pack.c looks).
 
     python package_release.py --exe port/build/x86/port.exe --out MyGame-port-win32-v0.1.0.zip
@@ -11,11 +11,19 @@ mistake. A game's fonts in fonts\ beside the exe (with their OFL licences) go in
 (a Saturn port's image.bin) or save goes in: the player's own disc is set up by --setup-only. Publishing is Phangrade's
 scripts/publish-release.ps1, which signs this ZIP; run its check-port.ps1 on the build first.
 
+It also writes SHA256SUMS beside the ZIP and the game's .work/release/record.json {tag, files, prerelease}, which the Game
+Monitor reads to build the publish-release.ps1 command (step 8). The tag is --tag, else the vX.Y.Z... in the ZIP's name;
+a tag with a dash (v0.1.3-preview) is a prerelease unless --no-prerelease. The game folder is --game-dir, else three
+folders above the exe (<game>/port/build/x86/port.exe).
+
 Nearest existing: Phangrade's scripts/publish-release.ps1 - it signs and uploads a ZIP it is given and makes none, and
 no kit tool makes one.
 """
 import argparse
+import hashlib
+import json
 import pathlib
+import re
 import sys
 import zipfile
 
@@ -67,17 +75,42 @@ def package(exe, out, game_pack=None, packs=()):
     return [arc for arc, _ in files]
 
 
+def write_record(out, game_dir, tag=None, prerelease=None):
+    """SHA256SUMS beside the ZIP and <game_dir>/.work/release/record.json; returns the record."""
+    out = pathlib.Path(out).resolve()
+    game_dir = pathlib.Path(game_dir).resolve()
+    if not tag:
+        m = re.search(r"-(v\d[\w.\-+]*)\.zip$", out.name)
+        if not m:
+            raise ValueError(f"no version in {out.name}: name it ...-port-win32-vX.Y.Z.zip or pass --tag")
+        tag = m.group(1)
+    sums = out.with_name("SHA256SUMS")
+    sums.write_text(f"{hashlib.sha256(out.read_bytes()).hexdigest()}  {out.name}\n", encoding="utf-8", newline="\n")
+    rel = lambda p: str(p.relative_to(game_dir)) if p.is_relative_to(game_dir) else str(p)
+    rec = {"tag": tag, "files": [rel(out), rel(sums)], "prerelease": ("-" in tag) if prerelease is None else prerelease}
+    d = game_dir / ".work" / "release"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "record.json").write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+    return rec
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--exe", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--game-pack")
     ap.add_argument("--pack", action="append", default=[], metavar="NAME=DIR")
+    ap.add_argument("--tag", help="release version tag; default: the vX.Y.Z in the ZIP's name")
+    ap.add_argument("--no-prerelease", action="store_true", help="a dashed tag is a prerelease unless this is given")
+    ap.add_argument("--game-dir", help="the game folder; default: three above the exe")
     a = ap.parse_args(argv)
     try:
         if any("=" not in p for p in a.pack):
             raise ValueError("--pack takes NAME=DIR")
         names = package(a.exe, a.out, a.game_pack, [tuple(p.split("=", 1)) for p in a.pack])
+        gd = a.game_dir or pathlib.Path(a.exe).resolve().parents[3]
+        rec = write_record(a.out, gd, a.tag, False if a.no_prerelease else None)
+        print(f"release record: {pathlib.Path(gd) / '.work' / 'release' / 'record.json'} ({rec['tag']}, prerelease={rec['prerelease']})")
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

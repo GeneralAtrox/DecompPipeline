@@ -100,14 +100,15 @@ def reuse_harness(cfg, addr, log=None):
     return reusable_harness(cfg, addr, take=True, log=log) if cfg.get("harness_reuse") else None
 
 
-def reusable_harness(cfg, addr, take=False, log=None):
+def reusable_harness(cfg, addr, take=False, log=None, batch=None):
     """(meta, summary) of addr's harness when a prepare now would make the same one, else None: the packet and every
     harness file exist, and the harness is current by its oracle stamp (core/oracle_stamp: the scripts, facts, hints,
     vector counts, catalog, binary and Ghidra install it was made from are today's, and no callee record drifts).
     investigate() then skips Ghidra, so functions prepared ahead (tools/prepare_list.py) cost workers no slot.
     A packet made before core/packet_split.strip_status loses its status plate, as a prepare now would, only with
     take (a worker reusing it now: investigate, prefetch); any other caller (tools/prepare_list.py, scans) writes
-    nothing."""
+    nothing. batch: a ReuseBatch, the one scan's stamper and callee signatures shared by every call (a list check);
+    without it each call builds both anew (one function, or a caller that cannot share)."""
     from . import oracle_fresh, oracle_stamp
     h = paths.HARNESS / addr
     if not (paths.PACKETS / addr).is_dir() or not all((h / n).is_file() for n in HARNESS_FILES + ("oracle_summary.json",)):
@@ -116,7 +117,8 @@ def reusable_harness(cfg, addr, take=False, log=None):
     if not isinstance(meta, dict) or not meta.get("signature") or not isinstance(summary, dict):
         return None
     try:  # callee harnesses may be mid-write by another worker's prepare: any doubt prepares, as before
-        stale = oracle_stamp.current(dict(meta, addr=meta.get("addr", addr)), oracle_fresh.Stamper(cfg).today(addr))
+        full = dict(meta, addr=meta.get("addr", addr))
+        stale = oracle_stamp.current(full, (batch or oracle_fresh.Stamper(cfg)).today(addr), sig_of=batch and batch.sigs)
     except Exception as e:  # noqa: BLE001  (inputs unreadable: prepare as before, one log line saying why)
         stale = f"harness reuse check failed ({type(e).__name__}: {e}); preparing it as before"
         if log is not None:

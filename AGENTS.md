@@ -2,16 +2,17 @@
 
 The reference for agents (and people) working in this repository. Rules every session follows: [CLAUDE.md](CLAUDE.md)
 (the file name is historical: the rules apply to every agent and person; no redundant work; heavy jobs through
-`tools/jobreg.py`; reports end with a `Redundancy check:` line).
+`tools/jobreg.py`).
 
 ## What it is
 
 Behaviour-checked function decompilation. Each function gets one answer from a machine judge: **PASS** or **FAIL**.
 Each CPU's translator writes the first C for every function (docs/TRANSLATOR_STAGE.md); a PASS needs no agent. A
-FAIL goes to a locked-down agent session (Haiku by default), or with no agent program to a job folder any agent or
-person can take (docs/HAIKU_WORKFLOW.md, "Any agent"). Either way only that function's C is taken, and the verdict is
-the judge's. A readable stage then turns matched C into named, typed C (docs/READABLE_STAGE.md), and `port/` builds it
-as a native program (port/README.md).
+FAIL goes to a locked-down agent session, or with no agent program to a job folder any agent or person can take
+(docs/HAIKU_WORKFLOW.md, "Any agent"). Either way only that function's C is taken, and the verdict is the judge's. `port/` builds the judged C as a native program (port/README.md); the nativiser generates a
+faster codebase beside the raw C and what is still expensive is rewritten natively, cherry-picked (docs/NATIVISER.md).
+A readable stage turns matched C into named, typed C (docs/READABLE_STAGE.md) on demand: for a function picked for
+rewrite, or one someone must debug or change. It is not a required stage (the user, 2026-11-24).
 
 The tool holds no game data. Each game is a **project workspace** (a folder with `project.json`), and each CPU or
 platform is a **target** under `targets/` with its own README: `dreamcast_sh4`, `saturn_sh2`, `gamecube_ppc`,
@@ -30,7 +31,7 @@ platform is a **target** under `targets/` with its own README: `dreamcast_sh4`, 
 | docs/IMGTOOL.md | dpimg, the image tool new art and texture tools use instead of Pillow (C, Python, command line) |
 | docs/DASHBOARD.md | `Dashboard.bat`: each game's road from disc to port, the work board, the function treemap; the two files agents keep current |
 | docs/DEFINITION_OF_DONE.md | When a game counts as done |
-| docs/PERF_TOOLKIT.md | `port/tools/perf.py`: benchmark a port build against the 144 fps bar, see where its frame time goes by layer and function, and get the ranked list of what to swap. Use it before any performance work. `perf.py segment` names the cause of every late frame in one stretch (a save state or replay) |
+| docs/PERF_TOOLKIT.md | `port/tools/perf.py`: benchmark a port build against the fps bar (60 now, 144 later aim), see where its frame time goes by layer and function, and get the ranked list of what to swap. Use it before any performance work. `perf.py segment` names the cause of every late frame in one stretch (a save state or replay) |
 | docs/LESSONS.md | What wasted time or gave wrong answers before, and what DP does about it now; the waste gate's findings table |
 | port/README.md | The port kit's modules and what a game turns on in its game.json. On a playtest report, read the run's log first (port/README.md "Game log"): do not ask the player what they did; if the log cannot answer, fix the log |
 
@@ -43,7 +44,7 @@ machine for something, and keep it current. `tools/game_setup.py setup` writes t
 workspace, the Xbox 360's included), never over an existing file; `tools/doctor.py` notes a missing one, as a warning, not
 a failure (core/locations).
 
-## Layout (every file at most 400 lines: `decomp.py sizes`; files listed in tests/sizes_over_400.txt may only shrink)
+## Layout (every file at most 400 lines: `decomp.py sizes`; files listed in tools/merge_allow.txt may only shrink, checked by `tools/merge_check.py`)
 
 | Path | Role |
 |------|------|
@@ -78,7 +79,7 @@ a failure (core/locations).
 | `core/targets.py`, `fn_claim.py`, `infra.py` | Target lists, each function once; one worker per function (a claim held for a run's whole cycle, by verify, sync-names and check); infrastructure errors retried once and recorded as `infra_error`, never as a verdict |
 | `core/server.py`, `ui/index.html` | Monitor API and UI |
 | `tools/fake_agent.py`, `fake_watcher.py` | Token-free stand-ins for dry runs |
-| `core/audit.py`, `tools/*.py`, `tests/` | `decomp.py audit`, operator tools, the pattern regression suite (see the last section) |
+| `core/audit.py`, `tools/*.py`, `tools/merge_check.py`, `core/judge_selfcheck.py` | `decomp.py audit`, operator tools, the judge regression (`tools/regress.py`), the merge check and the judge's self-check |
 | `targets/<name>/` | `target.json` (CPU, Ghidra language, loader, load address, `locked_scripts`: the oracle scripts TcInputs builds on, compiled with it in every watcher trial and never edited), `ghidra_scripts/` (TcSetup, TcCatalog, TcGraph, TcBase, TcFlow, TcOracle, TcPrepare), `template/TcInputs.java` (starting input generator), `ghidra_lang/`, `runtime/` (the C API and runner) |
 
 A project workspace:
@@ -125,7 +126,7 @@ New onboarding work is a stage or a fix in a console module (`tools/AutoOnboard/
 ## Run it
 
 First, once per machine: `python -m pip install -r requirements.txt` (networkx, psutil and pycparser for the
-pipeline, numpy, Pillow and zstandard for the port kit, pytest for the tests).
+pipeline, numpy, Pillow and zstandard for the port kit).
 
 ```
 python decomp.py --project path/to/workspace serve   # UI at http://127.0.0.1:<port>
@@ -211,7 +212,8 @@ Model names are the `claude` preset's; another program maps them to its own smal
 | Sonnet | No standing role | Starting a card or a run on it by default |
 | Opus | Every card's chat. Readable C (config `readable_model`). Root causes; translators, judges, oracles and input generators; anything where the method or the meaning of "correct" has to be worked out | Raw C attempts, which stay on Haiku |
 
-Readable C is written by Opus unless Haiku is proven good at it. Proof means the same functions run on both models, with Haiku's
+Readable C, made on demand since 2026-11-24 (a function picked for rewrite, or one someone must debug or change;
+docs/NATIVISER.md), is written by Opus unless Haiku is proven good at it. Proof means the same functions run on both models, with Haiku's
 readability judged as good as Opus's and the check shown to reject planted bad names. Passing the judge proves behaviour, not
 readability, so it doesn't count.
 
@@ -233,7 +235,7 @@ writes, such as an image matcher, a replay comparison or a coverage figure:
 
 | Risk | Defence |
 |------|---------|
-| Agent edits the tests or the judge | Sandbox files are read-only, hashed before and after. Any change = TAMPER, function fails. |
+| Agent edits the checks or the judge | Sandbox files are read-only, hashed before and after. Any change = TAMPER, function fails. |
 | Agent claims success | Its words are ignored. Only the official check, re-run by the orchestrator, decides. |
 | Overfitting visible tests | 48 hidden vectors with different seeds. |
 | Inline asm, emulating the original bytes, hard-coded tables, globals, extra headers | `lint.py` rules R1-R10, checked before compiling. Reading any instruction address fails at runtime. |
@@ -264,7 +266,7 @@ exist; expected results always come from the original code, so a promoted genera
 TcPrepare (locked) also rejects any vector that patches memory outside `[RAM_LO, RAM_HI)`, the C runner's guest
 memory: such an input would let the original read where every C version must fault.
 
-## Test rules
+## Proof rules
 
 The user's rules (2026-11-01), for DP and every port. Proof and survey: `docs/proofs/test-rules.md`.
 
@@ -273,17 +275,19 @@ The user's rules (2026-11-01), for DP and every port. Proof and survey: `docs/pr
    in `tests/goldens_provenance.json`; `port/tools/provenance.py`). `port/tools/regress.py --accept-*` labels what it refreshes
    `native-baseline`: it catches a change and **supports no fidelity claim**, however the picture looks. Over original evidence it
    fails. So never say a game matches the original on a native baseline's pass. List them with `tools/golden_survey.py`.
-2. **A bug fix's check must fail on the unfixed build.** One that passes there didn't reproduce the bug. Run
-   `py -3.12 tools/fails_before.py prove -- CMD`, and put the trailer it prints in the commit message. A port's check adds
-   `--unfixed-cmd`. If no check can reproduce the bug, write `Fails-before: n/a <why>`. `tests/test_test_rules.py` catches a
-   subject that says it fixes something and has no trailer; a fix worded otherwise still owes one. A commit that repairs a landing doesn't.
+2. **A merge to master passes `py -3.12 tools/merge_check.py` on the merged tree** (the user, 2026-11-25: no test cases; this
+   replaces running the suite). It refuses what the suite used to catch: files over the cap, game material in `port/`, kit
+   drift, an Xbox 360 hardware model, machine paths, a kill by image name, an unlisted tool, a missing `ASan:` line (3).
+   Known hits go in `tools/merge_allow.txt` with a reason, and it may only shrink. The 17 kept oracle files in `tests/` run
+   too, on laptop2, until the user says whether they stay. Translated code is proven by the judge, which checks itself
+   first (`core/judge_selfcheck.py`), and a port change by one replay against the live build. No new tests, and no
+   `Fails-before:` trailer (that went with the test-first rule, 2026-11-25).
 3. **A kit change to host C lands with an AddressSanitizer result** (the user, 2026-11-09: "Yes, every landing"). A landing that
    changes `port/runtime`, `pvr`, `sdk`, `base` or `saturn` C gets one ASan build per console it touches (`build.py --asan`;
    Saturn `DP_ASAN=1`), run on MAGNUS or laptop2. Each build first reports the planted overflow (`DP_ASAN_PLANT=1`), then
    one short replay of each of that console's core games runs with no ASan error (Dreamcast: Toy Commander, Power Stone 2,
    Spawn; Saturn: Robo Pit). `py -3.12 tools/asan_landing.py trailer --console C RESULTS` turns the runs into the line for
-   the landing's last commit, `ASan: C tree T: plant caught; ...`, and refuses a missing plant, an error or a missing game.
-   `tests/test_asan_landing.py` fails on a kit host-C commit since the rule that no line covers. `ASan: n/a <why>` is for a
+   the landing's last commit, `ASan: C tree T: plant caught; ...`, and refuses a missing plant, an error or a missing game. `ASan: n/a <why>` is for a
    change ASan can't see. A core game whose kit line is on another contract runs on its kit line's merge of the landing
    instead (`trailer --game G --on REV`; the user, 2026-11-10: "Count kit-line merge runs"). That line goes on a later
    commit and holds for every commit the merge contains. The first runs and their runner: `docs/proofs/asan/`.
@@ -291,7 +295,7 @@ The user's rules (2026-11-01), for DP and every port. Proof and survey: `docs/pr
 ## Changing the checker
 
 Any change to the judge (`core/check.py`, `core/lint.py`, `targets/*/runtime/`, `targets/*/ghidra_scripts/`, the
-input template) must never weaken it: it lands only with tests, 0 lost mutant kills (`tools/mutation_check.py`) and
+input template) must never weaken it: it lands only with 0 lost mutant kills (`tools/mutation_check.py`) and
 other games' verdicts unchanged unless explained. Run the regression gate in docs/TOOLS.md ("the gate for every
 checker change") before any restart. A script change moves the oracle stamp of every harness; re-prepare only the
 functions it can alter (`tools/selective_restamp.py --change <name>`).

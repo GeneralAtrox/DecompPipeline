@@ -8,7 +8,8 @@ code run by xemu (targets/dreamcast_sh4/xemu, the same runtime, vectors and repo
 oracle". Only the vectors where xemu's zero run equals expected.txt (there xemu is the oracle) and where the
 original's junk run finishes without a fault (the oracle drops a faulting vector) are judged; the others are counted
 and left to today's pass. A function needs both passes. The junk oracle depends on the harness, the binary and xemu,
-never on the C: it is made once per harness and kept under build/junk_ram/ (a mutant or a rejudge reuses it).
+never on the C: it is made once per harness and kept under the workspace's build/junk_ram/ (cache_dir: a mutant, a
+rejudge or the next tools/translate_backlog report reuses it, though a report builds in a folder of its own).
 
 config "strict_judge": {"junk_ram": "report"}: the junk pass's differences go to the check result's "strict_report"
 ("junk_ram (report only): ..."), and the verdict is today's. "enforce" (the default) fails the verdict.
@@ -88,11 +89,27 @@ def _put(path, data):
         tmp.unlink(missing_ok=True)
 
 
+def cache_dir():
+    """The workspace's build/junk_ram: the junk image, xemu's runner and the junk oracles, each content-keyed and put
+    whole (_put, a temporary folder then a rename), so a report's own build folder (tools/translate_backlog sets
+    paths.BUILD) shares them instead of making all three again every run."""
+    from . import paths
+    return paths.ROOT / "build" / "junk_ram"
+
+
 def image_file(cfg, seed=SEED):
+    """_image_file, held per run while the binary's size and mtime stay (core/run_consts, "judge_run_consts")."""
+    from . import paths, run_consts
+    st = cfg["binary_path"].stat()
+    return run_consts.held("junk_image", (str(cfg["binary_path"]), st.st_size, st.st_mtime_ns, seed, str(cache_dir())),
+                           lambda: _image_file(cfg, seed), valid=lambda p: p.is_file())
+
+
+def _image_file(cfg, seed=SEED):
     """build/junk_ram/image_KEY.bin: the junk image of the workspace's binary, made once per binary and seed."""
     from . import paths
     image = cfg["binary_path"].read_bytes()
-    p = paths.BUILD / "junk_ram" / f"image_{_sha(image + f' seed {seed}'.encode())[:16]}.bin"
+    p = cache_dir() / f"image_{_sha(image + f' seed {seed}'.encode())[:16]}.bin"
     if not p.is_file():
         _put(p, junk_image(image, seed))
     return p
@@ -159,6 +176,13 @@ def _cl(cfg):
 
 
 def xemu_runner(cfg):
+    """_xemu_runner, held per run while its runner is there (core/run_consts, "judge_run_consts")."""
+    from . import paths, run_consts
+    return run_consts.held("xemu_runner", (str(cache_dir()), str(paths.RUNTIME), str(paths.MSVC_ENV)),
+                           lambda: _xemu_runner(cfg), valid=lambda r: r[0].is_file())
+
+
+def _xemu_runner(cfg):
     """(build/junk_ram/xemu_KEY/runner.exe, KEY): built once per content (the compiler, its INCLUDE, the flags,
     every runtime and xemu file)."""
     from . import paths
@@ -171,7 +195,7 @@ def xemu_runner(cfg):
         if f.is_file():
             h.update(f.name.encode() + b"\0" + f.read_bytes() + b"\0")
     key = h.hexdigest()[:16]
-    d = paths.BUILD / "junk_ram" / f"xemu_{key}"
+    d = cache_dir() / f"xemu_{key}"
     exe = d / "runner.exe"
     with _key_lock(str(d)):
         if not exe.is_file():
@@ -234,18 +258,21 @@ def oracle(cfg, addr, harness, meta, image, vecs, expected, frame_lo, strict):
     with _key_lock(key):
         if key in _ORACLES:
             return _ORACLES[key]
-        d = paths.BUILD / "junk_ram" / "oracle" / f"{addr}_{key}"
+        d = cache_dir() / "oracle" / f"{addr}_{key}"
         if not (d / "junk.txt").is_file() or not (d / "zero.txt").is_file():
             tmp = d.with_name(f"{d.name}.tmp{os.getpid()}_{threading.get_ident()}")
             shutil.rmtree(tmp, ignore_errors=True)
             tmp.mkdir(parents=True)
             (tmp / "fn.txt").write_text(fn, encoding="utf-8")
-            env = dict(os.environ, XEMU_FN=str(tmp / "fn.txt"), XEMU_MODEL="")
+            env = paths.runner_env(cfg, dict(os.environ, XEMU_FN=str(tmp / "fn.txt"), XEMU_MODEL=""))
             for tag, binary in (("zero", cfg["binary_path"]), ("junk", jimg)):
                 out = tmp / f"{tag}.txt"
                 cmd = [str(exe), str(binary), str(paths.CODE_RANGES), str(table), str(harness / "vectors.txt"),
                        "all", str(out)]
-                check.run_runner(cmd, cfg["check_timeout_s"], out, check.output_cap(harness), env=env)
+                rc, log, _ = check.run_runner(cmd, cfg["check_timeout_s"], out, check.output_cap(harness), env=env)
+                if rc == paths.LIST_RESET_RC:  # the runner's reset check (tc_reset.h) failed: no oracle from it
+                    shutil.rmtree(tmp, ignore_errors=True)
+                    raise RuntimeError(f"xemu runner: {log.strip()[-300:]}")
                 if not out.is_file():
                     out.write_text("", encoding="utf-8")
             try:
@@ -304,17 +331,20 @@ def vectors_after(text, vid):
     return "".join(lines[:starts[0]] + lines[after:])
 
 
-def c_run(cfg, jcmd, jout, harness, order, unfit_):
+def c_run(cfg, jcmd, jout, harness, order, unfit_, two=None, vectors=None):
     """The C's junk run: (results, hung, run error or None). A hang on a vector the oracle cannot judge (the original
     ran away there too, V8 8c070cc0) would leave every vector after it unjudged, so those run again. A hang on a fit
     vector ends it: that vector fails (verdicts). The last run allowed stays the stop: the vectors after it never ran,
-    so they are left unjudged, not failed for having no result."""
-    from . import check
+    so they are left unjudged, not failed for having no result. two: the normal pass's runner start (core/onestart).
+    vectors: the vectors file in jcmd (core/junk_fit's vectors_fit.txt), else the harness's."""
+    from . import check, paths
     from .compare import parse_results
-    vectors = harness / "vectors.txt"
+    vectors = vectors or harness / "vectors.txt"
     cjunk, hung, cmd, error = {}, set(), list(jcmd), None
     for n in range(RERUNS + 1):
-        rc, log, reason = check.run_runner(cmd, cfg["check_timeout_s"], jout, max(OUTPUT_CAP, check.output_cap(harness)))
+        cap = max(OUTPUT_CAP, check.output_cap(harness))
+        rc, log, reason = (two.second(cap) if two and not n else  # the first run in the normal pass's start
+                           check.run_runner(cmd, cfg["check_timeout_s"], jout, cap, env=paths.runner_env(cfg)))
         cjunk.update({v: r for v, r in parse_results(jout).items() if r.get("done")})
         if reason or rc:
             error = reason or f"exit {rc}: {log.strip()[-200:]}"
@@ -328,22 +358,26 @@ def c_run(cfg, jcmd, jout, harness, order, unfit_):
     return cjunk, hung, error
 
 
-def judge(cfg, jmode, addr, meta, harness, cmd, out, vecs, exp, image, sets, frame_lo, strict, result):
+def judge(cfg, jmode, addr, meta, harness, cmd, out, vecs, exp, image, sets, frame_lo, strict, result, two=None):
     """The second pass of check.run_check (the module's doc), into result: "junk_ram" {mode, vectors judged,
     failing, failing ids, skipped}; enforce: the failures count in "failing" and "first_diffs"; report: they go to
     "strict_report"."""
-    from . import check, strict_judge
+    from . import check, junk_fit, paths, strict_judge
     t0 = time.monotonic()
     ojunk, unfit_ = oracle(cfg, addr, harness, meta, image, vecs, exp, frame_lo, strict)
     jout = out.with_name("actual_junk.txt")
     jcmd = [cmd[0], str(image_file(cfg)), *cmd[2:-1], str(jout)]
-    cjunk, hung, error = c_run(cfg, jcmd, jout, harness, list(vecs), unfit_)
-    jr = {"mode": jmode, "vectors": 0, "failing": 0, "failing_ids": [], "skipped": {}}
+    jcmd, order, drop, vfile, two = junk_fit.plan(cfg, jcmd, jout, harness, list(vecs), unfit_, two)  # fit only
+    cjunk, hung, error = c_run(cfg, jcmd, jout, harness, order, unfit_, two, vfile) if order else ({}, set(), None)
+    jr = {"mode": jmode, "vectors": 0, "failing": 0, "failing_ids": [], "skipped": {},
+          **({"not_run": len(drop)} if drop else {})}  # core/junk_fit: unfit vectors the C did not run
     if error:
         jr["run_error"] = error
+        if error.startswith(f"exit {paths.LIST_RESET_RC}:"):  # the runner's reset check (tc_reset.h): no verdict
+            result["run_error"] = f"runner (junk run) {error}"
     for s in sets:
         ids = [i for i, v in vecs.items() if v["set"] == s]
-        fails, judged, skipped = verdicts(meta, image, vecs, ids, ojunk, cjunk, unfit_, frame_lo, strict, hung)
+        fails, judged, skipped = verdicts(meta, image, vecs, ids, ojunk, cjunk, unfit_, frame_lo, strict, hung | drop)
         jr["vectors"] += judged
         for k, n in skipped.items():
             jr["skipped"][k] = jr["skipped"].get(k, 0) + n

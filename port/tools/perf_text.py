@@ -101,7 +101,8 @@ def render(rep):
                  + (f" of {ms['mhz'][1]} MHz" if ms.get("mhz") else "") + ". Compare runs only where these match.")
     if meta.get("scenario"):
         L.append(f"Scenario: **{meta['scenario']}**" + (f" ({meta['scenario_shows']})" if meta.get("scenario_shows") else "") + ".")
-    L.append(f"Bar: 99% of frames made within {rep['bar_ms']:.2f} ms and at most 1 late frame in 1,000.")
+    L.append(f"Bar (60 fps, 2026-11-24): 99% of frames made within 16.67 ms and at most 1 late frame in 1,000 slots of 60. "
+             f"Costs are split at {rep['bar_ms']:.2f} ms, the 144 fps aim.")
     if meta["machine"].upper() != meta.get("verdict_machine", "").upper():
         L.append(f"**These numbers rank costs and compare builds. The verdict comes only from {meta.get('verdict_machine') or 'the target laptop'}.**")
     if meta.get("plant_us"):

@@ -266,7 +266,7 @@ final class TcStrict {
 
     // After setEntry: null with every flag off, and outside replay().
     static TcStrict of(TcOracle o, EmulatorHelper emu) {
-        if (o.facts.strict == 0 || !replaying) return null;
+        TcDecode.on(emu); TcCtxCap.on(emu, o.fn.getEntryPoint()); if (o.facts.strict == 0 || !replaying) return null;  // TcCtxCap: off unless switched
         TcStrict s = new TcStrict(o, o.facts.strict, o.workRuns);
         if ((s.flags & SNAPS) != 0) {
             s.stored = new Stored(o.fn.getEntryPoint().getAddressSpace());

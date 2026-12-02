@@ -1,0 +1,1657 @@
+{
+ "run": "SJOYCEVirtex24-20261128-230822-s8",
+ "host": "SJOYCEVirtex24",
+ "workspace": "D:\\Projects\\Phangrade\\Integrations\\DreamCast\\TechRomancer\\decomp",
+ "target": "dreamcast_sh4",
+ "functions": 60,
+ "slots": 8,
+ "jobs": 8,
+ "kill_s": 300,
+ "sample_ms": 10,
+ "per_min": 40.11,
+ "setup_s": 1.0,
+ "exit": {
+  "prepare": 1,
+  "judge": 0
+ },
+ "prepare": {
+  "wall_s": 75.8,
+  "states": {
+   "prepared": 7,
+   "error": 53
+  },
+  "cpu_pct": 82.3,
+  "busy_share": {
+   "1": 0.814,
+   "2": 0.643,
+   "3": 0.816,
+   "4": 0.548,
+   "5": 0.637,
+   "6": 0.873,
+   "7": 0.964,
+   "8": 0.677
+  },
+  "phases_sum": {
+   "jvm": 48.0,
+   "startup": 43.9,
+   "open": 210.2,
+   "project": 69.3,
+   "program": 150.3,
+   "script": 119.0,
+   "exit": 0.0,
+   "post": 1.2,
+   "total": 452.3
+  },
+  "passes_sum": {
+   "set-up (decompile, prototypes, callees)": 76.87,
+   "vectors": 27.52,
+   "bound": 7.15,
+   "outside TcPrepare.run (script load)": 6.12,
+   "reach": 1.12,
+   "write harness": 0.12
+  },
+  "kinds_sum": {
+   "script code": 90.06,
+   "emulation": 17.3,
+   "decompile": 7.93,
+   "emulator access": 1.83,
+   "emulator construction": 1.49,
+   "write files": 0.12,
+   "block model": 0.12,
+   "emulator dispose": 0.05
+  },
+  "runs_sum": 2639,
+  "steps_sum": 302786,
+  "server_starts": 8,
+  "slowest": [
+   {
+    "addr": "8c04522c",
+    "state": "prepared",
+    "slot": 7,
+    "total_s": 73.031,
+    "phases": {
+     "jvm": 6.031,
+     "startup": 5.516,
+     "open": 30.0,
+     "project": 8.141,
+     "program": 21.859,
+     "script": 31.344,
+     "exit": 0.015,
+     "post": 0.125,
+     "total": 73.031
+    },
+    "steps": 40931,
+    "runs": 804,
+    "samples": 2725,
+    "ms": 10,
+    "passes": {
+     "set-up (decompile, prototypes, callees)": 26.13,
+     "vectors": 2.15,
+     "outside TcPrepare.run (script load)": 1.06,
+     "reach": 1.05,
+     "bound": 0.94,
+     "write harness": 0.01
+    },
+    "kinds": {
+     "script code": 26.64,
+     "decompile": 2.32,
+     "emulation": 1.98,
+     "emulator construction": 0.18,
+     "emulator access": 0.15,
+     "block model": 0.03,
+     "emulator dispose": 0.02,
+     "write files": 0.01
+    },
+    "judge": {
+     "verdict": "PASS",
+     "translate_s": 0.781,
+     "judge_s": 10.14,
+     "compile_s": 0.657,
+     "runner_s": 6.434,
+     "check_s": 10.129,
+     "rest_s": 3.049
+    }
+   },
+   {
+    "addr": "8c044f72",
+    "state": "prepared",
+    "slot": 6,
+    "total_s": 66.14,
+    "phases": {
+     "jvm": 6.125,
+     "startup": 5.453,
+     "open": 31.984,
+     "project": 10.984,
+     "program": 21.0,
+     "script": 22.469,
+     "exit": 0.015,
+     "post": 0.094,
+     "total": 66.14
+    },
+    "steps": 384,
+    "runs": 192,
+    "samples": 1958,
+    "ms": 10,
+    "passes": {
+     "set-up (decompile, prototypes, callees)": 20.53,
+     "vectors": 1.08,
+     "outside TcPrepare.run (script load)": 0.83,
+     "write harness": 0.02,
+     "reach": 0.01
+    },
+    "kinds": {
+     "script code": 21.33,
+     "decompile": 0.71,
+     "emulation": 0.15,
+     "emulator construction": 0.13,
+     "emulator access": 0.08,
+     "block model": 0.05,
+     "write files": 0.02
+    },
+    "judge": {
+     "verdict": "PASS",
+     "translate_s": 0.563,
+     "judge_s": 10.0,
+     "compile_s": 0.579,
+     "runner_s": 6.069,
+     "check_s": 9.983,
+     "rest_s": 3.352
+    }
+   },
+   {
+    "addr": "8c016f84",
+    "state": "prepared",
+    "slot": 3,
+    "total_s": 61.828,
+    "phases": {
+     "jvm": 6.109,
+     "startup": 5.485,
+     "open": 30.812,
+     "project": 10.219,
+     "program": 20.593,
+     "script": 19.297,
+     "exit": 0.016,
+     "post": 0.109,
+     "total": 61.828
+    },
+    "steps": 26603,
+    "runs": 291,
+    "samples": 1661,
+    "ms": 10,
+    "passes": {
+     "set-up (decompile, prototypes, callees)": 13.76,
+     "vectors": 4.62,
+     "outside TcPrepare.run (script load)": 0.89,
+     "write harness": 0.01,
+     "reach": 0.01
+    },
+    "kinds": {
+     "script code": 15.37,
+     "decompile": 1.75,
+     "emulation": 1.58,
+     "emulator access": 0.34,
+     "emulator construction": 0.22,
+     "block model": 0.01,
+     "emulator dispose": 0.01,
+     "write files": 0.01
+    },
+    "judge": {
+     "verdict": "PASS",
+     "translate_s": 0.641,
+     "judge_s": 10.05,
+     "compile_s": 0.616,
+     "runner_s": 6.117,
+     "check_s": 10.03,
+     "rest_s": 3.317
+    }
+   },
+   {
+    "addr": "8c013efc",
+    "state": "prepared",
+    "slot": 1,
+    "total_s": 61.703,
+    "phases": {
+     "jvm": 5.625,
+     "startup": 5.531,
+     "open": 29.078,
+     "project": 7.063,
+     "program": 22.015,
+     "script": 21.266,
+     "exit": 0.016,
+     "post": 0.187,
+     "total": 61.703
+    },
+    "steps": 172953,
+    "runs": 393,
+    "samples": 1818,
+    "ms": 10,
+    "passes": {
+     "set-up (decompile, prototypes, callees)": 8.09,
+     "vectors": 8.08,
+     "bound": 4.28,
+     "outside TcPrepare.run (script load)": 0.75,
+     "write harness": 0.04,
+     "reach": 0.02
+    },
+    "kinds": {
+     "script code": 12.32,
+     "emulation": 6.94,
+     "decompile": 1.22,
+     "emulator access": 0.57,
+     "emulator construction": 0.19,
+     "write files": 0.04
+    },
+    "judge": {
+     "verdict": "PASS",
+     "translate_s": 1.985,
+     "judge_s": 9.14,
+     "compile_s": 0.769,
+     "runner_s": 5.702,
+     "check_s": 9.136,
+     "rest_s": 2.669
+    }
+   },
+   {
+    "addr": "8c04a4cc",
+    "state": "prepared",
+    "slot": 8,
+    "total_s": 51.312,
+    "phases": {
+     "jvm": 6.062,
+     "startup": 5.5,
+     "open": 29.25,
+     "project": 8.703,
+     "program": 20.547,
+     "script": 10.36,
+     "exit": 0.015,
+     "post": 0.125,
+     "total": 51.312
+    },
+    "steps": 22140,
+    "runs": 318,
+    "samples": 877,
+    "ms": 10,
+    "passes": {
+     "vectors": 4.89,
+     "set-up (decompile, prototypes, callees)": 4.56,
+     "outside TcPrepare.run (script load)": 0.87,
+     "write harness": 0.02,
+     "reach": 0.01
+    },
+    "kinds": {
+     "script code": 6.98,
+     "emulation": 2.14,
+     "decompile": 0.73,
+     "emulator access": 0.27,
+     "emulator construction": 0.2,
+     "write files": 0.02,
+     "block model": 0.01
+    },
+    "judge": {
+     "verdict": "PASS",
+     "translate_s": 0.594,
+     "judge_s": 10.0,
+     "compile_s": 0.566,
+     "runner_s": 5.986,
+     "check_s": 9.978,
+     "rest_s": 3.448
+    }
+   }
+  ]
+ },
+ "judge": {
+  "wall_s": 14.0,
+  "cpu_pct": 59.8,
+  "runner_split_n": 7,
+  "median": {
+   "translate_s": 0.641,
+   "compile_s": 0.615,
+   "runner_s": 6.069,
+   "rest_s": 3.317,
+   "judge_s": 10.0
+  },
+  "runner_split_median": {
+   "new_exe_start": 0.0268,
+   "start": 0.0143,
+   "init": 0.0389,
+   "resets": 0.4439,
+   "parse": 0.0144,
+   "function": 0.0067,
+   "whole": 0.5065,
+   "vectors": 96
+  },
+  "runner_split": [
+   {
+    "addr": "8c013efc",
+    "new_exe_start": 0.0269,
+    "start": 0.0141,
+    "init": 0.038,
+    "resets": 0.4707,
+    "parse": 0.0221,
+    "function": 0.0233,
+    "whole": 0.5682,
+    "vectors": 105
+   },
+   {
+    "addr": "8c014406",
+    "new_exe_start": 0.0264,
+    "start": 0.0147,
+    "init": 0.0373,
+    "resets": 0.4558,
+    "parse": -0.0018,
+    "function": 0.0005,
+    "whole": 0.5065,
+    "vectors": 97
+   },
+   {
+    "addr": "8c016f84",
+    "new_exe_start": 0.0268,
+    "start": 0.0143,
+    "init": 0.0397,
+    "resets": 0.4439,
+    "parse": -0.0008,
+    "function": 0.023,
+    "whole": 0.52,
+    "vectors": 96
+   },
+   {
+    "addr": "8c039f5a",
+    "new_exe_start": 0.0266,
+    "start": 0.0136,
+    "init": 0.0399,
+    "resets": 0.4332,
+    "parse": 0.0097,
+    "function": 0.0067,
+    "whole": 0.5031,
+    "vectors": 96
+   },
+   {
+    "addr": "8c044f72",
+    "new_exe_start": 0.0244,
+    "start": 0.0146,
+    "init": 0.0369,
+    "resets": 0.4314,
+    "parse": 0.0144,
+    "function": -0.0007,
+    "whole": 0.4966,
+    "vectors": 96
+   },
+   {
+    "addr": "8c04522c",
+    "new_exe_start": 0.0276,
+    "start": 0.0143,
+    "init": 0.0409,
+    "resets": 0.4907,
+    "parse": 0.0163,
+    "function": 0.0131,
+    "whole": 0.5753,
+    "vectors": 109
+   },
+   {
+    "addr": "8c04a4cc",
+    "new_exe_start": 0.0268,
+    "start": 0.0139,
+    "init": 0.0389,
+    "resets": 0.4328,
+    "parse": 0.0177,
+    "function": 0.0012,
+    "whole": 0.5045,
+    "vectors": 96
+   }
+  ]
+ },
+ "bytes": {
+  "harness": 8009344,
+  "judge_scratch": 26475725,
+  "ghidra_copies": 447538905
+ },
+ "cpu_measured": true,
+ "per_function": [
+  {
+   "addr": "8c013efc",
+   "state": "prepared",
+   "slot": 1,
+   "total_s": 61.703,
+   "phases": {
+    "jvm": 5.625,
+    "startup": 5.531,
+    "open": 29.078,
+    "project": 7.063,
+    "program": 22.015,
+    "script": 21.266,
+    "exit": 0.016,
+    "post": 0.187,
+    "total": 61.703
+   },
+   "steps": 172953,
+   "runs": 393,
+   "samples": 1818,
+   "ms": 10,
+   "passes": {
+    "set-up (decompile, prototypes, callees)": 8.09,
+    "vectors": 8.08,
+    "bound": 4.28,
+    "outside TcPrepare.run (script load)": 0.75,
+    "write harness": 0.04,
+    "reach": 0.02
+   },
+   "kinds": {
+    "script code": 12.32,
+    "emulation": 6.94,
+    "decompile": 1.22,
+    "emulator access": 0.57,
+    "emulator construction": 0.19,
+    "write files": 0.04
+   },
+   "judge": {
+    "verdict": "PASS",
+    "translate_s": 1.985,
+    "judge_s": 9.14,
+    "compile_s": 0.769,
+    "runner_s": 5.702,
+    "check_s": 9.136,
+    "rest_s": 2.669
+   }
+  },
+  {
+   "addr": "8c014406",
+   "state": "prepared",
+   "slot": 2,
+   "total_s": 48.718,
+   "phases": {
+    "jvm": 6.046,
+    "startup": 5.438,
+    "open": 29.016,
+    "project": 7.156,
+    "program": 21.86,
+    "script": 8.062,
+    "exit": 0.016,
+    "post": 0.14,
+    "total": 48.718
+   },
+   "steps": 36019,
+   "runs": 385,
+   "samples": 672,
+   "ms": 10,
+   "passes": {
+    "vectors": 3.9,
+    "bound": 1.93,
+    "set-up (decompile, prototypes, callees)": 1.3,
+    "outside TcPrepare.run (script load)": 0.9,
+    "write harness": 0.02,
+    "reach": 0.01
+   },
+   "kinds": {
+    "emulation": 3.5,
+    "script code": 3.47,
+    "decompile": 0.54,
+    "emulator construction": 0.29,
+    "emulator access": 0.22,
+    "write files": 0.02,
+    "block model": 0.01,
+    "emulator dispose": 0.01
+   },
+   "judge": {
+    "verdict": "PASS",
+    "translate_s": 0.719,
+    "judge_s": 10.0,
+    "compile_s": 0.615,
+    "runner_s": 6.107,
+    "check_s": 9.984,
+    "rest_s": 3.278
+   }
+  },
+  {
+   "addr": "8c016f84",
+   "state": "prepared",
+   "slot": 3,
+   "total_s": 61.828,
+   "phases": {
+    "jvm": 6.109,
+    "startup": 5.485,
+    "open": 30.812,
+    "project": 10.219,
+    "program": 20.593,
+    "script": 19.297,
+    "exit": 0.016,
+    "post": 0.109,
+    "total": 61.828
+   },
+   "steps": 26603,
+   "runs": 291,
+   "samples": 1661,
+   "ms": 10,
+   "passes": {
+    "set-up (decompile, prototypes, callees)": 13.76,
+    "vectors": 4.62,
+    "outside TcPrepare.run (script load)": 0.89,
+    "write harness": 0.01,
+    "reach": 0.01
+   },
+   "kinds": {
+    "script code": 15.37,
+    "decompile": 1.75,
+    "emulation": 1.58,
+    "emulator access": 0.34,
+    "emulator construction": 0.22,
+    "block model": 0.01,
+    "emulator dispose": 0.01,
+    "write files": 0.01
+   },
+   "judge": {
+    "verdict": "PASS",
+    "translate_s": 0.641,
+    "judge_s": 10.05,
+    "compile_s": 0.616,
+    "runner_s": 6.117,
+    "check_s": 10.03,
+    "rest_s": 3.317
+   }
+  },
+  {
+   "addr": "8c01e132",
+   "state": "error",
+   "slot": 4,
+   "total_s": 41.515,
+   "phases": {
+    "jvm": 6.14,
+    "startup": 5.5,
+    "project": 9.422,
+    "total": 41.515
+   },
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c039f5a",
+   "state": "prepared",
+   "slot": 5,
+   "total_s": 48.235,
+   "phases": {
+    "jvm": 6.032,
+    "startup": 5.547,
+    "open": 29.968,
+    "project": 7.593,
+    "program": 22.375,
+    "script": 6.125,
+    "exit": 0.016,
+    "post": 0.547,
+    "total": 48.235
+   },
+   "steps": 3756,
+   "runs": 256,
+   "samples": 510,
+   "ms": 10,
+   "passes": {
+    "vectors": 2.8,
+    "set-up (decompile, prototypes, callees)": 2.5,
+    "outside TcPrepare.run (script load)": 0.82,
+    "reach": 0.01
+   },
+   "kinds": {
+    "script code": 3.95,
+    "emulation": 1.01,
+    "decompile": 0.66,
+    "emulator construction": 0.28,
+    "emulator access": 0.2,
+    "block model": 0.01,
+    "emulator dispose": 0.01
+   },
+   "judge": {
+    "verdict": "PASS",
+    "translate_s": 0.594,
+    "judge_s": 10.05,
+    "compile_s": 0.576,
+    "runner_s": 6.064,
+    "check_s": 9.992,
+    "rest_s": 3.41
+   }
+  },
+  {
+   "addr": "8c044f72",
+   "state": "prepared",
+   "slot": 6,
+   "total_s": 66.14,
+   "phases": {
+    "jvm": 6.125,
+    "startup": 5.453,
+    "open": 31.984,
+    "project": 10.984,
+    "program": 21.0,
+    "script": 22.469,
+    "exit": 0.015,
+    "post": 0.094,
+    "total": 66.14
+   },
+   "steps": 384,
+   "runs": 192,
+   "samples": 1958,
+   "ms": 10,
+   "passes": {
+    "set-up (decompile, prototypes, callees)": 20.53,
+    "vectors": 1.08,
+    "outside TcPrepare.run (script load)": 0.83,
+    "write harness": 0.02,
+    "reach": 0.01
+   },
+   "kinds": {
+    "script code": 21.33,
+    "decompile": 0.71,
+    "emulation": 0.15,
+    "emulator construction": 0.13,
+    "emulator access": 0.08,
+    "block model": 0.05,
+    "write files": 0.02
+   },
+   "judge": {
+    "verdict": "PASS",
+    "translate_s": 0.563,
+    "judge_s": 10.0,
+    "compile_s": 0.579,
+    "runner_s": 6.069,
+    "check_s": 9.983,
+    "rest_s": 3.352
+   }
+  },
+  {
+   "addr": "8c04522c",
+   "state": "prepared",
+   "slot": 7,
+   "total_s": 73.031,
+   "phases": {
+    "jvm": 6.031,
+    "startup": 5.516,
+    "open": 30.0,
+    "project": 8.141,
+    "program": 21.859,
+    "script": 31.344,
+    "exit": 0.015,
+    "post": 0.125,
+    "total": 73.031
+   },
+   "steps": 40931,
+   "runs": 804,
+   "samples": 2725,
+   "ms": 10,
+   "passes": {
+    "set-up (decompile, prototypes, callees)": 26.13,
+    "vectors": 2.15,
+    "outside TcPrepare.run (script load)": 1.06,
+    "reach": 1.05,
+    "bound": 0.94,
+    "write harness": 0.01
+   },
+   "kinds": {
+    "script code": 26.64,
+    "decompile": 2.32,
+    "emulation": 1.98,
+    "emulator construction": 0.18,
+    "emulator access": 0.15,
+    "block model": 0.03,
+    "emulator dispose": 0.02,
+    "write files": 0.01
+   },
+   "judge": {
+    "verdict": "PASS",
+    "translate_s": 0.781,
+    "judge_s": 10.14,
+    "compile_s": 0.657,
+    "runner_s": 6.434,
+    "check_s": 10.129,
+    "rest_s": 3.049
+   }
+  },
+  {
+   "addr": "8c04a4cc",
+   "state": "prepared",
+   "slot": 8,
+   "total_s": 51.312,
+   "phases": {
+    "jvm": 6.062,
+    "startup": 5.5,
+    "open": 29.25,
+    "project": 8.703,
+    "program": 20.547,
+    "script": 10.36,
+    "exit": 0.015,
+    "post": 0.125,
+    "total": 51.312
+   },
+   "steps": 22140,
+   "runs": 318,
+   "samples": 877,
+   "ms": 10,
+   "passes": {
+    "vectors": 4.89,
+    "set-up (decompile, prototypes, callees)": 4.56,
+    "outside TcPrepare.run (script load)": 0.87,
+    "write harness": 0.02,
+    "reach": 0.01
+   },
+   "kinds": {
+    "script code": 6.98,
+    "emulation": 2.14,
+    "decompile": 0.73,
+    "emulator access": 0.27,
+    "emulator construction": 0.2,
+    "write files": 0.02,
+    "block model": 0.01
+   },
+   "judge": {
+    "verdict": "PASS",
+    "translate_s": 0.594,
+    "judge_s": 10.0,
+    "compile_s": 0.566,
+    "runner_s": 5.986,
+    "check_s": 9.978,
+    "rest_s": 3.448
+   }
+  },
+  {
+   "addr": "8c04ca4c",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c04ca8c",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c05316c",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c055ccc",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c0723d4",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c0727ca",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c074e2c",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c09a27a",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c0a5854",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c0d713a",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c0e5770",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c0edf52",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c0f4be0",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c0f4e0c",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c0f8400",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c0fa2d8",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c104004",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c108868",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c1089fe",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c113394",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c115796",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c115e18",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c120fa0",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c13a650",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c13d318",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c143a82",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c1454ac",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c217044",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c217094",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c218820",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c2193b6",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c21ada0",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c21b486",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c21dbe2",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c220a3c",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c2233de",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c224244",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c22755a",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c2347c0",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c2429d8",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c243ccc",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c246776",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c246b3a",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c24cd02",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c2523e0",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c2568a8",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c258718",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c2670a4",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c26f53c",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c2782a0",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c27ff34",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  },
+  {
+   "addr": "8c290b9c",
+   "state": "error",
+   "slot": null,
+   "total_s": null,
+   "phases": {},
+   "steps": null,
+   "runs": null,
+   "judge": {
+    "verdict": null,
+    "translate_s": null,
+    "judge_s": null,
+    "compile_s": null,
+    "runner_s": null,
+    "check_s": null
+   }
+  }
+ ],
+ "guards": {
+  "harness_vs_project": {
+   "compared": 7,
+   "stamp_equal": 7,
+   "vectors.txt": 7,
+   "expected.txt": 7,
+   "oracle_summary.json": 7,
+   "meta.json": 7,
+   "differ": []
+  },
+  "changed_outside_n": 0,
+  "changed_outside": [],
+  "watched": "D:\\Projects\\Phangrade\\Integrations\\DreamCast\\TechRomancer"
+ }
+}

@@ -23,6 +23,12 @@ import java.util.function.ToIntFunction;
 
 public abstract class TcBase extends GhidraScript {
     static final long RAM_LO = 0x8c010000L, RAM_HI = 0x8d000000L;
+    // Main RAM from its first byte: the system area below the image (0x8c000000..0x8c00ffff: the BIOS's syscall vectors
+    // at 8c0000b0..8c0000e0, the console's stack under 8c00f400) is memory a run may read (0 unless written) and write,
+    // logged like any other (TcExit, TcLoads.storeOutside, TcOracle's read check; tc_rt.c check, rd_mem.c). Inputs stay
+    // in [RAM_LO, RAM_HI). PenPen's start-up 8c0100a0 fills 8c00c000..8c00f400 and its BIOS wrappers read 8c0000bc:
+    // every vector of theirs was invalid while the window began at RAM_LO.
+    static final long MEM_LO = 0x8c000000L;
     static final long SCR = 0x8cc00000L, SCR_SIZE = 0x1000L;
     static final long SP = 0x8cffe000L, SENTINEL = 0x8cfff000L;
     static final long STACK_LO = 0x8cff0000L;
@@ -93,6 +99,7 @@ public abstract class TcBase extends GhidraScript {
     }
 
     static String hex(long v) {
+        if (TcMemo.on()) return TcMemo.hex8(v);  // table-based, checked against String.format (TcMemo)
         return String.format("%08x", v & 0xffffffffL);
     }
 
@@ -109,6 +116,10 @@ public abstract class TcBase extends GhidraScript {
 
     static String bytesHex(byte[] b) {
         StringBuilder s = new StringBuilder();
+        if (TcMemo.on()) {
+            for (byte x : b) s.append(TcMemo.hex2(x));
+            return s.toString();
+        }
         for (byte x : b) s.append(String.format("%02x", x & 0xff));
         return s.toString();
     }

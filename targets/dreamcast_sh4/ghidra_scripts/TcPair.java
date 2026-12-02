@@ -18,7 +18,7 @@ public class TcPair {
     // delay slot), when FPSCR.SZ is 1 before it; empty otherwise.
     static List<Integer> drOperands(EmulatorHelper emu, List<Instruction> step) {
         List<Integer> out = new ArrayList<>();
-        if (emu.readRegister("FPSCR_SZ").signum() == 0) return out;
+        if ((TcMemo.smallOn() ? TcKeep.read(emu, "FPSCR_SZ") : emu.readRegister("FPSCR_SZ")).signum() == 0) return out;
         for (Instruction in : step) {
             byte[] b;
             try {

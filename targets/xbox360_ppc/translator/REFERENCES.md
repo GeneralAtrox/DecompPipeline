@@ -77,7 +77,7 @@ edited.
   found two disagreements, both fixed:
   - vsldoi128 must be recognised before the VA-form bit is tested;
   - three operand-display differences were in the checker itself, not the decoder.
-  After the fixes, every word agrees. `tests/golden_words.json` keeps one word per op from that run as a
-  regression test.
+  After the fixes, every word agrees. one word per op from that run was kept as a
+  reference.
 - The XenonRecomp and xboxrecomp folders were only listed, to find that disassembler build. None of their
   source files were read.

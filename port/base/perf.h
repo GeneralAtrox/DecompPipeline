@@ -1,5 +1,6 @@
 /* The Core's performance record, the same on every console (docs/PERF_TOOLKIT.md; read by port/tools/perf.py):
- *   --perf-sample US     sample the game thread and the thread that shows frames every US microseconds
+ *   --perf-sample US     sample the game thread, the thread that shows frames and any thread a kit registers (PERF_ANY)
+ *                        every US microseconds
  *   --perf-samples FILE  where the samples go at exit (binary words, see perf.c)
  *   --perf-from VBLANK   samples and frame rows from that vertical blank on; load+N: N blanks after a save state loads,
  *                        and the play summary and verdict then count from there too (a segment measured on its own)
@@ -16,12 +17,18 @@
 #include "base.h"
 
 #define PERF_DEPTH 48u
-enum { PERF_GAME, PERF_SHOW, PERF_THREADS };
+/* Sampled threads: the game's, the one showing frames, and others a kit registers with PERF_ANY (a console whose game runs
+ * many threads of its own: the Xbox 360 kit's guest threads). A thread that asks when all are taken is counted, not shown. */
+enum { PERF_GAME, PERF_SHOW, PERF_OTHER, PERF_THREADS = 32 };
+#define PERF_ANY (-1)
 
 extern int g_perf_on;     /* --perf-sample given */
 extern int g_perf_frames; /* --play-frames given */
 extern u32 g_perf_tick;   /* ticks begun (play_stats.c counts them: the end of each wait for the blank) */
 extern u32 g_perf_depth, g_perf_stack[PERF_DEPTH];
+/* 1 while the sampler is taking samples (from --perf-from on): a kit's own counters count only then, so a count and the
+ * samples cover the same stretch. Set by the sampler's thread; off, it stays 0. */
+extern volatile int g_perf_live;
 
 /* A call by the game's original address, around the call: the stack a sample copies. Callers test g_perf_on. */
 static inline void perf_push(u32 target)
@@ -40,7 +47,7 @@ static inline void perf_pop(void)
 enum { PERF_T_SLEEP, PERF_T_PRESENT, PERF_T_SHOW_WAIT, PERF_T_FILE, PERF_T_AUDIO, PERF_T_PLANT, PERF_T_PLANT_SYS, PERF_TIMERS };
 /* A kit's own timers (its renderer's steps) take ids PERF_T_KIT + 0 .. PERF_KIT_TIMERS - 1 and are named by the kit with
  * perf_kit_timers, so the Core keeps no kit's names. Each timer's time is also split by the shown frame it fell in: made
- * within the bar (6.67 ms) or over it, written on the same log line. */
+ * within the bar (6.67 ms, the 144 fps aim) or over it, written on the same log line. */
 #define PERF_T_KIT PERF_TIMERS
 #define PERF_KIT_TIMERS 12
 void perf_kit_timers(const char *const *names, int count);
@@ -66,6 +73,11 @@ void perf_tick(const u32 *us);
 /* A kit that keeps the game's call stack itself (the Saturn's g_cpu) gives the sampler a copy of it: at most max original
  * addresses, outermost first, read while the game's thread is held. The Dreamcast kit uses perf_push / perf_pop instead. */
 void perf_stack_source(u32 (*copy)(u32 *out, u32 max));
+/* A kit whose every thread keeps its own call stack by original address (a ring of mask + 1 words, *depth calls deep) gives
+ * it before the thread's perf_thread call: the sampler copies that thread's innermost calls, outermost first. */
+void perf_thread_stack(const u32 *ring, const volatile unsigned *depth, unsigned mask);
+/* A kit's own lines for the log at exit (its counters), written after the sampler's: one function, called once. */
+void perf_kit_report(void (*fn)(void));
 /* A save state was loaded (base/save_state_slots.c): --perf-from load+N starts the segment N blanks later. */
 void perf_loaded(void);
 /* play_stats.c, at each tick and shown frame: 1 once, when the segment starts (it forgets what it counted then). */

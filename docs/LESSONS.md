@@ -24,7 +24,7 @@ date in its title is the one the gate reads.
 
 - **Stamp what decides the output, not where it lives.** The Ghidra stamp once hashed the install's folder, so the
   same Ghidra in another folder or on another machine re-prepared every harness. It now holds the version, build,
-  decompiler, language files and extension jars (`tests/test_ghidra_identity.py`).
+  decompiler, language files and extension jars.
 - **Scope a stamp to its inputs.** The judge stamp once hashed every file under the target folder, a translator's
   tree included, twice per function: 36 s a call on the Xbox 360. Scoped, it takes 5 ms.
 - **Hash shared inputs once per scan, not once per function.** The oracle stamp scan hashed 54 shared files for every
@@ -32,7 +32,7 @@ date in its title is the one the gate reads.
 - **The compiler is part of the judge's identity.** cl's full version, the SDK version, a content hash of the SDK's
   headers and libraries, and the toolset join the judge stamp. Two builds of one SDK version can differ only in
   content. Pin the toolset with `vcvars_args` in `config.local.json`; a vcvars run that fails stops the load and
-  caches nothing (`tests/test_compiler_identity.py`).
+  caches nothing.
 - **Every cache carries its key.** A compiler environment cache copied with a workspace once kept the old compiler's
   paths. Caches now store the vcvars script, its arguments and cl's version, and reload when any differs.
 - **Environment captures drop secrets.** A captured build environment once held a broker pass key.
@@ -46,7 +46,7 @@ date in its title is the one the gate reads.
   - a thread held a token while it waited for the master copy, whose own thread waited for a token (copies are now
     refreshed before the token);
   - a process the HOLD stops filed a ticket and sat at the queue's head (held processes now wait outside the queue);
-  - the test suite queued in the machine's broker folder (`DP_BROKER_DIR`; `tests/conftest.py` gives the suite its own);
+  - a check run queued in the machine's broker folder (`DP_BROKER_DIR`);
   - files of processes from before a restart survived when Windows reused their PIDs (anything older than the boot
     time is reaped).
 - **Brake, don't kill.** A RAM guard that killed wave chunks lost their scans, in-flight prepares and warm JVMs. The
@@ -162,9 +162,9 @@ date in its title is the one the gate reads.
 
 - **One command from disc to workspace** (`tools/game_setup.py setup <disc> <workspace>`), with a decode check of
   every function found. Hand steps were the commonest source of differences between machines.
-- **Every import is listed in `requirements.txt`;** `tests/test_requirements.py` checks it.
+- **Every import is listed in `requirements.txt`.**
 - **A suite run does no expensive setup it can cache** (the Xbox 360 test once decrypted the executable on every run).
-- **A test never waits on a live shared service.** Mock it or give the suite its own.
+- **A check never waits on a live shared service.**
 - **Worktrees pile up.** `tools/worktree_prune.py` lists the clean, landed ones (`--apply` removes them).
 - **No fixed sleeps:** every wait is on a condition or a bounded poll.
 
@@ -246,3 +246,4 @@ date in its title is the one the gate reads.
 | 30 | Judge stamp did not name the compiler; compiler caches had no key | fixed |
 | 31 | No `requirements.txt` | fixed |
 | 32 | A process the HOLD stopped still queued; the suite used the machine's broker | fixed |
+| 33 | The compiler cache (sccache) gave one game another game's objects: its direct mode with `SCCACHE_BASEDIRS` keys on the command line with folder names removed, so two games' generated include folders read the same (2026-12-02: Spawn took 192 of Toy Commander's objects, 21 with different code; the link failed on two, the rest would have been silent) | fixed (`SCCACHE_DIRECT=false`: the key is the preprocessed file; `compiler_cache.foreign` deletes or refuses an object whose recorded headers are another build's) |

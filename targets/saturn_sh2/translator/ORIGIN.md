@@ -11,7 +11,7 @@ tools found DecompPipeline at a fixed machine path; they now use the checkout th
 
 `sh2translate/` is the translator; `../translate.py` is DP's adapter (docs/TRANSLATOR_STAGE.md), which the
 translator stage runs from here unless config.local.json `translators` names another folder. `tools/` are its
-judge, coverage, overlay and decoder-check scripts; tests/test_own_translators.py runs it inside DP's test suite.
+judge, coverage, overlay and decoder-check scripts;
 
 `regress/grandia_field.json` (new here): the C of every function with a harness in Grandia's FIELD.BIN workspace
 (84), as sh2-translate 0b28828 wrote it in its own repository before the import (sha256, first 16 hex digits).

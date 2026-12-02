@@ -104,6 +104,47 @@ def catalog_refusals(ws):
     return out
 
 
+HISTORY = "translate_history.tsv"
+HISTORY_COLS = ("when", "route", "workspace", "judged", "pass", "fail", "seconds", "note")
+
+
+def append_history(path, route, ws, judged, passed, seconds, note=""):
+    """One line per translate pass in a game's .work/onboard/translate_history.tsv (made, with its header): when, the route
+    (onboard, record, judge, step 2, ticked), the workspace, functions judged, pass, fail (judged - pass), seconds, a note.
+    Written by the onboarding translate stage, tools/translate_backlog.py --history and the Game Monitor (a remote run's --json)."""
+    import time
+    path = pathlib.Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = not path.is_file()
+    with open(path, "a", encoding="utf-8", newline="\n") as f:
+        if new:
+            f.write("\t".join(HISTORY_COLS) + "\n")
+        f.write("\t".join(" ".join(str(x).split()) for x in (time.strftime("%Y-%m-%d %H:%M"), route, ws, judged, passed,
+                                                             judged - passed, round(seconds, 1), note)) + "\n")
+
+
+def translate_lines_since(tsv, offset):
+    """(judged, passed) from the lines translate_backlog --rows appended to state/wave_game_translate.tsv after byte offset."""
+    try:
+        with open(tsv, "rb") as f:
+            f.seek(offset)
+            rows = [ln.split("\t") for ln in f.read().decode("utf-8", "replace").splitlines() if "\t" in ln]
+    except OSError:
+        return 0, 0
+    return len(rows), sum(1 for r in rows if r[1] == "PASS")
+
+
+def history_mark(ws):
+    """(the translate rows file, its size now): where this pass's lines start, for history_since."""
+    tsv = pathlib.Path(ws) / "state" / "wave_game_translate.tsv"
+    return tsv, (tsv.stat().st_size if tsv.is_file() else 0)
+
+
+def history_since(state_dir, route, ws, mark, seconds, note=""):
+    """One history line for the pass that began at mark (history_mark): the rows it judged and passed."""
+    append_history(pathlib.Path(state_dir) / HISTORY, route, ws, *translate_lines_since(*mark), seconds, note)
+
+
 def outcome(a, ws, led, rows, tv, st, refusals=None):
     """(kind, reason): kind translated | not translated | refused | not tried."""
     r = led.get(a) or {}
@@ -192,6 +233,15 @@ def x360_kit_section(ws):
 
 
 def kit_section(ws, console, sc):
+    out, nums = _kit_section(ws, console, sc)
+    if console == "dreamcast":
+        import onboard_dc_boot
+        boot, bn = onboard_dc_boot.boot_section(ws.parent)
+        out, nums = out + [""] + boot, {**nums, **bn}
+    return out, nums
+
+
+def _kit_section(ws, console, sc):
     if console == "xbox360":
         if not (ws / "catalog_inputs.json").is_file():
             return ["kit gaps: not known - no catalog_inputs.json (the extract stage writes it)"], {"kit gaps": "not known"}
@@ -252,7 +302,9 @@ NOT_FOUND = {
                "targets), about 7.4% more; tools/catfeed.py adds them, on branch x360-judge-catfeed, not on master yet.",
     "gamecube": "- Functions the census did not find are in no row here. Data tables of code pointers are not scanned: "
                 "Skies of Arcadia Legends' census (6,751) lacked 4 script opcode handlers reached only through such a "
-                "table; seed them with project.json seed_entries (targets/gamecube_ppc/SKIES_TRANSLATE_SCORE.md)."}
+                "table; seed them with project.json seed_entries (targets/gamecube_ppc/SKIES_TRANSLATE_SCORE.md). "
+                "With a dtk split, targets/gamecube_ppc/tools/gcseed.py lists and seeds every dtk function the "
+                "catalogue lacks (Skies: 398)."}
 
 
 def table(groups, total):
@@ -325,7 +377,7 @@ class Gaps:
     def run(self, ctx):
         import onboard_stages as S
         out = ctx.project / S.STATE_DIR / "GAPS.md"
-        num = write(S.ws_of(ctx), ctx.console, out, ctx.name)
+        num = __import__("onboard_dc_bootsplit").settled_write(write, S.ws_of(ctx), ctx.console, out, ctx.name)
         return {"numbers": num, "paths": {"gaps": str(out)},
                 "message": (f"PARTIAL ({num['partial']}): " if num.get("partial") else "")
                            + f"{num['translated']} translated, {num['not translated']} not translated, "

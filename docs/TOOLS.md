@@ -1,4 +1,4 @@
-# Operator tools, the audit and the regression suite
+# Operator tools, the audit and the judge regression
 
 Moved from the README; the entry point is AGENTS.md.
 
@@ -11,6 +11,7 @@ Defender kills such processes as Trojan:Win32/Commando.A!ml.
 | Tool | Does |
 |------|------|
 | `port/tools/perf.py segment --a BUILD --exe game.exe --out DIR --state FILE [--warmup N] [--signed-in] -- ARGS` | Every late frame and long tick of one stretch of play (a save state, or a replay from a blank) put down to its cause: the game's function (translated or interpreted), a wait, a kit part or the system, worst first, with a frame-time chart. MAGNUS or laptop2; the user's laptop only as `MAIN_LAPTOP_OK=final-timing`. docs/PERF_TOOLKIT.md. |
+| `port/tools/perf.py threads --a BUILD --exe EXE --run RUN_DIR/TAG --out DIR [--stretch NAME:V0:V1] [--verdicts FILE]` | Every sampled thread of one profiled run split per shown frame into translated code, call dispatch, system calls, graphics, waiting and the rest, with guest functions by self and inclusive time, the 80% function count against translator verdicts and the calls through the kit's lookup per tick (port/tools/perf_split.py). docs/PERF_TOOLKIT.md. |
 | `bounded.py SECONDS CMD...` | Runs CMD with a hard limit and kills its whole process tree (`taskkill /T /F`) on expiry, exit 124. Git Bash `timeout` leaves java.exe/python.exe grandchildren running. |
 | `watchdog.py --project DIR... [--workers N] [--minutes M]` | Polls the running servers each minute; exits 1 with `ACTION:` as soon as one is unreachable, usage-blocked, finished, short of workers or has its loop off. Always bounded. |
 | `requeue.py --project DIR --note TEXT (--rx REGEX \| ADDR... \| @FILE) [--status S,S] [--seed NOTE [--stale]] [--dry]` | Requeues by verdict_detail regex (statuses default `skipped,failed`) or by address. `--seed` starts the re-match from the current matched C (`--stale`: from `matched_stale/` first, to get back C a faulty harness forced out), judged before any agent run. Through the server's `/api/requeue` when it runs; otherwise on the ledger directly, exactly as the server does, after a backup to `state/ledger.before-requeue-<time>.json`. |
@@ -57,17 +58,21 @@ One table per console in `docs/`, each with an "Our ports" section for the games
 #### Every tool (generated)
 
 The table above details the main operator tools by hand. The list below is generated: every tools/*.py with the first
-line of its module docstring, so nothing in tools/ goes unlisted. `python tests/test_tool_index.py` fails when it is
-out of date; after adding, removing or redescribing a tool, run `python tests/test_tool_index.py --write` rather than
+line of its module docstring, so nothing in tools/ goes unlisted. `tools/merge_check.py` refuses a merge when it is
+out of date; after adding, removing or redescribing a tool, run `py -3.12 tools/merge_check.py --write-index` rather than
 editing it by hand.
 
-<!-- tools-index:begin (generated from each tool's docstring by tests/test_tool_index.py; do not edit by hand) -->
+<!-- tools-index:begin (generated from each tool's docstring by tools/merge_check.py --write-index; do not edit by hand) -->
 - `agent_job.py`: Job folders: list them, show one, hand one in.
 - `args_marks.py`: The proof gates' third reason (core/unchecked_args): matched functions with a call whose arguments no judge compares, marked "unlisted call args unchecked" at ...
 - `arm7_translate.py`: Translates the executed code of an ARMv4 ARM-state program (the AICA sound driver) to C blocks for the AICA ARM7 runtime (port/runtime/arm7_native.h): one C ...
-- `asan_landing.py`: Every kit landing that changes host C carries an AddressSanitizer result (AGENTS.md "Test rules", rule 3; the user, 2026-11-09: "Yes, every landing").
+- `asan_landing.py`: Every kit landing that changes host C carries an AddressSanitizer result (the user, 2026-11-09: "Yes, every landing").
+- `asan_run.py`: Builds and runs the ASan gate of a kit landing on this machine and prints its `ASan:` lines (asan_landing.py run).
+- `asan_runner.py`: Builds the judge's harness runner (targets/<cpu>/runtime + work.c + thunk.c) with AddressSanitizer and runs it over a small fixed set of starts of one game; ...
 - `asm_modules.py`: Hand-written asm modules (core/asm_modules.py): local subroutines that pass state in registers outside the C ABI.
 - `assign_systems.py`: Put every game function that is in no system into one (core/sysassign.py): by calls with members, then shared globals, then being enclosed by one system's ...
+- `bench_rawc.py`: Raw C benchmark: a fixed seeded sample of a workspace's functions prepared, translated and judged in a fresh copy of the workspace, with the same numbers every ...
+- `bench_samples.py`: The TcServe stack sampler's file for one function (core/ghidra_serve/TcServe.java Sampler), folded for tools/bench_rawc.py: the script phase by pass and by ...
 - `bounded.py`: Run a command with a hard time limit; on expiry kill its whole process tree (taskkill /T /F on Windows).
 - `build_prune.py`: Prune a workspace's build/ by hand (core/build_prune.py): the compiler outputs of functions no job holds.
 - `call_coverage.py`: Call-site coverage of a project: which call sites no valid vector reaches, why, and re-preparing with the reach pass.
@@ -79,7 +84,7 @@ editing it by hand.
 - `data_funcs.py`: Code addresses that function code uses as values but that are no function (core/data_funcs.py), checked by Ghidra.
 - `decode_check.py`: The decode check of a new workspace (tools/game_setup.py): Ghidra's reading of every instruction of every function against the image's own bytes and the ...
 - `doctor.py`: Workspace consistency check (core/doctor.py): orphan artefacts of non-functions, matched functions without their harness meta or matched C, project.json ...
-- `fails_before.py`: A bug fix's check must fail on the unfixed build (AGENTS.md "Test rules").
+- `fails_before.py`: A bug fix's check must fail on the unfixed build.
 - `fake_agent.py`: Stand-in for an agent program so the orchestrator can be tested end to end without spending tokens.
 - `fake_watcher.py`: *(no docstring)* Token-free stand-in for the watcher agent (dry runs): set TCD_WATCHER_COMMAND=["{python}", "{root}/tools/fake_watcher.py"]   ({root} = DecompPipeline/) It runs ...
 - `final_audit.py`: The goal's final audit in one bounded process: one PASS/FAIL line per check and a final verdict.
@@ -90,16 +95,19 @@ editing it by hand.
 - `gc_truth.py`: Measure DP's GameCube target against a finished public decompilation (test truth only).
 - `gc_truth_decomp.py`: A finished public GameCube decomp's decomp-toolkit config, read for tools/gc_truth.py (test truth only): config.yml, symbols.txt and splits.txt of main.dol and ...
 - `gc_truth_dp.py`: DP's side of tools/gc_truth.py's scores: a GameCube workspace's catalog bodies, translator verdicts and readable names; the boundary classes of each truth ...
-- `golden_survey.py`: Every golden and expected file, and where it came from (AGENTS.md "Test rules"): the files of DP, of port folders and of decomp workspaces, each against its ...
+- `golden_survey.py`: Every golden and expected file, and where it came from: the files of DP, of port folders and of decomp workspaces, each against its provenance record.
 - `helper_abi.py`: List the matched functions whose C calls a runtime helper without the registers the helper takes (the helper ABI rule, docs/PROOF_GATES.md).
 - `hint_search.py`: Automatic test-input hint search: read a function's asm for compare constants, zero tests, loop counters and pointer uses, turn them into candidate ...
 - `idle_prepare.py`: Prepare the queue's next functions while the workspace is idle, so its workers later reuse current harnesses (config "harness_reuse", ...
 - `import_from.py`: Cross-project import: xproject.py match + stage from a source workspace into one or more target workspaces, then set each target's project.json "priority" to ...
 - `is5cab.py`: Extract an InstallShield 5 cabinet set (data1.hdr + data1.cab, one volume) without the installer.
-- `jobreg.py`: Job registry: every heavy job (a Ghidra prepare run, a rejudge, a mutation audit, the full test suite, a re-check, a wave, a regress gate) goes through one ...
+- `jobreg.py`: Job registry: every heavy job (a Ghidra prepare run, a rejudge, a mutation audit, a re-check, a wave, a regress gate) goes through one wrapper that refuses the ...
+- `judge_split.py`: several judge processes for one tools/translate_backlog.py run (--procs N, config "judge_procs").
 - `junk_ram.py`: Report-only junk-RAM check (docs/proposals/learnings_dc_decomp_kickoff.md idea 2): run a function's C on each of its vectors twice, with the guest RAM nobody ...
 - `land_smoke.py`: Live-prepare smoke for a landing: a real preparation per game with the code being landed, on the live state as it is.
 - `m68k_translate.py`: Translates the executed code of a 68000 program (a Saturn game's sound driver in sound RAM) to C blocks for the Saturn kit's 68000 (port/saturn/sat_m68k.c): ...
+- `machine_size.py`: How much of this machine a pipeline job may use: Ghidra slots (each a warm slot server under prepare_list --serve) and translate/judge jobs, from the cores and ...
+- `merge_check.py`: the checks a merge to master must pass, run on the tree being merged.
 - `mid_entries.py`: Second entry points folded into another function's body (core/mid_entries.py): each needs an entry override.
 - `mirror_ptrs.py`: List the functions whose 0x0c...... RAM pointers may be compared raw (the mirror rule, docs/PROOF_GATES.md).
 - `mutation_audit.py`: Standing mutation audit (docs/PROOF_GATES.md section 2b): no judge or oracle change may lower the kill rate.
@@ -111,6 +119,7 @@ editing it by hand.
 - `param_unread.py`: List readable functions that never read a parameter whose storage the original reads (core/param_unread.py).
 - `port_map.py`: Port readiness map: walk the original's call tree from an entry and say what each function still needs.
 - `prepare_list.py`: Prepare a list of functions in Ghidra ahead of the workers, several Ghidra slots at once, and print each one's oracle figures.
+- `prepare_order.py`: the order tools/prepare_list.py starts its functions in (config "ghidra_prepare_order").
 - `proof_backlog.py`: Proof backlog (core/proof.py, docs/PROOF_GATES.md "Rollout"): the matched functions the proof gates flag, queued for more test inputs, and the switch from ...
 - `ptr_views.py`: List the matched functions whose C writes a RAM pointer in the other view than the original's pool (the mirror rule, docs/PROOF_GATES.md).
 - `readable_parity.py`: Verdict parity of the readable runtime on a workspace's existing harnesses: each matched function's raw C judged by the raw judge (core/check.run_check: the ...
@@ -120,11 +129,13 @@ editing it by hand.
 - `regress_targets.py`: Which part of the regress gate a change can affect: tools/regress.py --targeted BASE.
 - `reprepare_stale.py`: Re-prepare matched harnesses whose callee records differ from the callees' harnesses, until none is left; with --stamps, first every matched harness whose ...
 - `requeue.py`: Requeue finished functions (after a checker fix): by a regex on verdict_detail, or by address.
+- `restamp_flags.py`: Restamp after a config switch whose scope says it changes no harness byte (a target.json "stamp_scopes" entry with "flags" and no "finder": ghidra_ctx_cap, ...
 - `retire.py`: Retire every artefact keyed by an address that is not a current catalog function: move it to retired/<kind>/ in the project (never delete) and append ...
+- `scene_dump_states.py`: The scene dumps' save states left for closed U entries (U142, Dragon Force's USER_FEEDBACK.md).
 - `scorecard.py`: How far each console is from DecompPipeline's definition of done (docs/DEFINITION_OF_DONE.md): six gates per console, each green, amber or red, with every ...
 - `scorecard_data.py`: The readers behind tools/scorecard.py (not a tool itself).
 - `scorecard_records.py`: The readers of the records tools/scorecard.py needs that DP keeps for it alone (docs/DEFINITION_OF_DONE.md): the per-worker busy/idle log (core/busylog, gate ...
-- `scorecard_runtime.py`: Gate 6 of tools/scorecard.py (docs/DEFINITION_OF_DONE.md, docs/RUNTIME_TARGET.md): does a console's reference game run at 144 fps at 2560x1600 with no emulated ...
+- `scorecard_runtime.py`: Gate 6 of tools/scorecard.py (docs/DEFINITION_OF_DONE.md, docs/RUNTIME_TARGET.md): does a console's reference game run at 60 fps at 2560x1600 (the bar since ...
 - `scorecard_scale.py`: Gate 5 of tools/scorecard.py, scale (split from it at its 400-line cap; docs/DEFINITION_OF_DONE.md): a console's whole binary projected at its measured rates, ...
 - `sdk_classify.py`: Classify a game's library functions as SDK, engine or unknown from FID results (tools/sdk_fid.py apply).
 - `sdk_fid.py`: Function ID databases built from a Katana SDK release, and FID applied to a game (batch 25a).
@@ -140,6 +151,7 @@ editing it by hand.
 - `storage_pins.py`: Registry prototypes whose meaning changes under placement by storage (batch 14), and the "storage" pins that keep it.
 - `symset_common.py`: Shared by the symbol-set inventories (targets/gamecube_ppc/tools/symbol_inventory.py, targets/xbox360_ppc/tools/pdb_public.py): the machine gate and priority ...
 - `symset_consoles.py`: The scan / report / one commands of `symbol_inventory.py --console xbox|dreamcast|saturn`: lists a console's sets, scans each with that console's reader ...
+- `symset_ms.py`: Microsoft debug files on Dreamcast Windows CE discs, for the Dreamcast symbol-set inventory (symset_sega.scan_dc): a PDB 2.00 ("Microsoft C/C++ program ...
 - `symset_sega.py`: What a Dreamcast symbol set or a Saturn disc holds, read from file contents: the Sega library build stamps ("Shinobi Ver 1.62 Build:Aug 30 1999 17:32:03", ...
 - `symset_xbox.py`: What an original Xbox symbol set holds, read from the contents of its XBE, PE, MAP and PDB files: the title and the XDK library versions in the XBE header ...
 - `translate_backlog.py`: The translator stage (core/translate_stage, docs/TRANSLATOR_STAGE.md) over the harnesses a workspace already has: what the stage would have done for each ...
@@ -149,11 +161,15 @@ editing it by hand.
 - `wave.py`: The re-stamp wave as one resumable driver: hold, broker live test and landing, recatalog, re-prepare every stale matched harness of every workspace through the ...
 - `wave_game.py`: The game route of `tools/wave.py run --game WS`: one hands-off run of a workspace from its catalog to readable C, translator first (docs/DEFINITION_OF_DONE.md ...
 - `worktree_prune.py`: List (and with --apply remove) DP worktrees whose work is done: the standing rule for worktree build-up.
+- `ws_fingerprint.py`: a local workspace's state for tools/jobreg.py's job key (matched/, harness/, ledger, project.json).
 - `wtool.py`: *(no docstring)* The watcher agent's only tool.
 - `x360_vote.py`: The Xbox 360 instruction vote: a second, independent check of the PowerPC translator.
 - `xemu_check.py`: Cross-check the oracle with a second, independent SH-4 emulator (xemu, targets/dreamcast_sh4/xemu).
 - `AutoOnboard/autoonboard.py`: New-game onboarding in one resumable command: from a disc image in a game folder to a scaffolded project, an extracted workspace and a function census (later: ...
 - `AutoOnboard/onboard_dc.py`: The Dreamcast adapters of tools/AutoOnboard/autoonboard.py's stages (onboard_stages.STAGES): disc, extract and census, each calling the existing tools ...
+- `AutoOnboard/onboard_dc_boot.py`: The Dreamcast adapters of tools/AutoOnboard/autoonboard.py's later stages: project (the scaffold plus Start Game.bat and the launcher's catalogue entry), ...
+- `AutoOnboard/onboard_dc_bootsplit.py`: DP_BOOT_SPLIT: the Dreamcast boot stage's run in two, so the 20 s gap-finding boot is not a bottleneck.
+- `AutoOnboard/onboard_dc_prewarm.py`: Dreamcast boot judge pre-warm (autoonboard.py, default on): while the translate stage runs, judge the harnesses it has finished in port form, in small ...
 - `AutoOnboard/onboard_estimate.py`: tools/AutoOnboard/autoonboard.py's estimate and translate stages.
 - `AutoOnboard/onboard_gaps.py`: GAPS.md for a workspace, from the records a translator pass leaves (tools/AutoOnboard/autoonboard.py's gaps stage; also run on its own, read-only, on any ...
 - `AutoOnboard/onboard_gc.py`: The GameCube adapters of tools/AutoOnboard/autoonboard.py's stages (onboard_stages): disc, extract, census and the boot contract, each calling the existing ...
@@ -162,8 +178,20 @@ editing it by hand.
 - `AutoOnboard/onboard_sat.py`: The Saturn adapters of tools/AutoOnboard/autoonboard.py's stages (onboard_stages.STAGES): disc, extract, census, symbols and boot, each calling the existing ...
 - `AutoOnboard/onboard_stages.py`: The stages of tools/AutoOnboard/autoonboard.py: per stage its contract (what it needs, the existing tool it calls, where it runs, the verdict it writes) and ...
 - `AutoOnboard/onboard_symbols.py`: tools/AutoOnboard/autoonboard.py's symbols stage, one acceptance rule for every console with symbol sets (Xbox 360, GameCube).
+- `AutoOnboard/onboard_user.py`: Runs the user starts himself from Game Monitor on his laptop: autoonboard.py --user-started, which goes with --here.
 - `AutoOnboard/onboard_x360.py`: The Xbox 360 adapters of tools/AutoOnboard/autoonboard.py's stages (onboard_stages.STAGES): disc, extract, census and boot (its inputs), each calling the ...
 <!-- tools-index:end -->
+
+### Merge check and the judge's self-check
+
+`py -3.12 tools/merge_check.py` is the one fast scan (about 3 s, pure Python) that a merge to master runs on the merged
+tree, and a hit refuses the merge. It refuses: a file over the 400-line cap (.py .java .c .h .html .md), game material in
+`port/` (guest code addresses, game names, `game.h`), a console kit doing what the port base owns, an Xbox 360 hardware
+model, a machine path in a tracked file, a kill by image name, and a tool or core module with no docstring, no
+"Nearest existing:" line (new ones) or a stale list below. Known hits are in `tools/merge_allow.txt`; it may only shrink,
+and `--ratchet` rewrites it after a fix. `--write-index` regenerates the tool list above. Every `dp_judge.py` run first
+judges one deliberately wrong function (`core/judge_selfcheck.py`) and stops if it PASSes, which costs one judge, a few
+seconds. Whether translated code is right stays proven by the judge and by replays on a game.
 
 ### decomp.py audit
 
@@ -175,7 +203,7 @@ status and any matching condition wins. A failed/skipped/error function no kind 
 exit code is 2: declare the new kind (or fix its cause) so nothing hides in a long tail. Queued, running, stopped and
 not-started functions are counted as pending. `known_blockers` (parking during a run, `core/job.py`) is separate.
 
-### tests/ and tools/regress.py: the gate for every checker change
+### tools/regress.py: the gate for every checker change
 
 `tests/patterns.json` lists the project keys (each key's workspace path is this machine's, in the git-ignored
 `tests/patterns.local.json` `{"projects": {key: path}}`; a selected key without one stops regress). The fixtures
@@ -215,10 +243,7 @@ catalog, fsca table, binary and Ghidra install) is current and re-prepare the re
 reused and prepared. `--reuse` is never a gate run. `--jobs` defaults to a quarter of the cores, at most what free
 RAM holds (3 GB a preparation), 1..8. An item judged on no vector (0/0) reads ORACLE, never FAIL; a group with
 ORACLE or an out-of-time refusal is prepared once more alone after the parallel run (the oracle's deadline is
-wall-clock, so load can cause it). `python tests/test_tooling.py` checks the tooling itself (effort, output cap,
-ORACLE mapping, --jobs bounds, oracle stamp, usage parsing, lean selection, tests/test_retire.py: retire, the
-consistency check, honest redo status, and tests/test_locks_systems.py: two processes hammering the readable ledger
-lose no entry, the bounded lock wait, system assignment) in seconds, without Ghidra.
+wall-clock, so load can cause it).
 
 **Deploy rule.** Any change to the checker (`core/check.py`, `core/lint.py`, `targets/*/runtime/`,
 `targets/*/ghidra_scripts/`, the input template) runs, with all servers stopped and before any restarts:

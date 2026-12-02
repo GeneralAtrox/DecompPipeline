@@ -255,6 +255,18 @@ def compiler_identity(env, known=None):
 
 
 def cache_current(cache, env, bat, cfg):
+    """_cache_current; a yes held per run while the cache file's size and mtime and the setting stay
+    (core/run_consts, config "judge_run_consts": its SDK scan stats 3,049 files, twice per judged function)."""
+    from . import run_consts
+    try:
+        st = pathlib.Path(cache).stat()
+    except OSError:
+        return _cache_current(cache, env, bat, cfg)
+    k = (str(cache), st.st_size, st.st_mtime_ns, str(bat), " ".join(vcvars_args(cfg)))
+    return run_consts.held("cache_current", k, lambda: _cache_current(cache, env, bat, cfg), valid=bool)
+
+
+def _cache_current(cache, env, bat, cfg):
     """True when the cached environment env (read from cache) may be used: loaded from this vcvars script with this
     "vcvars_args", and its cl.exe still reports the full version recorded then. A cache without its key (written before
     the key existed, or copied without it), a changed setting or another compiler (a workspace copied to another

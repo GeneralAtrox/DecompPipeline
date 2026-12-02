@@ -103,6 +103,13 @@ void session_events_read(SessionEvents *live)
         g_tick = *live;
     }
     record(read); /* a replay's recording keeps them too */
+    for (int i = 0, k = 0, n = g_tick.menu_n; i < n; i++) { /* an AT_ONCE option's pick is applied here, not the game's */
+        if (port_options_pick(g_tick.menu[i][0], g_tick.menu[i][1])) {
+            g_tick.menu_n--;
+            continue;
+        }
+        g_tick.menu[k][0] = g_tick.menu[i][0], g_tick.menu[k][1] = g_tick.menu[i][1], k++;
+    }
 }
 
 int session_events_replayed(void) { return g_has && session_replaying(); }

@@ -1,0 +1,40 @@
+{
+ "kind": "judge-failure",
+ "title": "Functions fail the translator's judge",
+ "step": 1,
+ "model": "sonnet",
+ "tries": 2,
+ "up": 1,
+ "minutes": 45,
+ "problem": "{n} function(s) of {game} ({console}) fail the translator's judge, all for the same recorded reason: {why}\nThe functions: {fns}\nThe judge records for them are in the workspace {ws} (state/translator_verdicts.json, state/wave_game_translate.tsv: addr, verdict, stage, harness, why).",
+ "do": [
+  "Find why the translator's C for these functions differs from the original, and change the translator rule that makes it, so these functions pass the judge.",
+  "Fix the translator, never the generated C: the port takes only the very text the judge passed (docs/NEW_GAME.md 8.5; targets/dreamcast_sh4/translator/README.md: each case is handled in the translator, never in the judged C by hand)."
+ ],
+ "how": [
+  "Read {kit}\\AGENTS.md and the translator's README first: {translator}\\README.md (where it exists).",
+  "Read each function's records: {ws}\\harness\\<addr>\\meta.json (signature, parameters, callees, blocks), {ws}\\runs\\<addr>\\translated\\work.c and check.json, and the 'why' column above.",
+  "Decide the kind of failure before changing anything. NOVECTORS, NOJUDGE (too few vectors, NaN gap, oracle refusal) and NOTRANSLATE are not translator bugs: do not change the translator for them; report Could not fix with the kind.",
+  "An argument register read at entry is fixed with a signature override (tools/sig_override.py, raw_ret), not a translator change.",
+  "Make the smallest translator change that fixes this one cause. A new rule that could change other functions' C goes behind a flag that is off by default, unless it is clearly only this case.",
+  "You may run the translator on these functions alone to read its C (python {translator}\\tools\\dp_judge.py --ws <a copy of the workspace under {work}> --out {work}\\judge --only <addr>), bounded: python {kit}\\tools\\bounded.py 1800 <command>. Never in the game's workspace itself.",
+  "Commit the change in the kit checkout {kit}, on its current branch, as one commit titled 'Translator: <what it fixes>' that touches only the files listed below. Do not push. The Game Monitor's check needs it committed: it copies that commit to the build machine.",
+  "Name in your report every other kind of function the change may affect."
+ ],
+ "may_touch": [
+  "{translator}\\ (the translator's own rule files)",
+  "{kit}\\targets\\{target}\\translate.py (the adapter) only if the rule lives there",
+  "{kit}\\tools\\sig_override.py records for these functions (a signature override)",
+  "{work}\\ (your notes and copies)"
+ ],
+ "must_not": [
+  "edit any generated C (runs/*/translated, translated_port, native/gen) or the judge, its tests, harness vectors or any locked script (targets/*/target.json locked_scripts): the judge is read-only and a change counts as tampering",
+  "weaken the judge or lower its vector minimum",
+  "fix other functions, tidy code or rename anything outside this cause; note what you saw in your report instead",
+  "run translate and judge over the game, the onboarding tool, the Nativiser, replays, playtests or timing runs; write tests or test cases",
+  "change the user's disc, game or save files, or anything on the live line",
+  "push, merge or open a pull request"
+ ],
+ "check": "The Game Monitor translates and judges exactly these {n} functions again on the machine that holds the workspace (tools/translate_backlog.py --only, --record). The fix counts only if every one of them passes the judge.",
+ "report": "The first line starts with Fixed, Could not fix, or Needs from the user: <plain ask>. Then: the cause in one plain line; the commit (hash and title) and the files it changed; other functions the change may affect; anything you noticed but left alone."
+}

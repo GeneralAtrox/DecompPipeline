@@ -23,8 +23,7 @@ import time
 TOOLS = pathlib.Path(__file__).resolve().parents[1] / "tools"
 N = 65536
 SIZE = 2 * N * 8  # file(): 2 tables x 65,536 x {sin, cos} u32 (1 MB; the one-table file was 512 KB)
-# The generator's two tables (its printed SHA-256 of the 65,536 sines, float32 little-endian), pinned by
-# tests/test_tooling.py: both equal skmp's hardware-verified model on every entry, signed zeros included.
+# The generator's two tables (its printed SHA-256 of the 65,536 sines, float32 little-endian), both equal skmp's hardware-verified model on every entry, signed zeros included.
 SHA256 = {False: "500664c1e60659a3210c020db24e9c534beb6f8c6bea354e052424c2b91669bd",
           True: "1eb396fa419325cafb4130a9d6d47e5deeb13ee40655ba386374f771393d5ef8"}
 FILE_SHA256 = "d9dcbed0f8b9b75e8877c219a162910041713ded38b49d428dd56f26ae836aee"  # file(), pinned by test_fsca_rm

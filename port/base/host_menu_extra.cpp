@@ -273,6 +273,12 @@ extern "C" void port_menu_pick_poll(u32 frame)
     }
 }
 
+extern "C" void port_menu_post(int tag, int index)
+{
+    std::lock_guard<std::mutex> l(g_tm);
+    if (g_queue.size() < 64) g_queue.emplace_back(tag, index);
+}
+
 extern "C" int port_menu_drain(int *tag, int *index)
 {
     std::lock_guard<std::mutex> l(g_tm);

@@ -2,6 +2,7 @@
  * device[0x40 + state](device, value) and 820936c0 calls device[0x1d4 + state](device, sampler, value), states being byte offsets.
  * The library's rows (image 824b0900 for render states, 824b0dc0 for sampler states) are get, set, default. The kit fills the tables
  * with its own methods, keeps the values and takes the defaults from those rows; a draw reads them from here. */
+#include <stdlib.h>   /* getenv: XB_STATE_ROW_CACHE */
 #include "xb.h"
 #include "base.h"
 #include "xb_game.h"
@@ -114,11 +115,71 @@ void xb_state_init(u32 device)
     }
 }
 
+/* XB_STATE_ROW_CACHE (on by default; =0 the rows read each call, as before): which row of the library's tables a function is, kept by its address.
+ * The rows are the image's read-only tables; each call read up to 2 x (101 + 20) of their words to find it, and most calls are no row at all
+ * (xb_state_row_call, 2.9 ms of a 63 ms gameplay frame on MAGNUS, 2026-11-15). The answer: 0 none, else 0x1000 | sampler 0x200 | get 0x100 | the
+ * row. XB_STATE_ROW_CACHE_CHECK=1 reads the rows again for every kept answer and counts disagreements, logged at the first and every 2^20 asks */
+static u32 row_scan(u32 fn)
+{
+    unsigned i;
+    for (i = 0; i < XB_RS_COUNT; i++)
+        if (rd32(RS_ROWS + i * 12 + 4) == fn) return 0x1000u | i;
+        else if (rd32(RS_ROWS + i * 12) == fn) return 0x1100u | i;
+    for (i = 0; i < XB_SS_COUNT; i++)
+        if (rd32(SS_ROWS + i * 12 + 4) == fn) return 0x1200u | i;
+        else if (rd32(SS_ROWS + i * 12) == fn) return 0x1300u | i;
+    return 0;
+}
+
+static int row_cache_on(void)
+{
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("XB_STATE_ROW_CACHE"); on = !(e && e[0] == '0'); }
+    return on;
+}
+
+static int row_check_on(void)
+{
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("XB_STATE_ROW_CACHE_CHECK"); on = e && e[0] == '1'; }
+    return on;
+}
+
+static volatile long long s_row_cache[2048];   /* address << 32 | answer + 1; 0 an empty slot */
+static long long s_row_asks, s_row_bad;
+
+static u32 row_of(u32 fn)
+{
+    unsigned h = (fn * 2654435761u) >> 21, k;
+    u32 r;
+    if (!row_cache_on()) return row_scan(fn);
+    for (k = 0; k < 8; k++) {
+        long long e = s_row_cache[(h + k) & 2047u];
+        if (!e) break;
+        if ((u32)((unsigned long long)e >> 32) == fn) {
+            r = (u32)e - 1u;
+            if (row_check_on()) {
+                long long n = _InterlockedIncrement64(&s_row_asks);
+                if (row_scan(fn) != r && _InterlockedIncrement64(&s_row_bad) == 1) port_log("state row check (XB_STATE_ROW_CACHE_CHECK): %08x kept as %x, the rows say %x\n", fn, r, row_scan(fn));
+                if (!(n & 0xfffff)) port_log("state row check (XB_STATE_ROW_CACHE_CHECK): %lld kept answers, %lld differ from the rows\n", n, s_row_bad);
+            }
+            return r;
+        }
+    }
+    r = row_scan(fn);
+    if (k < 8) _InterlockedCompareExchange64(&s_row_cache[(h + k) & 2047u], (long long)((unsigned long long)fn << 32 | (r + 1u)), 0);   /* lost to another thread: asked again */
+    return r;
+}
+
 /* The kit's method for a state call: its own method by address, a row's set or get function by the rows, or 0 */
 static u32 state_method(u32 target, u32 entry)
 {
     unsigned i;
     if (target >= METHOD(XB_CLASS_RS, 0) && target < XB_XACT_BASE + 0x2000) return target;
+    if (row_cache_on()) {
+        u32 r = row_of(entry);
+        return r && !(r & 0x100u) ? METHOD(r & 0x200u ? XB_CLASS_SS : XB_CLASS_RS, r & 0xffu) : 0;
+    }
     for (i = 0; i < XB_RS_COUNT; i++)
         if (rd32(RS_ROWS + i * 12 + 4) == entry) return METHOD(XB_CLASS_RS, i);
     for (i = 0; i < XB_SS_COUNT; i++)
@@ -153,6 +214,10 @@ void xb_ss_set(unsigned sampler, unsigned slot, u32 value)
 int xb_state_row_call(u32 target, const TcArgs *a, u64 *r3)
 {
     unsigned i;
+    if (row_cache_on()) {
+        u32 r = row_of(target);
+        return r ? xb_state_call(METHOD(r & 0x200u ? XB_CLASS_SS : XB_CLASS_RS, (r & 0xffu) | (r & 0x100u ? GET : 0u)), a, r3) : 0;
+    }
     for (i = 0; i < XB_RS_COUNT; i++)
         if (rd32(RS_ROWS + i * 12 + 4) == target) return xb_state_call(METHOD(XB_CLASS_RS, i), a, r3);
         else if (rd32(RS_ROWS + i * 12) == target) return xb_state_call(METHOD(XB_CLASS_RS, i | GET), a, r3);
@@ -168,6 +233,10 @@ int xb_state_kind(u32 target, u32 entry)
 {
     unsigned i;
     if (target >= METHOD(XB_CLASS_RS, 0) && target < XB_XACT_BASE + 0x2000) return (((target - XB_XACT_BASE) >> 2) & GET) ? 2 : 1;
+    if (row_cache_on()) {
+        u32 r = row_of(entry);
+        return !r ? 0 : r & 0x100u ? 2 : 1;
+    }
     for (i = 0; i < XB_RS_COUNT; i++)
         if (rd32(RS_ROWS + i * 12 + 4) == entry) return 1;
         else if (rd32(RS_ROWS + i * 12) == entry) return 2;

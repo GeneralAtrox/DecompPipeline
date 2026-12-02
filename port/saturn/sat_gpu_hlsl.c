@@ -260,6 +260,7 @@ static const char sat_gpu_hlsl[] =
     "  uint sa = ((act >> 8) & 1u) != 0u && !hide(0u, x, xs0, xs1, xw0, xw1) ? 1u : 0u;\n"
     "  [loop] for (int i = 0; i < vb.y; i++) { uint n = (uint)(i < 4 ? va[i] : vb.x);\n"
     "    if (((act >> n) & 1u) == 0u || hide(n + 1u, x, xs0, xs1, xw0, xw1)) continue;\n"
+    "    if (n < 4u && pli(n, 1u) != 0 && x >= (uint)(vg.x - 2 * vg.z)) continue;\n" /* widened: an NBG bitmap shows over the screen alone (sat_wide.c, sat_vdp2.c); RBG0 carries on */
     "    uint sx = (lnu(y, 5u + n) + x * lnu(y, 15u + n)) >> 8, sy = lnu(y, 10u + n) >> 8, rgb, sf, lt; int cce;\n"
     "    if (n == 4u) { uint r = rot.Load(int3(wx, y, 0)); if ((r >> 31) == 0u) continue; sx = r & 0x3fffu; sy = (r >> 14) & 0x3fffu; }\n"
     "    if (!ndot(n, sx, sy, rgb, sf, lt)) continue;\n"

@@ -139,21 +139,7 @@ def format_for_agent(res):
     return text
 
 
-TYPES_H = "\n".join(['#ifndef TYPES_H', '#define TYPES_H', '#include "rd_rt.h"',
-                     "/* The game's types: none yet. A fresh workspace's readable stage starts with raw names",
-                     "   (docs/NEW_GAME.md section 5 designs them). */", '#endif', ''])
-
-
-def fresh_registry(log=print):
-    """A workspace with no readable stage yet gets an empty names registry and a types.h without game types, so a
-    readable run starts (callees and globals keep raw or machine names) instead of finding nothing to do."""
-    made = [p for p in (readable.NAMES, readable.INCLUDE / "types.h") if not p.exists()]
-    readable.NAMES.mkdir(parents=True, exist_ok=True)
-    readable.INCLUDE.mkdir(parents=True, exist_ok=True)
-    if readable.INCLUDE / "types.h" in made:
-        (readable.INCLUDE / "types.h").write_text(TYPES_H, encoding="utf-8")
-    if made:
-        log("fresh readable stage: made " + ", ".join(paths.show(p) for p in made))
+from .readable import TYPES_H, fresh_registry  # noqa: E402,F401 (moved to core/readable.py: gen_port uses it too)
 
 
 def raw_missing(addr):
@@ -340,7 +326,12 @@ def refine(cfg, addr, model=None, max_attempts=3, log=print, stop_flag=None, eff
                 attempt_budget_usd=cfg.get("readable_budget_usd", cfg.get("attempt_budget_usd")),
                 output_cap=cfg.get("readable_output_cap"), cache_ttl=cfg.get("readable_cache_ttl"))
     if agent_runner.choose(acfg) == agent_runner.NONE:  # no agent program: the sandbox as a job folder
-        return handoff.park_refine(cfg, reg, addr, meta, prev_work, previous, kept, log)
+        note = handoff.park_readable(*build_sandbox(cfg, reg, addr, meta, prev_work, previous), addr)
+        log(note)
+        if kept:
+            return redo_not_passed(addr, kept, "handoff", note)
+        update(addr, status="failed", finished=now(), note=note)
+        return "failed"
     for _ in range(max_attempts):
         n = len(attempts) + 1
         box, task = build_sandbox(cfg, reg, addr, meta, prev_work, previous)

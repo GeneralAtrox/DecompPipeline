@@ -45,7 +45,8 @@
 //    (TcPrepare "unsupported") rather than tested against a wrong oracle:
 //    - a psq_* whose GQR is not a fact, or whose type is reserved (1..3);
 //    - FPSCR moves (the p-code float ops always round to nearest, and the status bits are not kept);
-//    - the system instructions (dcbz_l, mftb, rfi, tw, twi: machine state the program does not own).
+//    - the system instructions (dcbz_l, mftb: machine state the program does not own).
+//  - rfi, tw, twi (TcCallOther, TcSystem.trap): rfi and an always-true trap leave the function, as the translator does.
 import ghidra.app.emulator.EmulatorHelper;
 import ghidra.program.model.address.*;
 import ghidra.program.model.pcode.PcodeOp;
@@ -71,7 +72,7 @@ public class TcFixups {
             if (!TcCallOther.HANDLED.contains(name)) return "CALLOTHER " + name + " in " + m + " (no emulator callback)";
         }
         if (m.matches("mtfsf\\.?|mtfsfi\\.?|mtfsb[01]\\.?|mffs\\.?")) return "FPSCR move " + m + " (rounding mode)";
-        if (m.matches("dcbz_l|dcbzl|rfi|tw|twi|mftb")) {
+        if (m.matches("dcbz_l|dcbzl|mftb")) {
             return "cache/system instruction " + m;
         }
         return null;
@@ -135,6 +136,7 @@ public class TcFixups {
     String ps1;        // single, lfs: fD's ps1 register when the step writes it, else null
     int fixups;        // how many steps this oracle corrected (TcPrepare reports it)
     long ea;           // dcbi: the effective address
+    boolean leave;     // rfi or an always-true trap ran: the function is left, as at the return sentinel; reset per run
     String invalid;    // why this vector cannot be judged (TcOracle drops it), or null; reset per run
 
     static String reg(Instruction in, int op) {

@@ -28,19 +28,26 @@ When it runs (config.json "build_prune", over DEFAULTS; "enabled": false turns i
 - maybe_sweep: at the start of an orchestrator or a refine run, at most every `interval_h` hours (state stamp
   build_prune.json): every folder whose newest output is older than `age_h` hours, then, while the outputs left
   exceed `cap_gb`, the oldest of the rest, down to `min_age_min`.
+- after_pass: tools/translate_backlog.py --record, at a recorded PASS ("on_translate_pass", default on): after_job's
+  outputs (the kept runner of build/ADDR/raw_runners included: a re-judge compiles it again, 126 ms), then with
+  "pass_scratch" the whole build/ADDR/official folder (the C and thunk copies, the runner's actual.txt and
+  actual_junk.txt: about 0.5 MB, read by nothing after the check) and with "pass_oracle" the function's junk oracle
+  folders build/junk_ram/oracle/ADDR_* (zero.txt, junk.txt: 0.5 MB, a cache core/junk_ram.oracle makes again with
+  two xemu runs). runs/ADDR stays (check.json, transcripts, the work.c the ledger names); a FAIL keeps everything.
 tools/build_prune.py runs a sweep by hand (--dry-run measures it).
 """
 import json
 import os
 import re
+import shutil
 import threading
 import time
 
-from . import filelock, paths
+from . import filelock, junk_ram, paths
 
 ARTEFACT = frozenset({".exe", ".obj", ".pch", ".asm", ".pdb", ".ilk", ".exp", ".lib", ".idb", ".ipch"})
 DEFAULTS = {"enabled": True, "on_finish": True, "age_h": 24.0, "cap_gb": 5.0, "min_age_min": 30.0,
-            "interval_h": 6.0}
+            "interval_h": 6.0, "on_translate_pass": True, "pass_scratch": True, "pass_oracle": True}
 ORCH_ACTIVE = ("waiting", "preparing", "running", "queued")
 FN = re.compile(r"[0-9a-f]{8}")
 
@@ -121,6 +128,37 @@ def after_job(cfg, addr, log=None, raw_rows=None):
         busy, freed, n = f"{type(e).__name__}: {e}", 0, 0
     if log and (n or busy):
         log(f"build prune {addr}: " + (f"skipped ({busy})" if busy else f"{n} files, {freed / 2 ** 20:.1f} MB"))
+    return freed, n, busy
+
+
+def _du(d):
+    return sum(q.stat().st_size for q in d.rglob("*") if q.is_file()) if d.is_dir() else 0
+
+
+def after_pass(cfg, addr, log=None, raw_rows=None):
+    """At a PASS tools/translate_backlog.py --record recorded, once core/job.finish has returned (its mutation check
+    reads the junk oracle): after_job's outputs, then the scratch the settings name, under the function's claim.
+    Never raises. Returns (bytes freed, files deleted, why skipped) or None when off."""
+    s = settings(cfg)
+    if not (s["enabled"] and s["on_translate_pass"]):
+        return None
+    freed, n, busy = after_job(cfg, addr, raw_rows=raw_rows) or (0, 0, None)
+    gone = ([paths.BUILD / addr / "official"] if s["pass_scratch"] else []) + (
+        sorted((junk_ram.cache_dir() / "oracle").glob(f"{addr}_*")) if s["pass_oracle"] else [])
+    if not busy and gone:
+        try:
+            with filelock.claim(paths.STATE / "fnlocks" / f"{addr}.lock", 0, {"purpose": "prune"}):
+                for d in gone:
+                    size = _du(d)
+                    shutil.rmtree(d, ignore_errors=True)
+                    if not d.exists():
+                        freed += size
+        except filelock.Busy as e:
+            busy = str(e)
+        except Exception as e:  # noqa: BLE001
+            busy = f"{type(e).__name__}: {e}"
+    if log and busy:
+        log(f"build prune {addr}: skipped ({busy})")
     return freed, n, busy
 
 

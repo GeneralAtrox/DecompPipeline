@@ -82,7 +82,8 @@ def main():
     addrs = sorted(p.stem for p in (ws / "matched").glob("*.c") if (ws / "harness" / p.stem / "meta.json").exists())
     if args.only:
         only = pathlib.Path(args.only[1:]).read_text().split() if args.only[0] == "@" else args.only.split(",")
-        addrs = [a for a in addrs if a in set(only)]
+        want = set(only)  # once, not per function
+        addrs = [a for a in addrs if a in want]
     if args.limit:
         addrs = addrs[:args.limit]
     name = wsname(ws)

@@ -35,8 +35,8 @@ extern "C" int port_option_find_none(const char *) { return -1; }
 #endif
 static bool player_key(const std::string &key)
 {
-    static const char *const base[] = {"window", "fullscreen-mode", "aspect", "fps", "fps-counter", "vsync", "menu-bar", "volume",
-                                       "mute-unfocused", "rumble", "pause-unfocused", "pad-art", "twin-stick", "auto-load", "net"};
+    static const char *const base[] = {"window", "fullscreen-mode", "aspect", "fps", "fps-counter", "vsync", "volume",
+                                       "mute-unfocused", "rumble", "pause-unfocused", "pad-art", "twin-stick", "auto-load", "net", "keep-pointer"};
     for (const char *k : base)
         if (key == k) return true;
     if (key.rfind("bind-", 0) == 0 || key.rfind("kbm-", 0) == 0) return true;
@@ -74,6 +74,10 @@ std::vector<std::string> settings_args(const std::filesystem::path &file)
         if (key.rfind("game.", 0) == 0) continue; // a game's own value (port_setting_*), not an option
         if (key == "present") continue;           // saved by the In-between frames entry there used to be
         if (key == "interp-scene") continue;      // saved by the later In-between frames entry: game.json interp_scene decides
+        if (key == "menu-bar") {                  // saved by the Phangrade title bar's on/off entry, removed 2026-11-25
+            port_log_early("settings: %s line %d: menu-bar ignored (the Phangrade title bar is the only title bar now)\n", file.string().c_str(), n);
+            continue;
+        }
         if (!player_key(key)) {
             port_log_early("settings: %s line %d: %s is not a player setting, ignored (a technical option is the command line's)\n",
                      file.string().c_str(), n, key.c_str());

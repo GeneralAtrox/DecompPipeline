@@ -62,6 +62,12 @@ void mouse_event(const SDL_Event &e);
 // host_mouse.cpp: whether the window keeps the pointer (relative mode) now (mouse_capture_sync); Alt held lets the
 // game's mouse go, and SDL's text input follows the game's text field.
 bool mouse_capture_want(void *sdl_window);
+// host_mouse.cpp: keep-pointer, the pointer kept inside the picture while the game's pointer has the mouse: the clip set
+// now; the option (Input > Keyboard and mouse); --keep-pointer on|off.
+bool mouse_kept();
+bool mouse_keep();
+void mouse_keep_set(bool on);
+int mouse_option(const char *arg, const char *value);
 // host_menu_tagged.cpp: the game's own commands (PortMenuItem tag): a tagged submenu's popup (nested paths, long lists
 // split, a runtime list built again when it changes, before a top menu opens); a pick of one (false: not its id).
 void *menu_tagged_popup(unsigned item);
@@ -99,14 +105,18 @@ void counter_text(wchar_t *shown, wchar_t *game, bool *slow); // the reading now
 void copy_button_tip(void *hwnd, const void *screen_rect);    // the icon's tooltip under a RECT on screen; nullptr hides it
 
 // host_bar.cpp: the Phangrade title bar (option A, the user's choice of 2026-11-12) in place of the Windows title bar and
-// the native menu bar; it draws this menu table. menu-bar=native (--menu-bar native) keeps the native ones.
-constexpr unsigned kMenuFullScreen = 100, kMenuSlimBar = 125; // Display > Full screen, > Phangrade title bar (host_menu.cpp)
+// the native menu bar, the only title bar (an older --menu-bar is ignored with a log line); it draws this menu table.
+constexpr unsigned kMenuFullScreen = 100; // Display > Full screen (host_menu.cpp)
 bool bar_on();
-void bar_set(bool slim); // at once, and kept in the settings
 int bar_option(const char *arg, const char *value);
 // host_resolution.cpp: Display > Resolution. In a window, the window's size; in full screen, the display's modes (the
 // desktop's own by default), kept as fullscreen-mode. window_options: bar_option, then --fullscreen-mode.
 int window_options(const char *arg, const char *value);
+// host_fullscreen.cpp: Alt+Enter's switch and the output's resize, timed; --window-toggle VB,... (a test aid) and its pump
+int fullscreen_option(const char *arg, const char *value);
+void fullscreen_pump(unsigned window_id);
+void fullscreen_key(bool on);
+void output_resize(unsigned w, unsigned h);
 void *resolution_menu(); // the group (an HMENU as void *), the saved full-screen mode applied to the window
 void resolution_sync();  // its entries for the window's state, as a menu opens
 bool resolution_command(unsigned id); // a choice of it: done and kept

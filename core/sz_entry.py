@@ -444,12 +444,12 @@ def _base(paths):
     return int(str(paths.PROJECT.get("image_base") or tj.get("load_address", "0x8c010000")), 16)
 
 
-def arg(cfg, paths, addr):
+def arg(cfg, paths, addr, snap=None):
     """TcPrepare's script arg 13 (TcFpscr.Sz): "-" for a function only ever called with SZ=0 whose callees all return SZ as
-    they found it, else "sz:" its modes ("0", "1", "01"), then ":" and its callees that change SZ with their SZ at
-    return ("sz:0:8c18c9ec.10_8c18ca20.01", callees())."""
-    a = addr.lower()
-    m, c = entry_modes(cfg, paths).get(a) or [0], callees(cfg, paths).get(a)
+    they found it, else "sz:" its modes ("0", "1", "01"), then ":" and its callees that change SZ with their SZ at return
+    ("sz:0:8c18c9ec.10_8c18ca20.01", callees()). snap: (entry_modes(), callees()) taken once per scan (oracle_stamp)."""
+    a, (modes, calls) = addr.lower(), snap or (entry_modes(cfg, paths), callees(cfg, paths))
+    m, c = modes.get(a) or [0], calls.get(a)
     if m == [0] and not c:
         return "-"
     return "sz:" + "".join(str(x) for x in m) + (":" + "_".join(f"{t}.{x}" for t, x in sorted(c.items())) if c else "")

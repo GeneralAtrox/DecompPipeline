@@ -12,10 +12,10 @@ import pathlib
 import re
 import sys
 
-# An export whose name the forbidden-parts guard (tests/test_x360_port_forbidden.py) flags is left out: the guard scans this table like
+# An export whose name the forbidden-parts guard (tools/merge_check.py x360hw) flags is left out: the guard scans this table like
 # any kit source and its list is not changed to suit data. Such an import logs as "xboxkrnl#N" with no name.
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[4] / "tests"))
-from test_x360_port_forbidden import RULES  # noqa: E402
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[4] / "tools"))
+from merge_check import RULES  # noqa: E402
 
 ROW = re.compile(r"XE_EXPORT\(\s*(\w+)\s*,\s*0x([0-9A-Fa-f]+)\s*,\s*(\w+)\s*,\s*(\w+)\s*\)")
 

@@ -17,7 +17,8 @@ import struct
 from perf_frames import WAITING, over_list, worst_frames
 from perf_map import CORE, KIT, LIB, NATIVE, RAW, READABLE
 
-BAR_US, BAND_US = 6670, 8000
+BAR_US, BAND_US = 6670, 8000  # the split the costs are ranked at: the 144 fps aim (base/perf.c BAR_US)
+BAR_60_US = 16670  # the bar since 2026-11-24 (60 fps, docs/RUNTIME_TARGET.md); late60 counts its slots
 CLASSES = ("normal", "band", "far")
 GPU, CPU = "graphics driver or GPU", "CPU"
 WAIT_KINDS = (  # what a thread inside a system call is waiting on, from the function in the exe that made the call
@@ -50,7 +51,9 @@ GAINS = {
 
 def read_samples(path):
     """{'period_us', 'sections': [names], 'rows': [(t_us, tick, vblank, thread, section, offset, in_system, stack)],
-    'busy': [whether the thread had run since the last sample, per row (meta bit 7; True in older files)]}"""
+    'busy': [whether the thread had run since the last sample, per row (meta bit 7; True in older files)],
+    'callers': [per row, the exe offsets of the host functions that called the one at `offset`, innermost first (meta bits
+    24-27; empty in older files and 32-bit builds)]}"""
     data = open(path, "rb").read()
     magic, size, period, nsec, nwords = struct.unpack_from("<5I", data, 0)
     if magic != 0x31465250:
@@ -60,7 +63,7 @@ def read_samples(path):
     pos += 32 * nsec
     w = array.array("I")
     w.frombytes(data[pos:pos + 4 * nwords])
-    rows, busy, i, n = [], [], 0, len(w)
+    rows, busy, callers, i, n = [], [], [], 0, len(w)
     while i + 5 <= n:
         meta = w[i + 3]
         depth = (meta >> 16) & 0xff
@@ -68,10 +71,12 @@ def read_samples(path):
         rows.append((w[i], w[i + 1], w[i + 2], meta & 0x7f, (meta >> 8) & 0xff, where & 0x7fffffff,
                      bool(where & 0x80000000), tuple(w[i + 5:i + 5 + depth])))
         busy.append(bool(meta & 0x80))
-        i += 5 + depth
+        nc = (meta >> 24) & 0xf
+        callers.append(tuple(w[i + 5 + depth:i + 5 + depth + nc]))
+        i += 5 + depth + nc
     if busy and not any(busy):
         busy = [True] * len(busy)  # a file from before the bit: every sample counts as run
-    return {"period_us": period, "sections": sections, "rows": rows, "busy": busy, "image_size": size}
+    return {"period_us": period, "sections": sections, "rows": rows, "busy": busy, "image_size": size, "callers": callers}
 
 
 def read_frames(path):
@@ -115,20 +120,26 @@ def frame_stats(frames, bar_us=BAR_US, skip=()):
     judged = [r for r in frames if not r["flags"] & LOADING and r["vblank"] not in skip]
     make = [r["make_us"] for r in judged]
     late = sum(max(0, (r["gap_us"] * 144 + 500000) // 1000000 - 1) for r in judged)
+    late60 = sum(max(0, (r["gap_us"] * 60 + 500000) // 1000000 - 1) for r in judged)  # the bar's slots
     over = [r for r in judged if r["make_us"] > bar_us]
     return {"frames": len(judged), "loading_frames": len(frames) - len(judged), "kit_loading": sum(r["flags"] & 1 for r in frames),
             "make_ms": {"median": pct(make, 0.5) / 1000, "p99": pct(make, 0.99) / 1000, "worst": max(make, default=0) / 1000},
-            "late": late, "late_per_1000": 1000 * late / len(judged) if judged else 0.0,
+            "late": late, "late_per_1000": 1000 * late / len(judged) if judged else 0.0, "late60": late60,
             "over": len(over), "over_per_1000": 1000 * len(over) / len(judged) if judged else 0.0}
 
 
 def stats_from_log(log):
     """frame_stats' shape from the log's own lines, for a build that has no --play-frames (None if it has neither)."""
     m = re.search(r"make_ms ([\d.]+)/([\d.]+)/([\d.]+)", log["summary"])
-    v = re.search(r"late (\d+) of (\d+) shown \(([\d.]+) per 1000", log["verdict"])
+    # since 2026-11-24 the line gives the bar's late count (slots of 60), then the 144 aim's; before, only slots of 144
+    n = re.search(r"late (\d+) of (\d+) shown \([\d.]+ per 1000 of 60 slots.*?aim (?:met|not met): .*?late (\d+) "
+                  r"\(([\d.]+) per 1000 of 144 slots", log["verdict"])
+    v = n or re.search(r"late (\d+) of (\d+) shown \(([\d.]+) per 1000", log["verdict"])
     if not m or not v:
         return None
-    return {"frames": int(v.group(2)), "loading_frames": 0, "late": int(v.group(1)), "late_per_1000": float(v.group(3)),
+    late, frames, per = (n.group(3), n.group(2), n.group(4)) if n else (v.group(1), v.group(2), v.group(3))
+    return {"frames": int(frames), "loading_frames": 0, "late": int(late), "late_per_1000": float(per),
+            "late60": int(n.group(1)) if n else None,
             "make_ms": {"median": float(m.group(1)), "p99": float(m.group(2)), "worst": float(m.group(3))},
             "over": None, "over_per_1000": None, "from_log": True}
 

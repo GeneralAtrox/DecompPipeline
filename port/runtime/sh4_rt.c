@@ -262,6 +262,17 @@ void sh4_rt_extra_state(void)
     port_extra_state(&g_gbr, sizeof g_gbr);
 }
 
+/* The same registers and SR, into out (a save state's check, dc_state.c): the bytes written, at most cap */
+u32 sh4_rt_regs(u8 *out, u32 cap)
+{
+    const struct { const void *p; u32 n; } k[] = {{port_sh4_xf, sizeof port_sh4_xf}, {port_sh4_fr, sizeof port_sh4_fr}, {&g_mode, 4u},
+                                                {&g_fpscr, 4u}, {port_sh4_gs, sizeof port_sh4_gs}, {&g_gbr, 4u}, {&g_sr, 4u}};
+    u32 n = 0;
+    for (u32 i = 0; i < sizeof k / sizeof k[0]; i++)
+        if (n + k[i].n <= cap) memcpy(out + n, k[i].p, k[i].n), n += k[i].n;
+    return n;
+}
+
 /* fsca's tables are the hardware's, rebuilt from the ROM's rules (tools/fsca_rom.py). check_table: the decompiler's
  * state/fsca_table.bin (2 x 65,536 x {sin, cos} bits, round to nearest then toward zero: core/fsca.py), which must hold
  * the same values; the one-table file of before (512 KB) is refused. */

@@ -1,0 +1,1201 @@
+{
+ "note": "Worked out from files on the main laptop on 2026-11-26; not confirmed by the user. Read only: nothing was run.",
+ "games": {
+  "arcadia": {
+   "steps": {
+    "0": {
+     "state": "done",
+     "say": "Hand-set-up game folder with disc images and extracted game data; it does not follow the Saturn route.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "GameCube/SkiesOfArcadia/README.md",
+       "what": "game-data: locally extracted and converted game data",
+       "date": "2026-09-28"
+      }
+     ]
+    },
+    "2": {
+     "state": "done",
+     "say": "Opening, title, menus and saves are done in its own C++ port (no translator route).",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "GameCube/SkiesOfArcadia/progress.json",
+       "what": "Formats, opening, front end: opening, title, menus, saves - done",
+       "date": "2026-10-30"
+      }
+     ]
+    },
+    "5": {
+     "state": "part",
+     "say": "Partly playable (opening, early fields, battles, shops, saves, world map); cutscene work waits on the user's yes.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "GameCube/SkiesOfArcadia/progress.json",
+       "what": "playable: partly: opening, early fields, battles...",
+       "date": "2026-10-30"
+      }
+     ]
+    },
+    "7": {
+     "state": "done",
+     "say": "A signed release v0.2.7 is recorded and release zips exist.",
+     "ev": [
+      {
+       "root": "base",
+       "path": "docs/release-signing.md",
+       "what": "SkiesOfArcadiaLegends_NativePort | v0.2.7",
+       "date": "2026-11-02"
+      },
+      {
+       "root": "integrations",
+       "path": "GameCube/SkiesOfArcadia/Releases/0.2.6/SHA256SUMS.txt",
+       "what": "windows-x64.zip release folder",
+       "date": "2026-10-10"
+      }
+     ]
+    }
+   },
+   "conflicts": [
+    "Catalogue sourceHint points to C:/Skies_Decomp/NativePort, an old path; the project is now under Integrations/GameCube/SkiesOfArcadia. This game is an own C++ reimplementation, not the translator route, so steps 1 and 3 do not apply."
+   ]
+  },
+  "bonanza": {
+   "steps": {
+    "0": {
+     "state": "done",
+     "say": "Hand-built arcade project (not the kit route): ROM import and cache work, and a launch.bat and release ZIP exist.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Arcade/BonanzaBros/docs/rom-import-and-source-package.md",
+       "what": "Importer checks; both first-run message and file picker appeared",
+       "date": "2026-09-27"
+      }
+     ]
+    },
+    "1": {
+     "state": "part",
+     "say": "Arcade game translated by hand to a native C++ port and checked against MAME, but parity work was still being established and the nativisation campaign was in progress.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Arcade/BonanzaBros/docs/bbros-nativisation-handoff.md",
+       "what": "Native owners: 144 ... 241 CONTRACTED / 508 DISCOVERED",
+       "date": "2026-08-25"
+      },
+      {
+       "root": "integrations",
+       "path": "Arcade/BonanzaBros/docs/parity-findings.md",
+       "what": "Attract-mode parity: established findings (against MAME)",
+       "date": "2026-09-08"
+      }
+     ]
+    },
+    "2": {
+     "state": "part",
+     "say": "The packaged app ran 1,100 frames headlessly; no doc says it reaches a working main menu.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Arcade/BonanzaBros/docs/rom-import-and-source-package.md",
+       "what": "ran 1,100 frames headlessly from its release directory",
+       "date": "2026-09-27"
+      }
+     ]
+    },
+    "7": {
+     "state": "part",
+     "say": "A catalogue entry and release ZIPs exist, but no document says a signed release was published.",
+     "ev": [
+      {
+       "root": "base",
+       "path": "data/catalogue.json",
+       "what": "bonanza entry with repository BonanzaBros_Arcade_NativePort",
+       "date": "unknown"
+      },
+      {
+       "root": "integrations",
+       "path": "Arcade/BonanzaBros/dist/BonanzaBros-Windows.zip",
+       "what": "release ZIP built",
+       "date": "2026-09-27"
+      }
+     ]
+    }
+   },
+   "conflicts": []
+  },
+  "deathrow": {
+   "steps": {
+    "0": {
+     "state": "done",
+     "say": "Disc installed and read; the port runs from the user's own disc (hand-made native port, not the route's raw C).",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Xbox/Deathrow/progress.json",
+       "what": "Disc install and host: done",
+       "date": "2026-10-29"
+      }
+     ]
+    },
+    "2": {
+     "state": "done",
+     "say": "Boots and the menus work; the front end is marked done.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Xbox/Deathrow/progress.json",
+       "what": "Front end and matches: done; boots: yes",
+       "date": "2026-10-29"
+      }
+     ]
+    },
+    "5": {
+     "state": "part",
+     "say": "Live and playable (0.8.1) but match-feel and bot fixes are still outstanding.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Xbox/Deathrow/progress.json",
+       "what": "playable: yes, release 0.8.1; Exact match feel ~68%",
+       "date": "2026-10-29"
+      }
+     ]
+    },
+    "7": {
+     "state": "done",
+     "say": "Public releases exist (0.8.1 on 2026-10-18) and Deathrow has a catalogue entry with a repository.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Xbox/Deathrow/progress.json",
+       "what": "Public releases 0.8.1 done",
+       "date": "2026-10-29"
+      },
+      {
+       "root": "base",
+       "path": "data/catalogue.json",
+       "what": "id deathrow, repository Deathrow_Xbox_NativePort",
+       "date": "unknown"
+      },
+      {
+       "root": "integrations",
+       "path": "Xbox/Deathrow/docs/WINDOWS_RELEASE.md",
+       "what": "Windows release notes",
+       "date": "2026-11-15"
+      }
+     ]
+    }
+   },
+   "conflicts": [
+    "Hand-made native port from before the route existed: steps 1 and 3 (raw C, nativiser) do not apply and are left unrecorded."
+   ]
+  },
+  "dragonforce": {
+   "steps": {
+    "0": {
+     "state": "done",
+     "say": "Disc is read and extracted and the automated onboarding project exists.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "SegaSaturn/Dragon Force/progress.json",
+       "what": "Disc: DF.BIN + FIELD/READY overlays - done",
+       "date": "2026-11-03"
+      },
+      {
+       "root": "integrations",
+       "path": "SegaSaturn/Dragon Force/LOCATIONS.md",
+       "what": "Automated onboarding project .work\u0007uto",
+       "date": "2026-11-25"
+      }
+     ]
+    },
+    "1": {
+     "state": "part",
+     "say": "Raw C is made (11,887 of 11,895 functions) but 4 fail the judge and 35 are untested; that count is from 2026-11-03.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "SegaSaturn/Dragon Force/progress.json",
+       "what": "1,132 pass, 4 fail, 35 untested of 1,171",
+       "date": "2026-11-03"
+      }
+     ]
+    },
+    "2": {
+     "state": "done",
+     "say": "The game boots to its title and menus in the launcher build; boot-to-battle replay runs.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "SegaSaturn/Dragon Force/.work/auto/HANDOVER.md",
+       "what": "Title screen reached (2026-11-16)",
+       "date": "2026-11-19"
+      },
+      {
+       "root": "integrations",
+       "path": "SegaSaturn/Dragon Force/LOCATIONS.md",
+       "what": "Boot-to-battle replay route on the live build",
+       "date": "2026-11-22"
+      }
+     ]
+    },
+    "3": {
+     "state": "part",
+     "say": "A nativiser report has been run but its transforms are not all built; no finished nativised build is recorded.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "SegaSaturn/Dragon Force/.work/nativiser-report/report_r_auto/REPORT.md",
+       "what": "Finished for the nativiser: no. 8 transform(s) left to build",
+       "date": "2026-11-25"
+      }
+     ]
+    },
+    "5": {
+     "state": "part",
+     "say": "A live build is in the user's hands and being play-tested; many fixes and requests are still open in the feedback ledger.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "SegaSaturn/Dragon Force/LOCATIONS.md",
+       "what": "Live build (2026-11-25, combined U143-U148...)",
+       "date": "2026-11-25"
+      },
+      {
+       "root": "integrations",
+       "path": "SegaSaturn/Dragon Force/docs/USER_FEEDBACK.md",
+       "what": "Done, live 2026-11-22 (ledger of user items)",
+       "date": "2026-11-25"
+      }
+     ]
+    },
+    "6": {
+     "state": "failed",
+     "say": "The user's laptop measured a frame time over the bar (22.65 ms p99) and performance work was ordered.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "SegaSaturn/Dragon Force/docs/USER_FEEDBACK.md",
+       "what": "the user, on the 22.65 ms p99: We need to find out why performance",
+       "date": "2026-11-24"
+      }
+     ]
+    },
+    "7": {
+     "state": "done",
+     "say": "Version v0.1.0-preview is published and passed the release check.",
+     "ev": [
+      {
+       "root": "base",
+       "path": "docs/port-contract.md",
+       "what": "Dragon Force | v0.1.0-preview | Supported ... check-port PASS",
+       "date": "2026-11-19"
+      }
+     ]
+    }
+   },
+   "conflicts": [
+    "progress.json (2026-11-03) says boots/playable not set and Native port 'not started', but LOCATIONS.md and USER_FEEDBACK.md (2026-11-25) show a live, played native build and a published preview; newer files used."
+   ]
+  },
+  "f-dragonforce2": {
+   "steps": {
+    "0": {
+     "state": "done",
+     "say": "Disc and English patch are extracted and a workspace exists.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "SegaSaturn/Dragon Force 2/progress.json",
+       "what": "Disc: 0.BIN + 7 overlays + WAZA files - done",
+       "date": "2026-11-03"
+      }
+     ]
+    },
+    "1": {
+     "state": "part",
+     "say": "Raw C is made (2,895 of 2,900) with 3 failing and 51 untested of 1,398 judged; work paused.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "SegaSaturn/Dragon Force 2/progress.json",
+       "what": "1,344 pass, 3 fail, 51 untested of 1,398",
+       "date": "2026-11-03"
+      }
+     ]
+    }
+   },
+   "conflicts": []
+  },
+  "f-penpen": {
+   "steps": {
+    "0": {
+     "state": "part",
+     "say": "Project folder, Start Game.bat and LOCATIONS.md are made and the Europe disc is in place, but disc reading and extraction have not run (1 of 11 onboard stages done).",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/PenPen/.work/onboard/OVERVIEW.md",
+       "what": "1 of 11 stages done; nothing has failed",
+       "date": "2026-11-24"
+      }
+     ]
+    }
+   },
+   "conflicts": [
+    "PenPen LOCATIONS.md says extraction ran on laptop2 (2026-11-24), but the onboarding overview of the same date shows disc and extract pending."
+   ]
+  },
+  "f-robopit": {
+   "steps": {
+    "0": {
+     "state": "done",
+     "say": "Disc is read and extracted and the game has its own start bat and port folder.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "SegaSaturn/Robopit/progress.json",
+       "what": "Disc: 0.BIN + MV.BIN - done",
+       "date": "2026-11-03"
+      },
+      {
+       "root": "integrations",
+       "path": "SegaSaturn/Robopit/LOCATIONS.md",
+       "what": "Start from the desktop: Start Game.bat",
+       "date": "2026-11-18"
+      }
+     ]
+    },
+    "1": {
+     "state": "part",
+     "say": "Raw C is made (1,824 of 1,826) with 11 failing and 82 untested; translator work paused 2026-11-02.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "SegaSaturn/Robopit/progress.json",
+       "what": "1,731 pass, 11 fail, 82 untested of 1,824",
+       "date": "2026-11-03"
+      }
+     ]
+    },
+    "2": {
+     "state": "part",
+     "say": "Logos, movie, title, menu and a fight run through the launcher headless, but the front end is not passing yet.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "SegaSaturn/Robopit/progress.json",
+       "what": "front end not passing yet (p99 speed, window and sound unproven)",
+       "date": "2026-11-03"
+      }
+     ]
+    },
+    "6": {
+     "state": "part",
+     "say": "Measured only against the old 144 fps bar on other machines, no 60 fps pass recorded; last fair run p99 15.95 ms.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "SegaSaturn/Robopit/progress.json",
+       "what": "SPEED, still FAIL: ... p99 15.95",
+       "date": "2026-11-03"
+      },
+      {
+       "root": "phangrade",
+       "path": "Tools/DecompPipeline/docs/RUNTIME_TARGET.md",
+       "what": "work p99 4.12 ms (user's laptop, no window); shown-frame p99 not measured",
+       "date": "2026-11-22"
+      }
+     ]
+    }
+   },
+   "conflicts": [
+    "Robopit is not in the catalogue (Base/data/catalogue.json), so no release is recorded."
+   ]
+  },
+  "f-speeddevils": {
+   "steps": {
+    "0": {
+     "state": "part",
+     "say": "The disc is extracted and car models are exported for launcher icons, but no project setup or start script exists yet.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/Speed Devils/progress.json",
+       "what": "Disc extracted: done; Port work: nothing started",
+       "date": "2026-10-29"
+      }
+     ]
+    }
+   },
+   "conflicts": []
+  },
+  "f-techromancer": {
+   "steps": {
+    "0": {
+     "state": "part",
+     "say": "The disc is extracted and robot models are exported for launcher icons, but no project setup or start script exists yet.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/TechRomancer/progress.json",
+       "what": "Disc extracted: done; Port work: nothing started",
+       "date": "2026-10-29"
+      },
+      {
+       "root": "integrations",
+       "path": "DreamCast/LOCATIONS.md",
+       "what": "folder's contents were not checked further",
+       "date": "2026-11-01"
+      }
+     ]
+    }
+   },
+   "conflicts": []
+  },
+  "f-toohuman": {
+   "steps": {
+    "0": {
+     "state": "done",
+     "say": "Disc unpacked, workspace set up with 88,193 functions catalogued.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Xbox360/TooHuman/progress.json",
+       "what": "Disc: executable unpacked; Workspace done",
+       "date": "2026-11-07"
+      }
+     ]
+    },
+    "1": {
+     "state": "part",
+     "say": "Every function is translated to C, but only 533 are judged (505 pass, 28 fail).",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Xbox360/TooHuman/progress.json",
+       "what": "533 judged, 505 proven; 94,305 C files",
+       "date": "2026-11-07"
+      }
+     ]
+    },
+    "2": {
+     "state": "part",
+     "say": "Boots to the title screen ('Press START'); main menu not yet reached and the title picture has bugs.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Xbox360/TooHuman/progress.json",
+       "what": "reaches the title; next: ...and the main menu",
+       "date": "2026-11-07"
+      },
+      {
+       "root": "integrations",
+       "path": "Xbox360/TooHuman/plan/TH_TRANSLATOR_HANDOVER.md",
+       "what": "Not verified: title to main menu",
+       "date": "unknown"
+      }
+     ]
+    }
+   },
+   "conflicts": []
+  },
+  "f-vigilante8": {
+   "steps": {
+    "0": {
+     "state": "done",
+     "say": "The project folder, disc extraction, workspace and a quick test-build script are set up.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/Vigilante8/LOCATIONS.md",
+       "what": "Lists disc, extracted files, workspace, port folder, Start Test Build.bat",
+       "date": "2026-11-01"
+      }
+     ]
+    },
+    "1": {
+     "state": "part",
+     "say": "Raw C exists for 2,282 matched functions, but a few rows fail or lack vectors and a whole-workspace re-verify has not been run.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/Vigilante8/progress.json",
+       "what": "Raw C: 2,282 matched ... 16 failed ... re-verify has not been run",
+       "date": "2026-11-02"
+      }
+     ]
+    },
+    "2": {
+     "state": "failed",
+     "say": "The game reaches the main menu in test runs, but the front end does not pass: garbage background, no text, Options faults, and starting a game stalls.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/Vigilante8/port/BRINGUP.md",
+       "what": "The front end does not pass. Not ready for a playtest.",
+       "date": "2026-11-24"
+      },
+      {
+       "root": "integrations",
+       "path": "DreamCast/Vigilante8/progress.json",
+       "what": "boots: to the main menu in test runs ... garbage background and no text",
+       "date": "2026-11-02"
+      }
+     ]
+    },
+    "3": {
+     "state": "not started",
+     "say": "Nothing on the nativiser is recorded for this game; the work so far is raw C and readable C.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/Vigilante8/progress.json",
+       "what": "Only raw C, readable C and port bring-up mentioned; no nativiser",
+       "date": "2026-11-02"
+      }
+     ]
+    },
+    "5": {
+     "state": "not started",
+     "say": "No playtest yet: the front end has to pass first.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/Vigilante8/progress.json",
+       "what": "No playtest yet.",
+       "date": "2026-11-02"
+      }
+     ]
+    },
+    "6": {
+     "state": "part",
+     "say": "Only measured on laptop2 without a window (21.6 to 44.2 fps), not on the launcher or the user's laptop.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/Vigilante8/progress.json",
+       "what": "21.6 to 44.2 shown fps on laptop2 without a window, not on the launcher",
+       "date": "2026-11-02"
+      }
+     ]
+    },
+    "7": {
+     "state": "not started",
+     "say": "Not in the launcher catalogue, so no release exists.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/Vigilante8/LOCATIONS.md",
+       "what": "V8 isn't in catalogue.json ... no game repo, launcher mirror or live line",
+       "date": "2026-11-01"
+      }
+     ]
+    }
+   },
+   "conflicts": [
+    "BRINGUP.md (2026-11-24) is newer than progress.json (2026-11-02) but its text still describes the 2026-11-01 runs; both agree the front end fails."
+   ]
+  },
+  "gainground": {
+   "steps": {
+    "0": {
+     "state": "done",
+     "say": "Hand-built arcade project (before the route): ROM import with file picker, checks and cache, plus launch.bat.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Arcade/GainGround/progress.json",
+       "what": "ROM import: done",
+       "date": "2026-10-29"
+      }
+     ]
+    },
+    "1": {
+     "state": "part",
+     "say": "Game functions are translated and run natively, but full arcade parity against MAME is paused.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Arcade/GainGround/progress.json",
+       "what": "paused: 35,387 pass / 59,781 differ",
+       "date": "2026-10-29"
+      }
+     ]
+    },
+    "2": {
+     "state": "done",
+     "say": "The port boots and is recorded as playable.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Arcade/GainGround/progress.json",
+       "what": "boots: yes; playable: yes, released",
+       "date": "2026-10-29"
+      }
+     ]
+    },
+    "5": {
+     "state": "part",
+     "say": "Released and playable, with the launcher fit still in progress; no playtest-loop record found.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Arcade/GainGround/progress.json",
+       "what": "Launcher integration: now",
+       "date": "2026-10-29"
+      },
+      {
+       "root": "integrations",
+       "path": "Arcade/GainGround/docs/native-game-loop-20261007.md",
+       "what": "user requested repair ... game and sound check",
+       "date": "2026-10-07"
+      }
+     ]
+    },
+    "7": {
+     "state": "done",
+     "say": "Recorded as released, with a catalogue entry and README pointing to GitHub Releases.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Arcade/GainGround/progress.json",
+       "what": "playable: yes, released",
+       "date": "2026-10-29"
+      },
+      {
+       "root": "base",
+       "path": "data/catalogue.json",
+       "what": "gainground entry, dataDirectorySince build-2026-10-17",
+       "date": "unknown"
+      }
+     ]
+    }
+   },
+   "conflicts": []
+  },
+  "lodoss": {
+   "steps": {
+    "0": {
+     "state": "done",
+     "say": "Disc data extracted and converted (models, motions, textures, audio); Lodoss was hand-built, not on the pipeline, so this only loosely fits the route.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/Lodoss/progress.json",
+       "what": "Extract and convert disc ... state done",
+       "date": "2026-10-29"
+      }
+     ]
+    },
+    "2": {
+     "state": "done",
+     "say": "The native rebuild boots to title and menus.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/Lodoss/progress.json",
+       "what": "Boot, title and menus: native, state done",
+       "date": "2026-10-29"
+      },
+      {
+       "root": "integrations",
+       "path": "DreamCast/Lodoss/docs/BOOT_TITLE_MAIN_MENU.md",
+       "what": "source-port behavior contract for boot through main menu",
+       "date": "2026-09-24"
+      }
+     ]
+    },
+    "5": {
+     "state": "part",
+     "say": "A tester preview is out, but a full playthrough is not verified (opening and tutorial only).",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/Lodoss/progress.json",
+       "what": "Full playthrough verified: opening + tutorial only, todo",
+       "date": "2026-10-29"
+      },
+      {
+       "root": "integrations",
+       "path": "DreamCast/Lodoss/docs/RELEASE.md",
+       "what": "unfinished preview for testers",
+       "date": "2026-10-18"
+      }
+     ]
+    },
+    "7": {
+     "state": "part",
+     "say": "A development preview (v0.1.0-preview.20) is published for testers, but it is not a signed finished release; no signing evidence was found.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/Lodoss/docs/RELEASE.md",
+       "what": "already published release ... development preview",
+       "date": "2026-10-18"
+      },
+      {
+       "root": "base",
+       "path": "data/catalogue.json",
+       "what": "lodoss entry, repository RecordOfLodossWar_DC_NativePort",
+       "date": "unknown"
+      }
+     ]
+    }
+   },
+   "conflicts": []
+  },
+  "mechassault": {
+   "steps": {
+    "0": {
+     "state": "part",
+     "say": "Only the disc image is in the folder; nothing is extracted and no project is set up.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Xbox/MechAssault/MechAssault.xiso.iso",
+       "what": "iso present; artifacts folder empty",
+       "date": "2026-08-14"
+      },
+      {
+       "root": "integrations",
+       "path": "Xbox/LOCATIONS.md",
+       "what": "MechAssault: workspace none, only artifacts",
+       "date": "unknown"
+      },
+      {
+       "root": "base",
+       "path": "data/catalogue.json",
+       "what": "entry has no repository or executable",
+       "date": "unknown"
+      }
+     ]
+    }
+   },
+   "conflicts": []
+  },
+  "nhlhitz": {
+   "steps": {
+    "0": {
+     "state": "done",
+     "say": "Disc read and extracted; the port runs from the user's disc (hand-made native port, not the route's raw C).",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Xbox/NHL Hitz 2003/progress.json",
+       "what": "boots: yes; builds: yes",
+       "date": "2026-10-29"
+      },
+      {
+       "root": "integrations",
+       "path": "Xbox/NHL Hitz 2003/LOCATIONS.md",
+       "what": "game files and workspace listed",
+       "date": "unknown"
+      }
+     ]
+    },
+    "2": {
+     "state": "done",
+     "say": "Boots and the original menus and options work.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Xbox/NHL Hitz 2003/progress.json",
+       "what": "Front end: done",
+       "date": "2026-10-29"
+      },
+      {
+       "root": "integrations",
+       "path": "Xbox/NHL Hitz 2003/docs/MAIN_MENU_AUDIT.md",
+       "what": "main menu audit doc exists",
+       "date": "unknown"
+      }
+     ]
+    },
+    "5": {
+     "state": "part",
+     "say": "Playable preview release, but gameplay is only about 35% matched and fixes continue.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Xbox/NHL Hitz 2003/progress.json",
+       "what": "playable: yes, 0.2.0-preview.8; parity ~35%",
+       "date": "2026-10-29"
+      }
+     ]
+    },
+    "6": {
+     "state": "part",
+     "say": "Measured at 2560x1600 on an RTX 5080 laptop for 144 fps (holds); no recorded 60 fps launcher result.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Xbox/NHL Hitz 2003/docs/AGENT_HANDOFF.md",
+       "what": "144 fps holds in steady state everywhere",
+       "date": "2026-10-17"
+      },
+      {
+       "root": "integrations",
+       "path": "Xbox/NHL Hitz 2003/docs/PERFORMANCE.md",
+       "what": "benchmark at caps up to 144",
+       "date": "2026-10-13"
+      }
+     ]
+    },
+    "7": {
+     "state": "part",
+     "say": "Only a preview prerelease (0.2.0-preview.8) has been shipped; it has a catalogue entry.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Xbox/NHL Hitz 2003/progress.json",
+       "what": "0.2.0-preview.8 shipped 2026-10-18",
+       "date": "2026-10-29"
+      },
+      {
+       "root": "base",
+       "path": "data/catalogue.json",
+       "what": "id nhlhitz, repository NHLHitz2003_Xbox_NativePort",
+       "date": "unknown"
+      }
+     ]
+    }
+   },
+   "conflicts": [
+    "Hand-made native port from before the route existed: steps 1 and 3 do not apply and are left unrecorded."
+   ]
+  },
+  "phantom": {
+   "steps": {
+    "0": {
+     "state": "done",
+     "say": "Disc installed and read; the port runs from the user's disc (hand-made native port, not the route's raw C).",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Xbox/PhantomCrash/progress.json",
+       "what": "Disc install and host: done",
+       "date": "2026-10-29"
+      }
+     ]
+    },
+    "2": {
+     "state": "done",
+     "say": "Boots and the whole game is playable, including menus.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Xbox/PhantomCrash/progress.json",
+       "what": "boots: yes; Whole game playable: done",
+       "date": "2026-10-29"
+      }
+     ]
+    },
+    "5": {
+     "state": "part",
+     "say": "Live (v0.5.22) and playable; S.L.A.I. pack bugs still open.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Xbox/PhantomCrash/progress.json",
+       "what": "playable: yes, v0.5.22; slai bugs open",
+       "date": "2026-10-29"
+      }
+     ]
+    },
+    "7": {
+     "state": "done",
+     "say": "Public release v0.5.22 exists and Phantom Crash has a catalogue entry with a repository.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "Xbox/PhantomCrash/progress.json",
+       "what": "Public releases v0.5.22 done",
+       "date": "2026-10-29"
+      },
+      {
+       "root": "base",
+       "path": "data/catalogue.json",
+       "what": "id phantom, repository PhantomCrash_Xbox_NativePort",
+       "date": "unknown"
+      },
+      {
+       "root": "integrations",
+       "path": "Xbox/PhantomCrash/docs/WINDOWS_RELEASE.md",
+       "what": "release doc exists",
+       "date": "unknown"
+      }
+     ]
+    }
+   },
+   "conflicts": [
+    "Hand-made native port from before the route existed: steps 1 and 3 do not apply and are left unrecorded."
+   ]
+  },
+  "powerstone2": {
+   "steps": {
+    "0": {
+     "state": "done",
+     "say": "Project set up, discs extracted, game folder and Start Game.bat exist.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/PowerStone2/LOCATIONS.md",
+       "what": "disc, extracted data and workspace paths listed",
+       "date": "unknown"
+      }
+     ]
+    },
+    "1": {
+     "state": "part",
+     "say": "Raw C is translated and judged, but a full restamp and the 631-function rejudge are still owed.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/PowerStone2/progress.json",
+       "what": "Debt: full restamp and the 631-function rejudge",
+       "date": "2026-11-02"
+      }
+     ]
+    },
+    "2": {
+     "state": "done",
+     "say": "The game boots and its menus work in the live build.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/PowerStone2/progress.json",
+       "what": "boots: 2026-10-29 (menus); launcher check passed",
+       "date": "2026-11-02"
+      }
+     ]
+    },
+    "5": {
+     "state": "part",
+     "say": "A live build is out and passed the launcher check, but front-end items and user judgements are still open.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/PowerStone2/progress.json",
+       "what": "Live: game 033c615 ... Open on the front end: load-point stutter",
+       "date": "2026-11-02"
+      }
+     ]
+    },
+    "6": {
+     "state": "failed",
+     "say": "Timing through the launcher at 2560x1600 failed: frame p99 21.87 ms, above even the 16.67 ms bar.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/PowerStone2/progress.json",
+       "what": "frame p99 21.87 ms against 6.94 ... fails",
+       "date": "2026-11-02"
+      }
+     ]
+    }
+   },
+   "conflicts": [
+    "PowerStone2 progress.json (2026-11-02) is older than LOCATIONS.md, which mentions a live speed build 94956802 pushed 2026-11-05; the newer timing result was not found, so the 2026-11-02 fail is used."
+   ]
+  },
+  "saturnbomberman": {
+   "steps": {
+    "0": {
+     "state": "done",
+     "say": "Discs are extracted and an automated onboarding project exists.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "SegaSaturn/SaturnBomberman/progress.json",
+       "what": "Disc: game body, launcher, XBAND, NetLink - done",
+       "date": "2026-11-03"
+      },
+      {
+       "root": "integrations",
+       "path": "SegaSaturn/SaturnBomberman/LOCATIONS.md",
+       "what": "Automated onboarding .work\u0007uto",
+       "date": "2026-11-16"
+      }
+     ]
+    },
+    "1": {
+     "state": "part",
+     "say": "Raw C is made (13,035 of 13,044); 4,360 of 4,435 pass, 3 fail, 72 untested.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "SegaSaturn/SaturnBomberman/progress.json",
+       "what": "4,360 pass, 3 fail, 72 untested of 4,435",
+       "date": "2026-11-03"
+      }
+     ]
+    },
+    "2": {
+     "state": "done",
+     "say": "The port boots to the title and menus (replay to Battle proven); a pause menu was added 2026-11-18. A full front-end pass is not recorded.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "SegaSaturn/SaturnBomberman/.work/auto/HANDOVER.md",
+       "what": "menu frames from 8600 to 13300 identical; pause menu",
+       "date": "2026-11-18"
+      }
+     ]
+    },
+    "7": {
+     "state": "done",
+     "say": "Version v0.1.0-preview is published and passed the release check.",
+     "ev": [
+      {
+       "root": "base",
+       "path": "docs/port-contract.md",
+       "what": "Saturn Bomberman | v0.1.0-preview | check-port PASS",
+       "date": "2026-11-19"
+      }
+     ]
+    }
+   },
+   "conflicts": [
+    "progress.json (2026-11-03) says Native port 'not started', but HANDOVER.md (2026-11-18) and port-contract.md (2026-11-19) show a booting native build and a published preview; newer used. OVERVIEW.md (2026-11-18) shows 3 of 9 onboard stages, older than the handover's work."
+   ]
+  },
+  "spawn": {
+   "steps": {
+    "0": {
+     "state": "done",
+     "say": "Project set up, discs extracted, game folder and Start Game.bat exist.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/Spawn In the Demon's Hand/LOCATIONS.md",
+       "what": "disc and extracted data paths listed",
+       "date": "unknown"
+      }
+     ]
+    },
+    "1": {
+     "state": "done",
+     "say": "Raw C is built and runs the whole game.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/Spawn In the Demon's Hand/progress.json",
+       "what": "live build runs the whole game with its scenery drawn",
+       "date": "2026-11-03"
+      }
+     ]
+    },
+    "2": {
+     "state": "done",
+     "say": "The front end boots and passed its pass list.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/Spawn In the Demon's Hand/progress.json",
+       "what": "boots: yes (front end); spawn_frontend_passlist.md",
+       "date": "2026-11-03"
+      }
+     ]
+    },
+    "3": {
+     "state": "part",
+     "say": "A speed build exists (kit spawn-speed) that matches the candidate frame for frame, but it is not live yet.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/Spawn In the Demon's Hand/progress.json",
+       "what": "speed build ... goes live after fps144 lands its sq_fast fix",
+       "date": "2026-11-03"
+      }
+     ]
+    },
+    "5": {
+     "state": "part",
+     "say": "A live build exists and passed the launcher check; several fixes and the user's yes are still open.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/Spawn In the Demon's Hand/progress.json",
+       "what": "Live since 2026-11-03 20:58 ... Open: camera value, two-player split view",
+       "date": "2026-11-03"
+      }
+     ]
+    },
+    "6": {
+     "state": "part",
+     "say": "Measured on the main laptop at 2560x1600 through the launcher: p99 10.55 to 10.98 ms, under 16.67 ms but over the old 6.94 ms bar; no 60 fps verdict recorded.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/Spawn In the Demon's Hand/progress.json",
+       "what": "attract p99 10.55 ms, arcade route p99 10.98 ms",
+       "date": "2026-11-03"
+      }
+     ]
+    }
+   },
+   "conflicts": [
+    "progress.json (2026-11-03) judges against 144 fps, before the 2026-11-24 move to 60 fps; no newer file was read."
+   ]
+  },
+  "toycommander": {
+   "steps": {
+    "0": {
+     "state": "done",
+     "say": "Project set up, disc extracted, game folder and Start Game.bat exist.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/ToyCommander/LOCATIONS.md",
+       "what": "disc, data and workspace paths listed",
+       "date": "unknown"
+      }
+     ]
+    },
+    "1": {
+     "state": "done",
+     "say": "All 2,731 functions are in raw C and judged clean on the current oracle stamp.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/ToyCommander/progress.json",
+       "what": "raw C 2,731 of 2,731 ... under the current judge",
+       "date": "2026-11-03"
+      }
+     ]
+    },
+    "2": {
+     "state": "done",
+     "say": "The game builds, boots and is playable.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/ToyCommander/progress.json",
+       "what": "builds yes, boots yes, playable yes",
+       "date": "2026-11-03"
+      }
+     ]
+    },
+    "5": {
+     "state": "part",
+     "say": "A live build is playable, but round 6 and the blue-disc fix wait for the user's yes.",
+     "ev": [
+      {
+       "root": "integrations",
+       "path": "DreamCast/ToyCommander/progress.json",
+       "what": "tc-regress takes round 6 to live with the user's yes",
+       "date": "2026-11-03"
+      }
+     ]
+    }
+   },
+   "conflicts": []
+  }
+ }
+}

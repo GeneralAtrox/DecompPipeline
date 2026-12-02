@@ -1,0 +1,161 @@
+# tools/merge_check.py: the known hits a merge may keep (check, count, path, what), tab-separated. This list
+# may only shrink: fix a hit, then  py -3.12 tools/merge_check.py --ratchet
+# Raised or added by the no-tests merge onto master 377786d03 (2026-11-25): master's files that grew past their
+# allowance after the branch was cut (size: core/check.py, core/compare.py, port/saturn/sat_call.c, sat_interp.c, sat_mem.c,
+# port/tools/contract_doc.py, gen_saturn.py, xb_call.c, xenontranslate/translate.py, vmx.py; new: docs/NATIVISER.md) and the
+# triage's merge rows; splitting them is not mechanical, so each waits for its own card.
+drift	1	port/saturn/sat_v2p.c	pacing of its own
+drift	1	targets/xbox360_ppc/port/games/too_human/xb_native_th.c	a log of its own
+drift	1	targets/xbox360_ppc/port/runtime/xb_flow.c	pacing of its own
+drift	1	targets/xbox360_ppc/port/runtime/xb_gpu_draw.h	pacing of its own
+drift	1	targets/xbox360_ppc/port/runtime/xb_main.c	pacing of its own
+drift	1	targets/xbox360_ppc/port/runtime/xb_xma_hw.c	pacing of its own
+drift	2	targets/xbox360_ppc/port/runtime/xb_imports_krnl.h	pacing of its own
+game	1	port/runtime/guest_mem.c	8c2d2d0a
+game	1	port/tools/perf.py	Toy Commander
+game	1	port/tools/perf_report.py	Spawn
+game	1	port/tools/perf_report.py	Toy Commander
+game	2	port/base/perf.c	Spawn
+game	3	port/tools/perf.py	Spawn
+path	1	docs/DREAMCAST_BUILD_VERSIONS.md	machine path
+path	1	docs/GAMECUBE_BUILD_VERSIONS.md	machine path
+path	1	docs/HANDOVER_CHECK.md	machine path
+path	1	docs/NEW_GAME.md	machine path
+path	1	docs/SATURN_BUILD_VERSIONS.md	machine path
+path	1	docs/XBOX360_BUILD_VERSIONS.md	machine path
+path	1	docs/XBOX_BUILD_VERSIONS.md	machine path
+path	1	docs/external/n64/SOURCE.md	machine path
+path	1	docs/launcher_backup/saturn_local.py	machine path
+path	1	docs/x360/EXCEPTIONS_AND_LONGJMP.md	machine path
+path	1	port/base/level_edit.cpp	machine path
+path	1	port/saturn/sat_gpu.h	machine path
+path	1	port/saturn/sat_v1g.c	machine path
+path	1	port/saturn/sat_v1g_rec.c	machine path
+path	1	targets/xbox360_ppc/tools/vote_corpus.py	machine path
+path	1	tools/AutoOnboard/onboard_remote.py	machine path
+path	1	tools/x360_vote.py	machine path
+path	2	docs/launcher_backup/Robopit/Start Game.bat	machine path
+path	2	docs/launcher_backup/live/live_push.py	machine path
+path	2	tools/symset_consoles.py	machine path
+path	4	docs/launcher_backup/launch.py	machine path
+path	5	tools/AutoOnboard/onboard_sat.py	machine path
+path	7	docs/launcher_backup/README.md	machine path
+size	476	docs/NATIVISER.md	
+size	1103	targets/saturn_sh2/translator/sh2translate/cfgstruct.py	
+size	1104	targets/gamecube_ppc/translator/ppctranslate/cfgstruct.py	
+size	1116	targets/xbox360_ppc/translator/xenontranslate/vmx.py	
+size	1123	targets/xbox360_ppc/translator/xenontranslate/cfgstruct.py	
+size	1226	core/rtx/lift.py	
+size	1244	targets/dreamcast_sh4/translator/sh4translate/cfgstruct.py	
+size	1375	targets/xbox360_ppc/port/runtime/xb_gpu_draw.h	
+size	1478	targets/gamecube_ppc/translator/ppctranslate/translate.py	
+size	1524	targets/xbox360_ppc/translator/xenontranslate/translate.py	
+size	1711	targets/saturn_sh2/translator/sh2translate/translate.py	
+size	2064	tools/AutoOnboard/onboard_sat.py	
+size	3130	targets/dreamcast_sh4/translator/sh4translate/translate.py	
+size	401	targets/gamecube_ppc/translator/ppctranslate/emit.py	
+size	402	targets/saturn_sh2/ghidra_scripts/TcVectors.java	
+size	403	port/runtime/gdi.c	
+size	403	tools/helper_abi.py	
+size	410	port/tools/contract_doc.py	
+size	406	targets/xbox360_ppc/tools/vote_settle.py	
+size	408	docs/NEW_GAME.md	
+size	409	port/tools/gen_port.py	
+size	411	port/saturn/sat_mem.c	
+size	411	docs/proofs/judge-gaps.md	
+size	412	port/saturn/sat_inb.c	
+size	412	targets/xbox360_ppc/runtime/tc_rt.c	
+size	413	targets/saturn_sh2/ghidra_scripts/TcOracle.java	
+size	414	tests/test_fmac.py	
+size	422	targets/dreamcast_sh4/runtime_rd/rd_veh.c	
+size	422	tests/test_track.py	
+size	423	targets/gamecube_ppc/runtime/tc_rt.c	
+size	439	docs/proofs/2026-11-25-no-tests/triage.md	
+size	426	port/saturn/sat_v2p.c	
+size	428	targets/dreamcast_sh4/runtime_rd/rd_sh4.c	
+size	433	tools/AutoOnboard/onboard_prove.py	
+size	437	targets/xbox360_ppc/port/runtime/xb_d3d_vtx.h	
+size	453	core/check.py	
+size	449	targets/xbox360_ppc/port/runtime/xb_imports_xam.h	
+size	450	port/README.md	
+size	452	targets/xbox360_ppc/translator/xenontranslate/emit.py	
+size	455	tools/AutoOnboard/onboard_estimate.py	
+size	457	core/job.py	
+size	458	targets/xbox360_ppc/DESIGN.md	
+size	461	docs/GAMECUBE_BUILD_VERSIONS.md	
+size	463	port/saturn/sat_vdp2.c	
+size	467	targets/xbox360_ppc/tools/vote_encode.py	
+size	469	tools/regress_project.py	
+size	471	targets/xbox360_ppc/port/runtime/xb_file.c	
+size	471	targets/xbox360_ppc/port/runtime/xb_imports_krnl.h	
+size	472	tools/AutoOnboard/onboard_stages.py	
+size	488	core/compare.py	
+size	479	targets/gamecube_ppc/template/TcInputs.java	
+size	479	targets/xbox360_ppc/tools/ppcscan.py	
+size	483	port/base/np_udp.c	
+size	492	core/sz_entry.py	
+size	504	targets/xbox360_ppc/translator/xenontranslate/structure.py	
+size	506	targets/saturn_sh2/translator/sh2translate/structure.py	
+size	510	targets/saturn_sh2/translator/sh2translate/simplify.py	
+size	511	targets/dreamcast_sh4/translator/sh4translate/structure.py	
+size	521	targets/gamecube_ppc/translator/ppctranslate/structure.py	
+size	523	tests/test_own_translators.py	
+size	533	targets/dreamcast_sh4/translator/sh4translate/simplify.py	
+size	533	targets/xbox360_ppc/port/runtime/xb_mem.c	
+size	538	port/saturn/sat_scsp.c	
+size	542	targets/saturn_sh2/runtime/tc_rt.c	
+size	550	targets/xbox360_ppc/port/runtime/xb_d3d_vconv.h	
+size	551	targets/xbox360_ppc/port/runtime/xb_d3d_draw.h	
+size	553	core/agent.py	
+size	553	tools/AutoOnboard/autoonboard.py	
+size	555	core/ghidra_broker.py	
+size	603	targets/xbox360_ppc/port/runtime/xb_call.c	
+size	582	core/readable_check.py	
+size	582	targets/xbox360_ppc/port/tools/gen_xbox.py	
+size	585	port/saturn/sat_cd.c	
+size	587	targets/dreamcast_sh4/runtime/tc_rt.c	
+size	588	targets/xbox360_ppc/translator/xenontranslate/decode.py	
+size	595	core/ghidra.py	
+size	597	targets/gamecube_ppc/translator/ppctranslate/expr.py	
+size	599	core/rtx/fields.py	
+size	599	targets/xbox360_ppc/port/runtime/xb_d3d_cb.h	
+size	604	tools/wave.py	
+size	620	targets/xbox360_ppc/port/runtime/xb_d3d_res.h	
+size	621	docs/PROOF_GATES.md	
+size	624	targets/xbox360_ppc/translator/xenontranslate/expr.py	
+size	637	port/saturn/sat_m68k.c	
+size	642	port/saturn/sat_text.c	
+size	649	targets/gamecube_ppc/tools/rvz.py	
+size	670	core/rtx/cast.py	
+size	678	targets/xbox360_ppc/port/runtime/xb_d3d.c	
+size	693	targets/xbox360_ppc/translator/xenontranslate/passes.py	
+size	710	tools/m68k_translate.py	
+size	713	targets/gamecube_ppc/translator/ppctranslate/passes.py	
+size	721	targets/xbox360_ppc/port/runtime/xb_gpu.c	
+size	730	port/tools/gen_saturn.py	
+size	724	targets/xbox360_ppc/port/tools/shader_convert.py	
+size	730	port/base/netplay.c	
+size	735	targets/gamecube_ppc/tools/gcdisc.py	
+size	736	tools/selective_restamp.py	
+size	789	targets/xbox360_ppc/port/runtime/xb_d3d_tex.h	
+size	846	port/saturn/sat_interp.c	
+size	838	core/rtx/flow.py	
+size	826	tools/jobreg.py	
+size	860	port/saturn/sat_call.c	
+size	889	tools/wave_game.py	
+size	986	core/stack_overread.py	
+x360hw	1	targets/xbox360_ppc/port/runtime/xb.h	XMA hardware model
+x360hw	1	targets/xbox360_ppc/port/runtime/xb_d3d_cb.h	eDRAM model
+x360hw	1	targets/xbox360_ppc/port/runtime/xb_gpu_fcap.h	eDRAM model
+x360hw	1	targets/xbox360_ppc/port/runtime/xb_imports_krnl.h	XMA hardware model
+x360hw	1	targets/xbox360_ppc/port/tools/gen_xbox.py	XMA hardware model
+x360hw	16	targets/xbox360_ppc/port/runtime/xb_d3d.c	eDRAM model
+x360hw	16	targets/xbox360_ppc/port/runtime/xb_xma_hw.c	XMA hardware model
+x360hw	3	targets/xbox360_ppc/port/runtime/xb_gpu.c	eDRAM model
+x360hw	5	targets/xbox360_ppc/port/runtime/xb.h	eDRAM model
+x360hw	5	targets/xbox360_ppc/port/runtime/xb_xma_dll.c	XMA hardware model
+x360hw	5	targets/xbox360_ppc/port/runtime/xb_xma_dll.h	XMA hardware model
+x360hw	59	targets/xbox360_ppc/port/runtime/xb_d3d_edram.h	eDRAM model
+x360hw	6	targets/xbox360_ppc/port/runtime/xb_d3d_res.h	eDRAM model
+x360hw	6	targets/xbox360_ppc/port/runtime/xb_gpu_draw.h	eDRAM model
+x360hw	7	targets/xbox360_ppc/port/runtime/xb_d3d_draw.h	eDRAM model

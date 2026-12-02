@@ -292,6 +292,8 @@ static void bus_write(u32 a, u32 size, u32 value)
 
 u32 sat_rd_ring[8], sat_rd_n; /* the last reads: what a stuck wait was reading */
 static u32 g_reads; /* plain reads: a long run of them is a wait on a flag an interrupt or the other CPU sets */
+u32 sat_mem_reads(void) { return g_reads; }
+u32 *sat_mem_reads_at(void) { return &g_reads; } /* sat_wait.c: a wait loop's skipped passes count their reads */
 #define RAMH(a) (((a) >> 24 & 0xdu) == 6u || ((a) >> 24 & 0xdu) == 7u) /* 0x06.. / 0x07.. through bit 29 */
 
 u32 rd32(u32 a)

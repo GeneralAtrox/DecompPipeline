@@ -55,9 +55,9 @@ misses and are reported. Loads are already timed by the port's own disc reads an
 
 ## Checks
 
-- A unit test of `pacing_profile.py` on a synthetic steps file (known slow frames in, the right profile out).
+- `pacing_profile.py` run on a synthetic steps file (known slow frames in, the right profile out).
 - A runtime test that `--pacing original` on the fixed clock adds exactly the profile's blanks (port_vblank_count).
-- `tests/test_port_contract.py`: the new enhancement is in the table and off in check runs.
+- The new enhancement is in the contract table and off in check runs.
 - One named cross-check per game: `tools/rate_compare.py` style, the port's slow stretch next to Flycast's capture
   (`emu_capture.py`), the user watching both.
 

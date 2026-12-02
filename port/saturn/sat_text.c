@@ -17,6 +17,11 @@
  *     same item in an older colour if one is made (a fade), else the original lettering's own dots, for that frame. A
  *     game may ask for images ahead of time (sat_text_warm, sat_text_job). Shots (--clear-text-shot) make them at once.
  *
+ * The cache lets images go a few at a time: past half full (or 112 MB) each post frees up to EVICT_STEP images unused
+ * for KEEP_POSTS posts; only past three quarters (or 160 MB) is every unused one freed at once. Their textures go back
+ * through cpu_present_unprepare, released by the thread that shows frames (leaving the title once let go of about 255
+ * images on the game's thread at once: a stop of up to 1.75 s on the user's laptop, U122).
+ *
  * Off (or no hook) nothing here runs: the list is drawn and composed exactly as before, and the guest framebuffer, VRAM
  * and work RAM are never written by any of this. Checks and scripted runs have it off unless --clear-text-shot K is
  * given (then each --dump-frames shot also writes frame_N_clear.png, k times the size, with the images drawn in).
@@ -37,7 +42,7 @@
 #include "console.h"
 #include "present_cpu.h"
 
-enum { MAXIT = 1024, POOL = 1 << 19, MAXDOT = 64 * 256, OVN = 2048, CACHE = 8192, KEEP_POSTS = 8 };
+enum { MAXIT = 1024, POOL = 1 << 19, MAXDOT = 64 * 256, OVN = 2048, CACHE = 8192, KEEP_POSTS = 8, EVICT_STEP = 64 };
 typedef struct { int x0, y0, x1, y1, w, tag, visit; u16 *bef, *aft; } Item;
 typedef struct { const u8 *guest, *src; u8 *shown; u16 *mask; int valid, sh, ox, n; u32 bytes; Item it[MAXIT]; } Slot;
 typedef struct { PresentImage im; u64 key, skey; u32 last; volatile LONG ready; } Img; /* the pixels follow it in the same block */
@@ -63,8 +68,9 @@ static int g_cpu[2]; /* each framebuffer: the CPU wrote into it since its list *
 static u32 g_tex_out, g_log_from; /* --clear-text-log hex@N: from vertical blank N */
 /* the maker thread: jobs g_jh..g_jt (a job's place is free once it is done); the newest ready image of each shape */
 static Job g_job[JOBS];
+static u32 g_n_waited; /* first sights that waited for the maker thread */
 static u32 g_jh, g_jt, g_n_made, g_n_warm, g_n_frames, g_n_stand, g_n_older;
-static int g_async = -1;
+static int g_async = -1, g_shot_maker; /* g_shot_maker: --clear-text-maker on */
 static CRITICAL_SECTION g_jcs;
 static CONDITION_VARIABLE g_jcv, g_jdone;
 static Img *g_shape[SHAPES];
@@ -218,14 +224,20 @@ int sat_text_scale(void)
 }
 
 /* ---- the images, cached by their dots (an id each; freed once no slot can show them) ---- */
-static void evict(void)
+static int stale(const Img *m) { return m->ready && m->last + KEEP_POSTS < g_posts; } /* (an image being made is kept) */
+
+/* up to `most` images no slot can show freed, the rest put back in the table */
+static void evict(u32 most)
 {
     Img *keep[CACHE];
-    u32 n = 0;
+    u32 n = 0, gone = 0, any = 0;
+    for (u32 i = 0; i < CACHE && !any; i++) any = g_cache[i] && stale(g_cache[i]);
+    if (!any) return;
     for (u32 i = 0; i < CACHE; i++) {
         Img *m = g_cache[i];
         if (!m) continue;
-        if (m->ready && m->last + KEEP_POSTS < g_posts) { /* (an image being made is kept) */
+        if (gone < most && stale(m)) {
+            gone++;
             if (g_shape[m->skey % SHAPES] == m) g_shape[m->skey % SHAPES] = NULL;
             cpu_present_unprepare(&m->im);
             g_bytes -= sizeof *m + (size_t)m->im.w * m->im.h * 4u, free(m);
@@ -250,7 +262,7 @@ static Img *make(u64 key, int kw, int kh)
 {
     Img *m;
     u32 s;
-    if (g_ncache > CACHE * 3 / 4 || g_bytes > (size_t)160 << 20) evict();
+    if (g_ncache > CACHE * 3 / 4 || g_bytes > (size_t)160 << 20) evict(CACHE); /* (the gradual eviction fell behind) */
     if (g_ncache > CACHE * 3 / 4 || !(m = (Img *)malloc(sizeof *m + (size_t)kw * (size_t)kh * 4u))) return NULL;
     m->key = key, m->skey = 0, m->ready = 0, m->last = g_posts, m->im.id = g_next_id++, m->im.w = (u32)kw, m->im.h = (u32)kh, m->im.px = (const u32 *)(m + 1), m->im.srv = NULL;
     for (s = (u32)(key % CACHE); g_cache[s]; s = (s + 1) % CACHE) {}
@@ -308,7 +320,7 @@ static int async(void)
 {
     HANDLE t;
     if (g_async >= 0) return g_async;
-    g_async = !g_shot_k && cpu_present_threaded();
+    g_async = (!g_shot_k || g_shot_maker) && (cpu_present_threaded() || g_shot_maker);
     if (g_async) {
         InitializeCriticalSection(&g_jcs), InitializeConditionVariable(&g_jcv), InitializeConditionVariable(&g_jdone);
         if ((t = CreateThread(NULL, 0, maker, NULL, 0, NULL)) == NULL) g_async = 0;
@@ -358,18 +370,28 @@ static u64 item_key(int tag, int k, int w, int h, const u8 *on, const u32 *dots,
     return c;
 }
 
-/* the item's image, found, made now (no maker thread) or asked for; NULL when it is not ready */
-static Img *image(int x, int y, int w, int h, int tag, int k, const u32 *dots, const u8 *on, int warm)
+/* the item's image, found, made now (no maker thread, or now: the game wants this tag's first sight whole) or asked for;
+ * NULL when it is not ready. now: one being made is waited for */
+static Img *image(int x, int y, int w, int h, int tag, int k, const u32 *dots, const u8 *on, int warm, int now)
 {
     u64 skey, key = item_key(tag, k, w, h, on, dots, &skey);
     Img *m = find(key);
+    if (m && !m->ready && now && g_async > 0) {
+        g_n_waited++;
+        EnterCriticalSection(&g_jcs);
+        while (!*(volatile LONG *)&m->ready) SleepConditionVariableCS(&g_jdone, &g_jcs, INFINITE);
+        LeaveCriticalSection(&g_jcs);
+    }
     if (m) return m->ready ? m : NULL;
-    if (async() && !room()) return NULL;
+    if (async() && !room() && !now) return NULL;
     if ((m = make(key, w * k, h * k)) == NULL) return NULL;
     m->skey = skey;
-    if (!async()) {
+    if (!async() || now) {
         SatTextItem it = {x, y, w, h, tag, dots, on};
-        make_pixels(m, &it, k), m->ready = 1, g_n_made++;
+        make_pixels(m, &it, k), g_n_made++;
+        if (async() && !now) cpu_present_prepare(&m->im); /* its texture made where it is shown (a frame's wait for the lock here) */
+        if (async()) InterlockedExchange(&m->ready, 1);
+        else m->ready = 1;
         return m;
     } else {
         Job j;
@@ -385,26 +407,46 @@ static Img *image(int x, int y, int w, int h, int tag, int k, const u32 *dots, c
 
 void sat_text_warm(int tag, int w, int h, const u32 *dots, const u8 *on)
 {
-    if (w > 0 && h > 0 && w * h <= MAXDOT && async()) image(0, 0, w, h, tag, sat_text_scale(), dots, on, 1);
+    if (w > 0 && h > 0 && w * h <= MAXDOT && async()) image(0, 0, w, h, tag, sat_text_scale(), dots, on, 1, 0);
 }
 
 /* one item's dots (g_on: lit where the lettering changed the picture) at picture dot X0, Y0: its image, else the same
  * lettering in an older colour, else the original lettering's own dots for this frame */
 static u32 g_dots[MAXDOT];
 static u8 g_on[MAXDOT];
+static int (*g_first_now)(int tag);
+static u32 g_n_now, g_n_slow, g_steps_older; /* --clear-text-steps older: only a shape's first sight made at once (U130) */
+
+/* a game: tags whose every new image (each fade step too) is made at once; U130's first sight only left a dark one standing (U143) */
+void sat_text_first_now(int (*fn)(int tag)) { g_first_now = fn; }
 static void show(u32 *px, u32 pw, u32 pox, int X0, int Y0, int w, int h, int tag, int k, int *stand, int *older)
 {
     u64 key;
     Img *m;
     if (!g_stand_every || ++g_stand_k % g_stand_every) { /* --clear-text-stand N (a test aid): every Nth item stands in */
-        if ((m = image(X0 - (int)pox, Y0, w, h, tag, k, g_dots, g_on, 0)) != NULL) {
+        LARGE_INTEGER t0, t1, f;
+        Img *old;
+        int first;
+        item_key(tag, k, w, h, g_on, g_dots, &key);
+        old = g_shape[key % SHAPES];
+        if (old && (old->skey != key || !old->ready)) old = NULL;
+        first = g_first_now && g_first_now(tag) && (!old || !g_steps_older); /* made below (sent, it waits behind the queue) */
+        if (!first && (m = image(X0 - (int)pox, Y0, w, h, tag, k, g_dots, g_on, 0, 0)) != NULL) {
             g_shape[m->skey % SHAPES] = m;
             add((float)X0, (float)Y0, (float)w, (float)h, m);
             return;
         }
-        item_key(tag, k, w, h, g_on, g_dots, &key);
-        if ((m = g_shape[key % SHAPES]) != NULL && m->skey == key && m->ready) {
-            add((float)X0, (float)Y0, (float)w, (float)h, m), *older = 1;
+        if (old && !first) {
+            add((float)X0, (float)Y0, (float)w, (float)h, old), *older = 1;
+            return;
+        }
+        QueryPerformanceCounter(&t0);
+        if (first && (m = image(X0 - (int)pox, Y0, w, h, tag, k, g_dots, g_on, 0, 1)) != NULL) {
+            double ms;
+            QueryPerformanceCounter(&t1), QueryPerformanceFrequency(&f), ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)f.QuadPart;
+            if (ms > 8.0 && g_n_slow++ < 20) port_log("clear text: tag %x, %dx%d, its first sight made at once in %.1f ms (%u waited so far)\n", (unsigned)tag, w, h, ms, g_n_waited);
+            g_shape[m->skey % SHAPES] = m, g_n_now++; /* made now (sat_text_first_now) */
+            add((float)X0, (float)Y0, (float)w, (float)h, m);
             return;
         }
     }
@@ -457,9 +499,9 @@ void sat_text_frame(u32 *px, u32 pw, u32 ph, u32 pox)
     }
     if (g_sp_n) sat_v2p_standins(g_sp_pos, g_sp_col, g_sp_n);
     g_n_frames++, g_n_stand += stand, g_n_older += older;
-    if (g_async > 0 && g_n_frames % 1000u == 0)
-        port_log("clear text: %u pictures: %u images made (%u ahead of time), %u pictures with an original standing in, %u with an older colour\n",
-                 g_n_frames, g_n_made, g_n_warm, g_n_stand, g_n_older);
+    if (g_async > 0 && (g_n_frames % 1000u == 0 || g_n_frames == 100u || g_n_frames == 200u || g_n_frames == 300u || g_n_frames == 500u))
+        port_log("clear text: %u pictures: %u images made (%u ahead of time, %u at first sight), %u pictures with an original standing in, %u with an older colour\n",
+                 g_n_frames, g_n_made, g_n_warm, g_n_now, g_n_stand, g_n_older);
 }
 
 static void span(u16 *xa, u16 *xb, int X0, int Y0, int w, int h)
@@ -510,6 +552,7 @@ void sat_text_post(const u32 *px)
     unsigned n = px == sat_frame ? g_cur_n : px == g_held_px ? g_held_n : 0;
     g_posts++;
     for (unsigned i = 0; o && i < n; i++) ((Img *)o[i].img)->last = g_posts; /* PresentImage is an Img's first member */
+    if (g_ncache > CACHE / 2 || g_bytes > (size_t)112 << 20) evict(EVICT_STEP); /* a few a post, not all at once */
     if (o == g_cur && g_hide_n) { /* a game's box over the picture: the clearer text under it left out */
         unsigned m = 0;
         for (unsigned i = 0; i < n; i++)
@@ -524,12 +567,15 @@ int sat_text_option(const char *arg, const char *value)
     if (!value) return 0;
     if (!strcmp(arg, "--clear-text-shot")) g_shot_k = atoi(value) < 0 ? 0 : atoi(value) > 12 ? 12 : atoi(value);
     else if (!strcmp(arg, "--clear-text-stand")) g_stand_every = (u32)atoi(value);
+    else if (!strcmp(arg, "--clear-text-steps")) g_steps_older = !strcmp(value, "older");
+    else if (!strcmp(arg, "--clear-text-maker")) g_shot_maker = !strcmp(value, "on"); /* a test aid: shots get the play run's thread */
     else if (!strcmp(arg, "--clear-text-log")) g_log = !strncmp(value, "hex", 3) ? 2 : !strcmp(value, "on"), g_log_from = strchr(value, '@') ? (u32)atoi(strchr(value, '@') + 1) : 0;
     else return 0;
     return 2;
 }
 
-int sat_text_shots(void) { return g_shot_k > 0; }
+int sat_text_shots(void) { return g_shot_k > 0 && !g_shot_maker; } /* a --clear-text-maker run's game warms as in play */
+int sat_text_shot_k(void) { return g_shot_k; }
 
 /* --clear-text-log ...@N: 1 once, at the first plane scan from vertical blank N (the scan then asks about every cell again,
  * so that picture's lettering is logged whole, where it stands) */

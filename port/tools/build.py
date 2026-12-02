@@ -20,13 +20,12 @@ ROOT: the overlays' (gen_overlays.py --tx; default: overlays.json "translator_c"
 NAME_gen, NAME_run, NAME_regress, NAME_lockstep and NAME.log are removed once nothing in them was written for 5 days
 and no process uses them (build_gc.py; also DP_BUILD_GC=0); x86, x86chk, gen, run, regress, reference, this build and
 folders it cannot confirm as builds stay.
---disc: the disc image for --run and for game.json pack_builds (default: game.json disc). Packs build after a
-successful compile, only when their sources changed (tools/pack_builds.py).
 --asan: AddressSanitizer (MSVC /fsanitize=address, CMakeLists.txt PORT_ASAN) in build/x86asan, or --build-dir NAME; its
 runtime dll is copied beside port.exe. Run it with ASAN_OPTIONS=continue_on_error=1 to have every error reported.
 --progress: the launcher's view (a game's Start Game.bat): one line counting the compiles as they finish, rewritten
 in place, warnings and errors in full as they come, "Game is up to date." when nothing changed; the generator's and
 the compiler's full output go to the build log only.
+--no-vcpkg-share: a fresh build folder installs vcpkg's libraries itself (DP_VCPKG_SHARE=0), not the shared tree.
 --disc: the disc image for --run and for game.json pack_builds (default: game.json disc). Packs build after a
 successful compile, only when their sources changed (tools/pack_builds.py).
 """
@@ -46,7 +45,11 @@ TOOLS = pathlib.Path(__file__).resolve().parent
 KIT = TOOLS.parent
 sys.path.insert(0, str(TOOLS))
 import build_gc  # noqa: E402
+import compiler_cache  # noqa: E402
+import compiler_seed  # noqa: E402
+import build_steps  # noqa: E402
 import game_config  # noqa: E402
+import gen_inputs  # noqa: E402
 import pack_builds  # noqa: E402
 
 # The 32-bit MSVC environment: $VCVARS32, else vcvars32.bat beside config.local.json's "vcvars" (game_config).
@@ -95,6 +98,9 @@ def run_live(cmd, timeout, env=None, on_line=print):
     return p.returncode, "".join(out)
 
 
+run, run_live = build_steps.timed(run), build_steps.timed(run_live)  # each step's name, seconds and exit (build_steps.py)
+
+
 class Progress:
     """--progress: Ninja's [finished/total] compile and link lines become one status line rewritten in place; the
     compiler's, linker's and CMake's diagnostics are printed whole as they come; everything else (CMake re-running
@@ -136,7 +142,7 @@ class Progress:
             print(f"  built in {time.monotonic() - self.t0:.0f} s" if self.total else "Game is up to date.")
 
 
-# What the cache keeps, as core/check.CAPTURED (tests/test_ghidra_broker.py keeps the two the same): the compiler's,
+# What the cache keeps, as core/check.CAPTURED (keep the two the same): the compiler's,
 # linker's, Visual Studio's, the Windows SDK's and the Windows variables a process needs; nothing else is written.
 CAPTURED = ("PATH", "INCLUDE", "LIB", "LIBPATH", "EXTERNAL_INCLUDE", "CL", "_CL_", "LINK", "_LINK_",
             "SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "TEMP", "TMP", "OS", "NUMBER_OF_PROCESSORS",
@@ -181,13 +187,6 @@ def msvc_env(cache):
     return env
 
 
-def cached_on(bdir, name):
-    """Whether this build folder was set up with option name on (PORT_GAME_O2: the launcher's folder outlives a game.json
-    change; PORT_ASAN: --asan given to a folder set up without it, or the other way)."""
-    cache = bdir / "CMakeCache.txt"
-    return cache.is_file() and f"{name}:BOOL=ON" in cache.read_text(encoding="utf-8", errors="replace").splitlines()
-
-
 def asan_dll(env, dest):
     """--asan: the AddressSanitizer runtime the linker chose (clang_rt.asan_dynamic-i386.dll, on the x86 tools' PATH),
     copied beside port.exe."""
@@ -218,6 +217,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--game", default=None, help="the folder with game.json (default: the current folder)")
     ap.add_argument("--no-gen", action="store_true")
+    ap.add_argument("--gen-stamp", action="store_true", help="skip gen_port.py when nothing it read last time changed "
+                    "(port/tools/gen_inputs.py; the default; DP_GEN_STAMP=1 or 0 overrides)")
+    ap.add_argument("--no-gen-stamp", action="store_true", help="run gen_port.py every time, as before")
     ap.add_argument("--engine", action="store_true", help="compile the engine's readable files too (gen_port.py --engine)")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 8)
     ap.add_argument("--run", action="store_true")
@@ -232,6 +234,11 @@ def main():
     ap.add_argument("--game-o2", action="store_true", help="the game's readable and translator C at /O2, not the judge's /O1 "
                     "(game.json game_o2 does the same; a build folder set up the other way is set up again)")
     ap.add_argument("--sq-fast", action="store_true", help="the store-queue helpers a block at a time (game.json sq_fast, tx_sqfast.py)")
+    ap.add_argument("--tx-objects", action="store_true", help="translator objects linked straight into port.exe, no "
+                    "txc.lib (CMakeLists.txt PORT_TX_OBJECTS; a build folder set up the other way is set up again)")
+    ap.add_argument("--tx-slow-first", action="store_true", help="the translated objects over 30 s last time start first "
+                    "(build/tx_slow_first.txt, written after every build; CMakeLists.txt PORT_TX_SLOW_FIRST)")
+    ap.add_argument("--no-vcpkg-share", action="store_true", help="manifest install per build folder (build_steps.py)")
     ap.add_argument("--no-build-gc", action="store_true", help="keep old --build-dir builds (else removed after 5 days)")
     ap.add_argument("--tx", default=None, help="translator C: tools/dp_judge.py --sp-input's --out folder")
     ap.add_argument("--tx-mode", default=None, choices=("mix", "only"))
@@ -247,21 +254,32 @@ def main():
     own = a.build_dir
     if own and (own in ("x86", "x86chk", "x86asan", "gen", "run", "regress") or not re.fullmatch(r"[\w.-]+", own)):
         raise SystemExit(f"--build-dir {own}: give a plain name of its own (x86 is the user's build)")
+    bname = own or ("x86chk" if a.checked else "x86asan" if a.asan else "x86")
+    build_steps.where(build / f"{bname}.steps.jsonl", a.progress)
     gen = build / (f"{own}_gen" if own else "gen")
     blog = build / (f"{own}.log" if own else "build.log")
     gen_out, view = "", Progress() if a.progress else None
     if not a.no_gen:
-        if view:
-            view.status("Making the game's files again from the new source (about a minute; only after an update)...")
-        rc, gen_out = run([sys.executable, str(TOOLS / "gen_port.py"), "--game", str(game), "--out", str(gen)]
-                          + (["--engine"] if a.engine else []) + (["--tx", a.tx] if a.tx else [])
-                          + (["--tx-mode", a.tx_mode] if a.tx_mode else []) + (["--sq-fast"] if a.sq_fast else []), 600)
-        if view:
-            view.clear()
+        gen_args = (["--game", str(game), "--out", str(gen)] + (["--engine"] if a.engine else []) + (["--tx", a.tx] if a.tx else [])
+                    + (["--tx-mode", a.tx_mode] if a.tx_mode else []) + (["--sq-fast"] if a.sq_fast else []))
+        stamp = os.environ.get("DP_GEN_STAMP", "0" if a.no_gen_stamp else "1") == "1"
+        same, why = gen_inputs.unchanged(gen, gen_args) if stamp else (False, "")
+        check = same and gen_inputs.due(gen, a.run)  # the stamp's built-in check: gen_port.py runs anyway
+        before = gen_inputs.outputs(gen) if check else None
+        rc, gen_out = 0, f"gen_port.py not run: nothing it read changed ({why}; gen_inputs.py)\n"
+        if not same or check:
+            if view:
+                view.status("Making the game's files again from the new source (about a minute; only after an update)...")
+            tool = [str(TOOLS / "gen_inputs.py"), "record", "--"] if stamp else [str(TOOLS / "gen_port.py")]
+            rc, gen_out = run([sys.executable, *tool, *gen_args], 600)
+            if view:
+                view.clear()
         if not view or rc:
             print(gen_out, end="")
         if rc:
             raise SystemExit(f"gen_port.py failed ({rc})")
+        if check:
+            gen_inputs.confirm(gen, before)
         if (game / "overlays.json").is_file():  # the overlays, compiled side by side (gen_overlays.py)
             rc, out = run([sys.executable, str(TOOLS / "gen_overlays.py"), "--game", str(game), "--out",
                            str(gen / "overlays")] + (["--tx", a.tx_ovl] if a.tx_ovl else [])
@@ -272,8 +290,12 @@ def main():
                 raise SystemExit(f"gen_overlays.py failed ({rc})")
         else:
             (gen / "overlays" / "overlays.cmake").unlink(missing_ok=True)
+    if not os.environ.get("DECOMP_PROJECT") and cfg["decomp"] and (cfg["decomp"] / "project.json").is_file():
+        # the cached environment's check reads the pipeline config through core.paths, which needs a project: a second
+        # run in a build folder stopped with "no project" outside one (gen_port.py makes the same choice)
+        os.environ["DECOMP_PROJECT"] = str(pathlib.Path(cfg["decomp"]).resolve())
     env = msvc_env(build / "msvc_env_x86.json")
-    bdir = build / (own or ("x86chk" if a.checked else "x86asan" if a.asan else "x86"))
+    bdir = build / bname
     if not a.progress and not a.no_build_gc:  # old agent builds go when this exits; the launcher's start never waits
         atexit.register(build_gc.maybe_sweep, build, {bdir.name})
     vcpkg = game_config.vcpkg_root()
@@ -281,9 +303,20 @@ def main():
         raise SystemExit("no vcpkg for the kit's host libraries (vcpkg.json): set VCPKG_ROOT, or \"vcpkg\" in "
                          "DecompPipeline/config.local.json (a vcpkg checkout)")
     game_o2 = a.game_o2 or cfg["game_o2"]
-    if not configured_from_kit(bdir) or cached_on(bdir, "PORT_GAME_O2") != game_o2 or cached_on(bdir, "PORT_ASAN") != a.asan:
+    slow = build / "tx_slow_first.txt"  # txc objects over 30 s in the last build here, slowest first (--tx-slow-first)
+    build_steps.write_slow(bdir / ".ninja_log", slow)  # a folder built before has the latest seconds: kept for a fresh one
+    switched = [build_steps.cached_on(bdir, n) != v for n, v in (("PORT_GAME_O2", game_o2), ("PORT_ASAN", a.asan),
+                ("PORT_TX_OBJECTS", a.tx_objects), ("PORT_TX_SLOW_FIRST", a.tx_slow_first))]
+    cc = compiler_cache.Cache(KIT, bdir, (gen, bdir, game, KIT, cfg["decomp"]), env)  # DP_COMPILER_CACHE (sccache)
+    switched.append(cc.switched)
+    share = os.environ.get("DP_VCPKG_SHARE", "0" if a.no_vcpkg_share else "1") == "1"
+    vargs, shared = build_steps.vcpkg_share(KIT, vcpkg, "x86-windows", bdir, env, share, a.progress)
+    if not configured_from_kit(bdir) or any(switched):
         if a.progress:
             print("Setting up the build folder (the first time takes a few minutes)...", flush=True)
+        # compiler detection kept per toolset (compiler_seed.py); on unless DP_COMPILER_SEED=0 (then cargs is empty)
+        tc = vcpkg / 'scripts' / 'buildsystems' / 'vcpkg.cmake'
+        cargs, _, detected = compiler_seed.seed(KIT, bdir, env, 'gen:Ninja', f'make:{NINJA}', f'file:{NINJA}', f'file:{tc}', 'x86-windows')
         # vcpkg installs vcpkg.json's libraries for x86-windows into the build folder at the first configure
         rc, out = run(["cmake", "-G", "Ninja",
                        f"-DCMAKE_TOOLCHAIN_FILE={(vcpkg / 'scripts' / 'buildsystems' / 'vcpkg.cmake').as_posix()}",
@@ -291,20 +324,29 @@ def main():
                        "-DCMAKE_C_FLAGS_RELEASE=/DNDEBUG",
                        f"-DPORT_CHECKED={'ON' if a.checked else 'OFF'}", f"-DPORT_GEN={gen.as_posix()}",
                        f"-DPORT_GAME_O2={'ON' if game_o2 else 'OFF'}", f"-DPORT_ASAN={'ON' if a.asan else 'OFF'}",
-                       "-S", str(KIT), "-B", str(bdir)],
-                      2400, env=env)
+                       f"-DPORT_TX_OBJECTS={'ON' if a.tx_objects else 'OFF'}", f"-DPORT_TX_SLOW_LIST={slow.as_posix()}",
+                       f"-DPORT_TX_SLOW_FIRST={'ON' if a.tx_slow_first else 'OFF'}",
+                       *vargs, *cargs, *cc.args, "-S", str(KIT), "-B", str(bdir)],
+                      2400, env=cc.env)
         if not a.progress or rc:
             print(out[-3000:], end="")
         if rc:
             raise SystemExit(f"cmake configure failed ({rc})")
+        shared()
+        detected()
+    if a.tx_slow_first:
+        build_steps.order_check(bdir / "build.ninja", slow)
     build_gc.touch_used(bdir)
     cmd = ["cmake", "--build", str(bdir), "--", "-k", "0", f"-j{a.jobs}"]
+    cc.start(run)
     if view:
         view.t0 = time.monotonic()
-        rc, out = run_live(cmd, 3000, env=env, on_line=view.line)
+        rc, out = run_live(cmd, 3000, env=cc.env, on_line=view.line)
         view.finish(rc)
     else:
-        rc, out = run(cmd, 3000, env=env)
+        rc, out = run(cmd, 3000, env=cc.env)
+    out += cc.stop(run)
+    rc = rc or cc.refused  # an object made from another build's headers (compiler_cache.foreign)
     blog.write_text(gen_out + out, encoding="utf-8")
     lines = out.splitlines()
     diags = [ln for ln in lines if " error " in ln or " warning " in ln or ": error" in ln or ": warning" in ln]
@@ -319,6 +361,7 @@ def main():
         if rc:
             print("\n".join(lines[-15:]))
             raise SystemExit(1)
+    build_steps.write_slow(bdir / ".ninja_log", slow)  # every build, switch on or off: the next fresh folder's order
     disc = a.disc or (str(cfg["disc"]) if cfg["disc"] else None)
     if cfg.get("pack_builds"):  # game.json pack_builds: the packs a game makes from its own art and the disc, beside port.exe
         pack_builds.build_all(cfg, bdir, disc, lambda cmd, t: run(cmd, t))
@@ -353,4 +396,4 @@ def main():
 
 
 if __name__ == "__main__":
-    game_config.oplog().main(main)
+    game_config.oplog().main(build_steps.around(main))

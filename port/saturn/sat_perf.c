@@ -1,7 +1,7 @@
 /* Frame cost, for the runtime target (docs/RUNTIME_TARGET.md): each vertical blank records what the game's thread spent
  * since the last one, apart from the time it waited for the real clock, and how much of that was the software picture
  * (sat_compose) and showing it. The game log ends with the median, 99th percentile and worst of each, and how many
- * frames cost more than the 6.67 ms make budget (150 fps of headroom under the 144 cap).
+ * frames cost more than the 6.67 ms make budget (the 144 fps aim; the 60 fps bar is 16.67 ms, docs/RUNTIME_TARGET.md).
  *
  * Nearest existing: sat_where.c (--profile samples where the master is, not how long a frame took). */
 #include <windows.h>
@@ -151,16 +151,21 @@ static int section_now(void)
     return poll ? 2 + interp : interp;
 }
 
+u32 sat_ist[2][SAT_IST_MAX];
+int sat_ist_n[2], sat_ist_base[2];
 static u32 stack_now(u32 *out, u32 max)
 {
-    const SatCpu *c = &g_cpu[sat_cpu_id()];
+    int id = sat_cpu_id() & 1, b = sat_ist_base[id], e = 0;
+    const SatCpu *c = &g_cpu[id];
     int d = c->depth;
-    u32 n;
+    u32 all, skip, o = 0;
     if (d <= 0) return 0;
     if (d > 512) d = 512;
-    n = (u32)d < max ? (u32)d : max; /* the innermost, outermost of them first */
-    memcpy(out, c->stack + d - (int)n, n * sizeof *out);
-    return n;
+    if (sat_interp_depth[id] && sat_interp_depth[id] == (u32)c->depth && b >= 0 && b < SAT_IST_MAX) /* interpreted calls open */
+        e = sat_ist_n[id] - b, e = e < 0 ? 0 : e > SAT_IST_MAX - b ? SAT_IST_MAX - b : e;
+    all = (u32)(d + e), skip = all > max ? all - max : 0u; /* the innermost, outermost of them first */
+    for (u32 i = skip; i < all; i++) out[o++] = i < (u32)d ? c->stack[i] : sat_ist[id][b + (int)(i - (u32)d)];
+    return o;
 }
 
 /* a vertical blank begins: closes the frame that ran since the last one */
@@ -250,7 +255,7 @@ void sat_perf_report(void)
 {
     u32 over = 0;
     if (g_n < 10) return;
-    for (u32 i = 0; i < g_n; i++) over += g_work[i] > (float)PS_MAKE_BAR_MS;
+    for (u32 i = 0; i < g_n; i++) over += g_work[i] > (float)PS_AIM_MAKE_MS;
     {
         FILETIME c, e, k, u;
         GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
@@ -260,7 +265,7 @@ void sat_perf_report(void)
                  (double)g_n / sat_sys_hz(), sat_sys_hz());
     }
     sections();
-    port_log("perf: %u frames, %u over the 6.67 ms make budget (150 fps headroom); the thread's work per frame, without the wait for the clock\n", g_n, over);
+    port_log("perf: %u frames, %u over the 6.67 ms make budget (the 144 fps aim); the thread's work per frame, without the wait for the clock\n", g_n, over);
     line("frame (all work)", g_work, g_n);
     line("game tick", g_tick, g_n);
     line("VDP2 + compose", g_draw, g_n);

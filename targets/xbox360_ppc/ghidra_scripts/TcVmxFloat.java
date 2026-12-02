@@ -45,8 +45,37 @@ abstract class TcVmxFloat extends TcVmxLanes {
         return (int) t;
     }
 
-    /** Sum of the exact products of the first n lane pairs, rounded once to single (see the doc on vmsum). */
+    /**
+     * vmsum3fp128 / vmsum4fp128: the exact sum rounded once, used only where it equals Xenia's reading (products and
+     * sums in double, dot3 (p0 + p2) + p1, dot4 (p0 + p2) + (p1 + p3), then one conversion). Where the two differ, or
+     * the case has no independent answer (two NaNs, an invalid operation, a finite overflow, a result within a factor
+     * of two of the denormal range), the vector is refused: TcVmxConfirmed's vmsum rows cover only the agreeing cases.
+     */
     static int dot(int[] a, int[] b, int n) {
+        int nan = 0;
+        boolean inf = false;
+        double[] p = new double[4];
+        for (int i = 0; i < n; i++) {
+            nan += (isNaN(a[i]) ? 1 : 0) + (isNaN(b[i]) ? 1 : 0);
+            inf |= (a[i] & 0x7FFFFFFF) == 0x7F800000 || (b[i] & 0x7FFFFFFF) == 0x7F800000;
+            p[i] = (double) F(ftz(a[i])) * (double) F(ftz(b[i]));
+        }
+        if (nan > 1 || (nan == 1 && inf)) throw new RuntimeException("vmsum unconfirmed case: NaN priority");
+        int s = dotExact(a, b, n);
+        if (nan == 1) return s;
+        double x = n == 3 ? (p[0] + p[2]) + p[1] : (p[0] + p[2]) + (p[1] + p[3]);
+        if (Double.isNaN(x)) throw new RuntimeException("vmsum unconfirmed case: invalid operation");
+        float xf = (float) x;
+        if (Float.isInfinite(xf) && !inf) throw new RuntimeException("vmsum unconfirmed case: finite overflow");
+        if ((xf != 0f && Math.abs(xf) < 0x1p-125f) || ((s & 0x7FFFFFFF) != 0 && (s & 0x7F800000) <= 0x01000000))
+            throw new RuntimeException("vmsum unconfirmed case: near the denormal range");
+        int xb = Float.floatToRawIntBits(xf);
+        if (xb != s) throw new RuntimeException("vmsum unconfirmed case: order-dependent rounding");
+        return s;
+    }
+
+    /** Sum of the exact products of the first n lane pairs, rounded once to single (see the doc on vmsum). */
+    static int dotExact(int[] a, int[] b, int n) {
         for (int i = 0; i < n; i++) {
             if (isNaN(a[i])) {
                 return quiet(a[i]);

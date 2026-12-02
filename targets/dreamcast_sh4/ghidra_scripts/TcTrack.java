@@ -35,7 +35,19 @@ final class TcTrack {
     final Set<String> params;     // the function's own argument registers, written at entry
     final boolean calls, stores;  // a computed call or jump; a float store (fmov to memory, sts FPUL)
     final Map<Long, Set<String>> outs = new HashMap<>();
+    final TcMemo.Table<Kept> kept = new TcMemo.Table<>();  // TcMemo: written, per instruction offset
+    final Map<Set<String>, TcMemo.Entry<List<String>>> argsKept = new IdentityHashMap<>();  // TcMemo small: argsOf
     Run cur;
+
+    // TcMemo: an instruction's p-code and its path's outputs by the mode bits read (TcMemo.Tree).
+    static final class Kept {
+        final PcodeOp[] ops;
+        final TcMemo.Tree<Set<String>> tree = new TcMemo.Tree<>();
+
+        Kept(PcodeOp[] ops) {
+            this.ops = ops;
+        }
+    }
 
     // A run's argument registers set since its entry or last call; the integer registers holding float bits; the
     // words its float stores wrote (word -> value).
@@ -125,11 +137,49 @@ final class TcTrack {
     // instruction on anything else counts every output (outs).
     Set<String> written(Instruction in, EmulatorHelper emu) {
         Program p = in.getProgram();
+        if (TcMemo.on()) {
+            java.util.function.Function<Varnode, String> name = v -> {
+                Register r = p.getRegister(v.getAddress(), v.getSize());
+                return r == null ? null : r.getName();
+            };
+            Kept got = kept.get(in.getAddress().getOffset());
+            if (got == null) kept.put(in.getAddress().getOffset(), got = new Kept(in.getPcode()));
+            Kept k = got;
+            Set<String> w = k.tree.get(m -> (TcMemo.smallOn() ? TcKeep.read(emu, m) : emu.readRegister(m)).longValue(),
+                                       mode -> {
+                Set<String> s = path(k.ops, name, mode);
+                return s == null ? null : Collections.unmodifiableSet(s);
+            }, mode -> path(in.getPcode(), name, mode), in.getAddress());
+            return w != null ? w : outs(in);
+        }
         Set<String> w = path(in.getPcode(), v -> {
             Register r = p.getRegister(v.getAddress(), v.getSize());
             return r == null ? null : r.getName();
-        }, m -> emu.readRegister(m).longValue());
+        }, m -> (TcMemo.smallOn() ? TcKeep.read(emu, m) : emu.readRegister(m)).longValue());
         return w != null ? w : outs(in);
+    }
+
+    // With the step memo and the small switch on (step): the argument registers of a set written gave, in its order.
+    // written's sets are then kept ones (a TcMemo.Tree leaf or outs), never changed, so they are kept by identity.
+    List<String> argsOf(Set<String> w) {
+        TcMemo.Entry<List<String>> e = argsKept.get(w);
+        if (e == null) {
+            TcMemo.miss(TcMemo.ARGS);
+            e = new TcMemo.Entry<>(argsFresh(w));
+            argsKept.put(w, e);
+            return e.value;
+        }
+        TcMemo.hit(TcMemo.ARGS);
+        if (e.checked) return e.value;
+        e.checked = true;
+        List<String> fresh = argsFresh(w);
+        return TcMemo.same(TcMemo.ARGS, w, fresh.equals(e.value)) ? e.value : fresh;
+    }
+
+    static List<String> argsFresh(Set<String> w) {
+        List<String> out = new ArrayList<>();
+        for (String x : w) if (ARGS.contains(x)) out.add(x);
+        return out;
     }
 
     // The register outputs (drN and fvN split) on the path the p-code takes when its conditions read only constants
@@ -222,7 +272,9 @@ final class TcTrack {
         Run r = on.cur;
         for (Instruction in : steps.stepInstructions(pca)) {
             Set<String> outs = on.outs(in);
-            if (on.calls) for (String x : on.written(in, emu)) if (ARGS.contains(x)) r.defined.add(x);
+            if (on.calls && TcMemo.on() && TcMemo.smallOn()) {
+                for (String x : on.argsOf(on.written(in, emu))) r.defined.add(x);
+            } else if (on.calls) for (String x : on.written(in, emu)) if (ARGS.contains(x)) r.defined.add(x);
             if (!on.stores) continue;
             int w = op(in), s = store(w), at = flow(r.fbits, w, outs), n = (w >> 8) & 15;
             if (s >= 0) {

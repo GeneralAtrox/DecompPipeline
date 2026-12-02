@@ -36,7 +36,23 @@
     "mmio": [["0x10000000", "0x14000000"], ["0xa0000000", "0xa4000000"], ["0xe0000000", "0xe4000000"],
              ["0xff000000", "0x100000000"]]
   },
+  "shared_scripts": ["emu", "decode"],
   "stamp_scopes": [
+    {"scope": "oracle_decode_memo", "flags": ["oracle_decode_memo"],
+     "why": "TcDecode (core/ghidra_shared/decode, called from TcStrict.of) changes no harness byte while oracle_decode_memo is off: without DP_ORACLE_DECODE_MEMO=1 on() returns at once and each emulator keeps Ghidra's own disassembler, and the config key is what sets it (core/ghidra_server.jvm_env). With it on, every function by design: a code address's decoded block and p-code are kept with the bytes they came from and given back only while those bytes are unchanged, the same p-code runs and every emulator read and write is the old one; first, so the scopes below still name their changes' hashes",
+     "scripts": {"TcDecode.java": [null, "4aef3f72301b1badf0d2b2ef3f25d2dc294944abfa309d58a30cd731862a876e"], "TcStrict.java": ["9ba8b9d313ac8b1d6b4f93043e9aa27053bd543d4eb93a7adf6bae9d546bad95", "fe8526c390168ae37a0c5500722f8d0eb182fdc33cd0c7ad92412a2b871f3bd2"]}},
+    {"scope": "oracle_small_memo", "flags": ["oracle_small_memo"],
+     "why": "TcMemo's small switch and TcKeep (core/ghidra_shared/emu; called from TcPair.drOperands, TcFpu.bits/at/before/after, TcTrack.written/step, TcLoads.reg, TcSaves, TcFlow.maskOf, TcTail.callPr/prValue and TcCount.observe) change no harness byte while oracle_small_memo is off: without DP_ORACLE_SMALL_MEMO=1 smallOn() is false and the old code runs, and the config key is what sets it (core/ghidra_server.jvm_env). With it on, every function by design: register names resolved once, patterns compiled once, per-step lists kept, the same answers and the same emulator reads in the same order; first, so the scopes below still name their changes' hashes",
+     "scripts": {"TcKeep.java": [null, "814eedf0bff9bf4fab94ca25faf41302b4502d3f2940e3b020399534e049c548"], "TcPair.java": ["6eb9a1ad855ed47badf536a54f015a334cf4baa0f51acc74cbf63cd9a0a1e253", "fa7dfea7f93b6fcdefe5cad434b69baff8d10bc1bfe639160733ef5080d1c805"], "TcLoads.java": ["5453294d4fa958bd76d022aa38c69d5a683229a7a1148c7bfd0012dbb99c9e9a", "b787e40fbb66783d1b9054d8d13e74a9c93bf1ecf6af33ea6b7bef06f446a01d"], "TcFpu.java": ["d4253c4b1ec3f57d76d3a72eacaa3103bcbad725696f975702fa8caa19ff930a", "f6acff35a17f27ced137068625dcce5e73c2e14e1a67faf0005fc8b9b5cf7b2c"], "TcTrack.java": ["c7df67cb6976edcca12e612929e34d8a0c3f3294a9ec763e78fade61f70c9464", "776dd936d86cc1a6bfdd189be495fe36467fad058556bcfdf5f11eea2ee9f5d9"], "TcSaves.java": ["d7909b4da022c0965ecfeec9e18c9e5e7e268af9b2b38cec8c7225acbfe15b71", "79d1ac4c3a4b8e64581801bb35af54a410f1c54f7ba4766f7126b5fe2fd04775"], "TcFlow.java": ["7c63b71be7b82e181354c455b91edd07378d5c254dd1bba9524bd342397e812f", "26b8b2cb6e3da9920863c7b6bba8f4bb4bc9105c7af604e8227d980217e7e33f"], "TcTail.java": ["64491f57be09a91da769b1a1f14529027ebdafd7d93baa5aa37e0e57912013f7", "6bd59cffaf06e62cef4cda42a5850bda7038eb749f86774f9a0be9db66b3421b"], "TcCount.java": ["cd52540f1e5ccb21352c9e27ecc3507bdb8a9f500729443ade02655d539bdbb8", "37c1be7f87501e01a68a912b612819d37b8dda1a6f19b6aabf194aae043ae22a"], "TcMemo.java": ["e63d87849abaf839e91035dcfcc3fd551a1faa14f577bd0050369727ce05e585", "aa2b68bb9ed0d68a86ccd747933d13b2ec47fab0400c1793f08865da03fa19ea"]}},
+    {"scope": "oracle_tail_memo", "flags": ["oracle_tail_memo"],
+     "why": "TcMemo's tail switch (core/ghidra_shared/emu; called from TcTail.extent) changes no harness byte while oracle_tail_memo is off: without DP_ORACLE_TAIL_MEMO=1 tailOn() is false and extentFresh, the old extent unchanged, runs; the config key is what sets it (core/ghidra_server.jvm_env). With it on, every function by design: each function's extent is kept per entry, the same address sets result; first, so the scopes below still name their changes' hashes",
+     "scripts": {"TcTail.java": ["069da7d00c9815fd8e1df67b845a4fa0e038bb17f74de9740683bc36541428d6", "6bd59cffaf06e62cef4cda42a5850bda7038eb749f86774f9a0be9db66b3421b"], "TcMemo.java": ["b836aa12793cd9216b7a42d4d6f29e293efcac1ae6be54b882f047b950222ead", "aa2b68bb9ed0d68a86ccd747933d13b2ec47fab0400c1793f08865da03fa19ea"]}},
+    {"scope": "oracle_step_memo", "flags": ["oracle_step_memo"],
+     "why": "TcMemo (core/ghidra_shared/emu; called from TcLoads.stepInstructions, TcTrack.written, TcExit.halts, TcBase.hex and bytesHex) changes no harness byte while oracle_step_memo is off: without DP_ORACLE_STEP_MEMO=1 on() is false and the old code runs, and the config key is what sets it (core/ghidra_server.jvm_env). With it on, every function by design: each step's lookups are kept, the same answers and the same emulator reads result; first, so the scopes below still name their changes' hashes",
+     "scripts": {"TcMemo.java": [null, "aa2b68bb9ed0d68a86ccd747933d13b2ec47fab0400c1793f08865da03fa19ea"], "TcLoads.java": ["7713ac3f6142db72f0b204432eebecb68affd7929658ed1e3d55a291c3b6c057", "b787e40fbb66783d1b9054d8d13e74a9c93bf1ecf6af33ea6b7bef06f446a01d"], "TcTrack.java": ["ca53361d532592fb0c685da18f963767a50afc26586b80b3047fc7d8d70107af", "776dd936d86cc1a6bfdd189be495fe36467fad058556bcfdf5f11eea2ee9f5d9"], "TcExit.java": ["a3931f4f76ffc6fe8dd3b9a78b152c2fb862c0a3f0584708fb91d71f6cc7c123", "2c76f2609c5475d5a5ff90ac72fa24a13238de40aff3527f0b40c2a8077718cf"], "TcBase.java": ["6cd703a0c951eb6cabea84b2c229fe219f669c92644891fc756aab42ea1164ab", "fc54275297437ad81429defcd9cb4fcb3b7bd370e107c8fbeeeb66874a50673b"]}},
+    {"scope": "ghidra_ctx_cap", "flags": ["ghidra_ctx_cap"],
+     "why": "TcCtxCap (core/ghidra_shared/emu, called from TcStrict.of) changes no harness byte while ghidra_ctx_cap is off: without DP_GHIDRA_CTX_CAP=1 it returns at once, and the config key is what sets it (core/ghidra_server.jvm_env). With it on, every function by design: its decode no longer throws, the same instructions result; first, so the scopes below still name their changes' hashes",
+     "scripts": {"TcCtxCap.java": [null, "e206ec0244b7d0a4c78e520cdc47cdaa140135aa2aee4695b039d591db66a213"], "TcStrict.java": ["324b6eb910d88a345dbc7868b056daf3099992503b324dd191f5591f39a8eefe", "fe8526c390168ae37a0c5500722f8d0eb182fdc33cd0c7ad92412a2b871f3bd2"]}},
     {"scope": "tcout_tail_exports", "flags": ["tcout_tail_exports"], "finder": "regout_tail",
      "why": "TcOut.readAfter (a tail jump into the function passes on its jumper's callers' reads, not a walk past the jumper's code) changes no harness byte while tcout_tail_exports is off, and with it on only those of a function a tail jump lands on that leaves some r4..r7 changed (finder regout_tail, core/oracle_stamp.tail_scope); first, so the scopes below still name their changes' hashes for the functions they leave out",
      "scripts": {
@@ -44,7 +60,7 @@
        "TcFacts.java": ["a151c519c03479838adb9231761fc9e8e77664501baf3c4818c704303ef190a6", "38aa2ef952bcf040fd53a0c42703e140004b60c3660a9575097f78d91d4630c9"],
        "TcPrepare.java": ["2fdf3e73ec43bd3d9bab6138a8d8ccf14bd02a65e3eb2966ac83db2a0f455bb3", "54ba01db6d4925e6a06f2707f57086fbc8680b7659ff5def42dd20fc9e0d4975"]}},
     {"scope": "unlisted_call_args", "why": "TcTrack.of writes CA lines also at a direct call or branch to code no listed callee starts, and at a run on past the body's end (2026-11-07): only a body without a computed call or jump that has one makes other bytes (core/unchecked_args.sh_in_scope / ppc_in_scope)",
-     "scripts": {"TcTrack.java": ["503c164300099c08d04ab14b81d189ad7f77ee7c79e0cf3d67bd8db4d1c72439", "ca53361d532592fb0c685da18f963767a50afc26586b80b3047fc7d8d70107af"]}},
+     "scripts": {"TcTrack.java": ["503c164300099c08d04ab14b81d189ad7f77ee7c79e0cf3d67bd8db4d1c72439", "776dd936d86cc1a6bfdd189be495fe36467fad058556bcfdf5f11eea2ee9f5d9"]}},
     {"scope": "boundary_vectors", "flags": ["boundary_vectors"],
      "why": "the compare-edge pass (TcBound.Edges, TcBoundPass.edges) changes no harness byte while boundary_vectors is off: its edges are never recorded and the pass never runs; first, so the scope below still names the listed_limits_or_rw change's hashes for the functions it leaves out",
      "scripts": {
@@ -58,7 +74,7 @@
       "scripts": {
         "TcBase.java": [
           "f2ae11f1ce661b3d1e2953d8cb6c98af5d9a9d7aa28c6ab277ffd7a82933ba40",
-          "6bd91d8dc1ed5f3189c4f3874df2ea1a60c25fd160d0e5c0fa59a0ea21244b9e"
+          "fc54275297437ad81429defcd9cb4fcb3b7bd370e107c8fbeeeb66874a50673b"
         ],
         "TcCalls.java": [
           "e7155a6056c2d27cef74b8b6c2850581c106b5933fb7aafd0c418bcaa1b9ea84",
@@ -66,7 +82,7 @@
         ],
         "TcExit.java": [
           "aa8201f2d782e0375182cb6c81d33f121c8fe4e93fc5a5197b86acc66eddc797",
-          "547ac9bdd460edf22bf285a964131c312c3fdaf299d7dcea35bda94ce7ed6aa2"
+          "2c76f2609c5475d5a5ff90ac72fa24a13238de40aff3527f0b40c2a8077718cf"
         ],
         "TcHw.java": [
           "f2841a75e4cf9860f18a807d95eb7a792819610d2756c87553959328982dab18",
@@ -84,6 +100,9 @@
     }
   ],
   "locked_scripts": [
+    "TcCtxCap.java",
+    "TcMemo.java",
+    "TcKeep.java",
     "TcAlign.java",
     "TcBalance.java",
     "TcBase.java",

@@ -9,7 +9,7 @@ stack_dce).
 A register the function writes on some path but not on every one keeps its entry value on the others: here that is
 the runtime's (tcx_in_r / tcx_in_f / tcx_in_cr: the vector's argument registers, its entry seeds of r12 and CR, the
 seeds of r14..r31, f14..f31 and CR2..CR4), read at entry, where the normal form takes 0 (translate.py entry_vals), which the original's caller never
-sees. The normal form's text does not change: nothing here runs with the flag off (tests/test_x360_judge_exit.py).
+sees. The normal form's text does not change: nothing here runs with the flag off.
 
 Facts.exit_seed (tools/x360_vote.py only, never the judge): every r, f and v register the function uses and does not set
 at entry is read there from the vote harness's runtime (tcv_in_r / tcv_in_f / tcv_in_v: an instruction test case's
@@ -100,6 +100,47 @@ class ExitRec:
         return out
 
 
+class VecOut(ExitRec):
+    """The judge form's caller-visible vector registers before a return (tcx_vout; the runner prints VR)."""
+    __slots__ = ()
+
+    def c_lines(self, em, ind):
+        from .expr import Var
+        out, seen = [], set()
+        for n, e in self.regs:
+            if n not in seen and isinstance(e, Var):
+                seen.add(n)
+                out.append(f"{ind}tcx_vout({key(n)[1]}u, {e.name}.w);")
+        return out
+
+
+# What a caller sees of the vector file (fn_parts.vector_abi): the result in v1, and v14..v31 and v64..v127 kept across
+# a call (hand-written code passes its constants there too).
+VISIBLE_V = {1, *range(14, 32), *range(64, 128)}
+
+
+def vec_out(blocks):
+    """The judge form (not the port's, the exit-state or the vote form): a VecOut of every caller-visible vector register
+    the function writes, before each return, so the judge compares them (vectors.txt S seeds their entry values: on a
+    path that does not write one, its entry value stands). Called before translate.py's uncarried."""
+    written = set()
+    for b in blocks:
+        for s in [*b.stmts, *(b.term.default if isinstance(b.term, Switch) else ())]:
+            written |= {w for w in s.writes() if key(w) and key(w)[0] == "v" and key(w)[1] in VISIBLE_V}
+    if not written:
+        return
+    regs = sorted(written, key=order)
+    # their entry values, read at entry: a callee-saved register's save into the frame is no read for uncarried
+    # (fn_parts), so without this the C would save and restore 0 where the original restores its caller's value
+    blocks[0].stmts[:0] = [Assign(n, Call("xv_inv", [u(key(n)[1])], "xv")) for n in regs]
+    for b in blocks:
+        if isinstance(b.term, Ret):
+            b.stmts.append(VecOut(regs))
+        elif isinstance(b.term, Switch):
+            d = b.term.default
+            b.term.default = [x for s in d for x in ((VecOut(regs), s) if isinstance(s, Ret) else (s,))]
+
+
 SEEDED_R = {*range(3, 11), 12}         # TcOracle.setEntry: vectors.txt R, every vector, in both runs; r12 A (entry seeds)
 SEEDED_F = set(range(1, 14))            # vectors.txt F (TcOracle.CALL_FLOATS)
 SEEDED_C = set(range(32))               # vectors.txt A: the CR fields the function reads before setting them
@@ -112,8 +153,10 @@ def seed_judge(ft, blocks, names):
     reseeds from K, here and in the runner) is read at entry from the runner (tcx_in_r / tcx_in_f / tcx_in_cr; tc_exit.c
     tcx_begin takes them from the same lines), so the C starts from exactly the original's entry value, whatever the
     signature says. r12 is 32 bits there, as the port's TcArgs.r12. Where the oracle seeds none (its dataflow, TcFlow
-    entryReads, saw no read), both start at 0. Any other register is still refused: r14..r31 and f14..f31 are seeded
-    only in the exit-state run (TcExit; the normal lines are the unseeded run's), and the vector, XER, CTR and
+    entryReads, saw no read), both start at 0. The vector registers and XER[SO] come from vectors.txt S and O (TcVSeed:
+    every vector register the body uses, and SO, in a function with vector words; elsewhere 0 on both sides, as the
+    oracle's register file starts). Any other register is still refused: r14..r31 and f14..f31 are seeded
+    only in the exit-state run (TcExit; the normal lines are the unseeded run's), and XER CA/OV, CTR and
     r0/r2/r11 values the oracle never varies. Returns [] (nothing uncarried) or raises."""
     from .expr import Call
     from .translate import TranslateError
@@ -121,13 +164,15 @@ def seed_judge(ft, blocks, names):
     for n in names:
         k = key(n)
         ok = k is not None and (k[0] == "r" and k[1] in SEEDED_R or k[0] == "f" and k[1] in SEEDED_F
-                                or k[0] == "c" and k[1] in SEEDED_C)
+                                or k[0] == "c" and k[1] in SEEDED_C or k[0] == "v" or k == ("x", 1))
         (seeded if ok else rest).append(n)
     if rest:
         raise TranslateError(f"reads {', '.join(rest)} before setting them, and the vector does not seed them")
-    ty = {"r": ("tcx_in_r", "u64"), "f": ("tcx_in_f", "f64"), "c": ("tcx_in_cr", "u32")}
-    blocks[0].stmts[:0] = [Assign(n, Call(ty[key(n)[0]][0], [u(key(n)[1])], ty[key(n)[0]][1])) for n in seeded]
-    ft.notes.append(f"reads {', '.join(seeded)} before setting them: the vector's entry values (tcx_in_r / tcx_in_f / tcx_in_cr)")
+    ty = {"r": ("tcx_in_r", "u64"), "f": ("tcx_in_f", "f64"), "c": ("tcx_in_cr", "u32"), "v": ("xv_inv", "xv")}
+    blocks[0].stmts[:0] = [Assign(n, Call("tcx_in_so", [], "flag") if key(n) == ("x", 1)
+                                  else Call(ty[key(n)[0]][0], [u(key(n)[1])], ty[key(n)[0]][1])) for n in seeded]
+    ft.notes.append(f"reads {', '.join(seeded)} before setting them: the vector's entry values (tcx_in_r / tcx_in_f / "
+                    "tcx_in_cr / xv_inv / tcx_in_so)")
     return []
 
 

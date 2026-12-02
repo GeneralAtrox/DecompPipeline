@@ -1578,6 +1578,8 @@ class FunctionTranslator:
                 L.append(f"{n} = {self.mem_ld(s, f'r0 + {m}', k)};")
             elif mode == "@gbr_ld":
                 L.append(f"r0 = {self.mem_ld(s, f'sh4_stc_gbr() + {i.imm}u', None)};")
+            else:
+                raise TranslateError(f"no C for {disasm(i)} at {i.addr:08x}")
         elif o.startswith("mov.") and o.endswith("_st"):
             s = sz[o[4]]
             mode = o[5:]
@@ -1607,6 +1609,8 @@ class FunctionTranslator:
             elif mode == "@gbr_st":
                 cu("r0")
                 L.append(self.mem_st(s, f"sh4_stc_gbr() + {i.imm}u", "r0", None))
+            else:
+                raise TranslateError(f"no C for {disasm(i)} at {i.addr:08x}")
         elif o in ("add", "sub", "and", "or", "xor"):
             cu(m, n)
             opc = {"add": "+", "sub": "-", "and": "&", "or": "|", "xor": "^"}[o]
@@ -1960,6 +1964,8 @@ class FunctionTranslator:
                 L += [f"{rn} -= 4u;", f"wrf32({rn}, {fm});"]
             elif mode == "@r0_st":
                 L.append(f"wrf32(r0 + {rn}, {fm});")
+            else:
+                raise TranslateError(f"no C for {disasm(i)} at {i.addr:08x}")
         elif o == "fmov.d" or o.startswith("fmov.d@"):
             L += self.emit_pair_move(i)
         elif o in ("lds", "lds.l"):             # Rm -> FPUL
@@ -2751,6 +2757,19 @@ class FunctionTranslator:
         if self.recursive or self.sp_input:
             named = " ".join(out[out.index("{"):] + body)
             out += [f"    (void){x};" for x in ["sp", "ret_addr"] + [f"in_{r}" for r in extra] if not re.search(rf"= {x};", named)]
+        if self.simplify and not self.sp_input and not any("sh4_frchg()" in x for x in body):
+            # an argument register (r4..r7, fr4..fr11) the plain form's body reads before writing that nothing above
+            # gives a value would start at the 0 of its declaration: silently wrong C (a value from the caller lost),
+            # so it is refused instead. Registers the runtime holds (self.state, synced at calls and returns), the
+            # callee-saved ones (saved and restored) and a body swapping banks (frchg syncs every fr) are left out. The
+            # port form takes every unlisted r0..r7, fr4..fr11 as an in_ input; its fr0..fr3 at 0 is the judge's by
+            # design (README "Entry reads"), so it is not checked.
+            given = {m.group(1) for m in (_re.match(r"    (\w+) = ", x) for x in out) if m}
+            unset = sorted(x for x in self.sim_live_real & set(decl + frs)
+                           if x not in given and x not in self.state
+                           and _re.fullmatch(r"r[4-7]|fr[4-9]|fr1[01]", x))
+            if unset:
+                raise TranslateError(f"reads {', '.join(unset)} at entry, which no parameter or runtime state gives")
         if decl or frs:
             out.append("    " + " ".join(f"(void){d};" for d in decl + frs))
         out += body

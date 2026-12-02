@@ -1,0 +1,251 @@
+{
+ "run": "SJOYCEVirtex24-20261128-224827-s3",
+ "host": "SJOYCEVirtex24",
+ "workspace": "D:\\Projects\\Phangrade\\Integrations\\DreamCast\\TechRomancer\\decomp",
+ "target": "dreamcast_sh4",
+ "functions": 3,
+ "slots": 3,
+ "jobs": 8,
+ "kill_s": 300,
+ "sample_ms": 0,
+ "per_min": 3.29,
+ "setup_s": 0.8,
+ "exit": {
+  "prepare": 0,
+  "judge": 0
+ },
+ "prepare": {
+  "wall_s": 45.0,
+  "states": {
+   "prepared": 3
+  },
+  "cpu_pct": 60.8,
+  "busy_share": {
+   "1": 0.963,
+   "2": 0.715,
+   "3": 0.949
+  },
+  "phases_sum": {
+   "jvm": 13.8,
+   "startup": 12.3,
+   "open": 53.3,
+   "project": 17.8,
+   "program": 35.6,
+   "script": 38.2,
+   "exit": 0.0,
+   "post": 0.5,
+   "total": 118.1
+  },
+  "passes_sum": {},
+  "kinds_sum": {},
+  "runs_sum": 1069,
+  "steps_sum": 235575,
+  "server_starts": 3,
+  "slowest": [
+   {
+    "addr": "8c013efc",
+    "state": "prepared",
+    "slot": 1,
+    "total_s": 43.281,
+    "phases": {
+     "jvm": 4.453,
+     "startup": 4.094,
+     "open": 17.625,
+     "project": 5.656,
+     "program": 11.969,
+     "script": 16.953,
+     "exit": 0.015,
+     "post": 0.141,
+     "total": 43.281
+    },
+    "steps": 172953,
+    "runs": 393,
+    "judge": {
+     "verdict": "PASS",
+     "translate_s": 1.984,
+     "judge_s": 5.17,
+     "compile_s": 0.421,
+     "runner_s": 3.213,
+     "check_s": 5.173,
+     "rest_s": 1.536
+    }
+   },
+   {
+    "addr": "8c016f84",
+    "state": "prepared",
+    "slot": 3,
+    "total_s": 42.656,
+    "phases": {
+     "jvm": 4.625,
+     "startup": 4.125,
+     "open": 18.187,
+     "project": 6.25,
+     "program": 11.937,
+     "script": 15.594,
+     "exit": 0.0,
+     "post": 0.125,
+     "total": 42.656
+    },
+    "steps": 26603,
+    "runs": 291,
+    "judge": {
+     "verdict": "PASS",
+     "translate_s": 0.609,
+     "judge_s": 6.34,
+     "compile_s": 0.365,
+     "runner_s": 3.246,
+     "check_s": 6.339,
+     "rest_s": 2.729
+    }
+   },
+   {
+    "addr": "8c014406",
+    "state": "prepared",
+    "slot": 2,
+    "total_s": 32.141,
+    "phases": {
+     "jvm": 4.656,
+     "startup": 4.11,
+     "open": 17.453,
+     "project": 5.781,
+     "program": 11.672,
+     "script": 5.578,
+     "exit": 0.0,
+     "post": 0.344,
+     "total": 32.141
+    },
+    "steps": 36019,
+    "runs": 385,
+    "judge": {
+     "verdict": "PASS",
+     "translate_s": 0.687,
+     "judge_s": 6.23,
+     "compile_s": 0.349,
+     "runner_s": 3.149,
+     "check_s": 6.224,
+     "rest_s": 2.732
+    }
+   }
+  ]
+ },
+ "judge": {
+  "wall_s": 9.8,
+  "cpu_pct": 48.4,
+  "runner_split_n": 0,
+  "median": {
+   "translate_s": 0.687,
+   "compile_s": 0.365,
+   "runner_s": 3.213,
+   "rest_s": 2.729,
+   "judge_s": 6.23
+  },
+  "runner_split_median": {},
+  "runner_split": []
+ },
+ "bytes": {
+  "harness": 3720021,
+  "judge_scratch": 23271816,
+  "ghidra_copies": 198906165
+ },
+ "cpu_measured": true,
+ "per_function": [
+  {
+   "addr": "8c013efc",
+   "state": "prepared",
+   "slot": 1,
+   "total_s": 43.281,
+   "phases": {
+    "jvm": 4.453,
+    "startup": 4.094,
+    "open": 17.625,
+    "project": 5.656,
+    "program": 11.969,
+    "script": 16.953,
+    "exit": 0.015,
+    "post": 0.141,
+    "total": 43.281
+   },
+   "steps": 172953,
+   "runs": 393,
+   "judge": {
+    "verdict": "PASS",
+    "translate_s": 1.984,
+    "judge_s": 5.17,
+    "compile_s": 0.421,
+    "runner_s": 3.213,
+    "check_s": 5.173,
+    "rest_s": 1.536
+   }
+  },
+  {
+   "addr": "8c014406",
+   "state": "prepared",
+   "slot": 2,
+   "total_s": 32.141,
+   "phases": {
+    "jvm": 4.656,
+    "startup": 4.11,
+    "open": 17.453,
+    "project": 5.781,
+    "program": 11.672,
+    "script": 5.578,
+    "exit": 0.0,
+    "post": 0.344,
+    "total": 32.141
+   },
+   "steps": 36019,
+   "runs": 385,
+   "judge": {
+    "verdict": "PASS",
+    "translate_s": 0.687,
+    "judge_s": 6.23,
+    "compile_s": 0.349,
+    "runner_s": 3.149,
+    "check_s": 6.224,
+    "rest_s": 2.732
+   }
+  },
+  {
+   "addr": "8c016f84",
+   "state": "prepared",
+   "slot": 3,
+   "total_s": 42.656,
+   "phases": {
+    "jvm": 4.625,
+    "startup": 4.125,
+    "open": 18.187,
+    "project": 6.25,
+    "program": 11.937,
+    "script": 15.594,
+    "exit": 0.0,
+    "post": 0.125,
+    "total": 42.656
+   },
+   "steps": 26603,
+   "runs": 291,
+   "judge": {
+    "verdict": "PASS",
+    "translate_s": 0.609,
+    "judge_s": 6.34,
+    "compile_s": 0.365,
+    "runner_s": 3.246,
+    "check_s": 6.339,
+    "rest_s": 2.729
+   }
+  }
+ ],
+ "guards": {
+  "harness_vs_project": {
+   "compared": 3,
+   "stamp_equal": 3,
+   "vectors.txt": 3,
+   "expected.txt": 3,
+   "oracle_summary.json": 3,
+   "meta.json": 3,
+   "differ": []
+  },
+  "changed_outside_n": 0,
+  "changed_outside": [],
+  "watched": "D:\\Projects\\Phangrade\\Integrations\\DreamCast\\TechRomancer"
+ }
+}

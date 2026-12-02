@@ -36,6 +36,7 @@ import gen_saturn_level  # noqa: E402
 import gen_saturn_heads  # noqa: E402
 import gen_saturn_image  # noqa: E402  (image_files, image_sha256, fallback)
 import game_config  # noqa: E402  (SATURN_KEYS: the keys a saturn object may have)
+import nativiser_wait  # noqa: E402  (game.json native: wait_loops, the nativiser's transform for SH-2)
 
 CHUNK = 120
 MARGIN = 64
@@ -179,17 +180,73 @@ def tagged(text, addr, tag):
     return re.sub(rf"\b(fn|body)_{addr:08x}\(", lambda m: f"{m.group(1)}_{addr:08x}_{tag}(", text)
 
 
-def guard(text, addr, guards):
+def guard(text, addr, guards, sig=None):
     """The function's text with a residency check first (--guard): its first 16 bytes as translated, compared with the
-    guest's memory at each call. Unchanged outside every guarded file."""
+    guest's memory at each call. Unchanged outside every guarded file. sig: the name of its sat_sig_ok words (tell_apart),
+    checked first (sat_resident's success clears an interpreter's pending decline, sat_interp.c)."""
     a = addr & ~3
     for base, data in guards:
         if base <= a and a + 16 <= base + len(data):
             w = struct.unpack(">4I", data[a - base:a - base + 16])
-            check = (f" if (!sat_resident(0x{addr:08x}u, " + ", ".join(f"0x{x:08x}u" for x in w)
+            check = (f" if ({f'!sat_sig_ok({sig}) || ' if sig else ''}!sat_resident(0x{addr:08x}u, " + ", ".join(f"0x{x:08x}u" for x in w)
                      + f")) return sat_absent(0x{addr:08x}u);")
-            return re.sub(rf"(u32 fn_{addr:08x}\([^)]*\)\s*\{{)", lambda m: m.group(1) + check, text, count=1)
+            text = re.sub(rf"(u32 fn_{addr:08x}\([^)]*\)\s*\{{)", lambda m: m.group(1) + check, text, count=1)
+            return f"extern const u32 {sig}[];\n" + text if sig else text
     return text
+
+
+def word_at(base, data, a):
+    """The big-endian word at a in a file loaded at base, or None outside it."""
+    o = a - base
+    return struct.unpack(">I", data[o:o + 4])[0] if 0 <= o and o + 4 <= len(data) else None
+
+
+def tell_apart(sources):
+    """Files of code loaded at the same addresses at different times (--guard and --overlay files: [(base, bytes, the
+    translated function starts in it)]) can begin a function with the same 16 bytes and differ after them: Dragon Force's
+    FIELD0..7.BIN all load at 06010000 and share their first 0x64 bytes, READY0..7.BIN at 002a2c60 their first 0x108, so
+    the 16-byte guard ran FIELD0's translation (its literal pools, its jump tables) over FIELD3's code. For each such
+    function: {(source index, start): ((addr, word), ...)}, a word of its own file per other file holding those 16 bytes,
+    where that file holds another word. The word is taken from the first 16 bytes of the file's translated functions (code,
+    not data the game may write); failing that, the first word of the overlap that differs. The files load whole (the game
+    reads one and then calls it), so the words tell which one is in memory."""
+    out, split = {}, {}
+
+    def apart(i, j):
+        if (i, j) not in split:
+            base, data, starts = sources[i]
+            ob, od, _ = sources[j]
+            got = None
+            for s in starts:
+                for a in range(s & ~3, (s & ~3) + 16, 4):
+                    w, v = word_at(base, data, a), word_at(ob, od, a)
+                    if w is not None and v is not None and w != v:
+                        got = (a, w)
+                        break
+                if got:
+                    break
+            if got is None:
+                for a in range((max(base, ob) + 3) & ~3, min(base + len(data), ob + len(od)) - 3, 4):
+                    w, v = word_at(base, data, a), word_at(ob, od, a)
+                    if w != v:
+                        got = (a, w)
+                        break
+            split[(i, j)] = got
+        return split[(i, j)]
+
+    for i, (base, data, starts) in enumerate(sources):
+        for s in starts:
+            a = s & ~3
+            mine = [word_at(base, data, a + 4 * k) for k in range(4)]
+            if None in mine:
+                continue
+            need = set()
+            for j, (ob, od, _) in enumerate(sources):
+                if j != i and [word_at(ob, od, a + 4 * k) for k in range(4)] == mine and apart(i, j):
+                    need.add(apart(i, j))
+            if need:
+                out[(i, s)] = tuple(sorted(need))
+    return out
 
 
 def functions(tx):
@@ -211,6 +268,31 @@ def pr_returns(text):
     return LABEL_RETURN.sub(lambda m: m.group(1) + "sat_window_back(r15); if (pr == " + m.group(2) + " && !sat_pr_took()) goto", text)
 
 
+POP_CALL = re.compile(r"(\br0\s*=\s*(?:tc_call|tc_call_sp)\([^;]*?)\s*/\*@pop (\d+)\*/([^;]*;)")
+# the translator's compact form calls through its tx_call helper: `r0 = tx_call(X /*@pop N*/, r0, ..., r15);`
+POP_TX = re.compile(r"(\br0\s*=\s*tx_call\([^;]*?)\s*/\*@pop (\d+)\*/([^;]*;)")
+POPS_MARK = re.compile(r"\s*/\*@pops (\d+)\*/")
+POP_LEFT = re.compile(r"\s*/\*@pop \d+\*/")
+
+
+def callee_pops(text, own=None, tx=False):
+    """A callee that takes its caller's pushed words off the stack as it returns (sh2translate.stack_pop: Dragon Force's
+    FIELD0.BIN 06050b0c ends `add #20,r15; rts`): the translator marks the call `/*@pop N*/`, and the caller's r15 goes up
+    by N after it, as the CPU's does (without it the caller's later pushes, locals and saved registers were 20 bytes off:
+    the strategy map was a flat teal plane, 2026-11-24). own: what the function itself takes off; it tells the kit at
+    each return (sat_sp_popped), so the interpreter's r15 follows a translated callee (sat_interp.c call_out).
+    tx: the same for a call through the tx_call helper (the compact form). Only overlay rows take it for now: an image
+    row without it is what the live build runs (Dragon Force's FIELD 0601b2cc called 06050a14, which pops 4, through
+    tx_call; its r15 stayed 4 low, so 06050988 converted the wrong double and the fixed clock's blanks moved at 4095)."""
+    text = POP_CALL.sub(lambda m: f"{m.group(1)}{m.group(3)} r15 += {m.group(2)}u;", text)
+    if tx:
+        text = POP_TX.sub(lambda m: f"{m.group(1)}{m.group(3)} r15 += {m.group(2)}u;", text)
+    text = POP_LEFT.sub("", text)
+    if own:
+        text = RETURN.sub(lambda m: f"return (sat_sp_popped({own}u), {m.group(1)});", text)
+    return text
+
+
 def call_sites(text):
     """PR on entry is the return address the caller's call handed it (sat_pr_in: the judge's sentinel 060ff000 where the
     call had no mark, so C without marks runs as before), and each marked call sets it (sat_at) just before the call."""
@@ -224,8 +306,19 @@ def live_in(text):
     """r0..r3 reach a function as the caller held them (a function that never writes r0 hands it back, and SGL's inner
     routines read r1..r3 as inputs): the first declaration line starts them from the call's values, not 0."""
     def fix(m):
-        return re.sub(r"\b(r[0-3])\s*=\s*0\b", lambda k: "%s = sat_in_r(%s)" % (k.group(1), k.group(1)[1]), m.group(0), count=4)
-    return DECL.sub(fix, text, count=1)
+        d = re.sub(r"\b(r[0-3])\s*=\s*0\b", lambda k: "%s = sat_in_r(%s)" % (k.group(1), k.group(1)[1]), m.group(0), count=4)
+        return re.sub(r"\bt\s*=\s*0\b", "t = sat_in_t()", d, count=1)
+    return jump_t(DECL.sub(fix, text, count=1))
+
+
+def jump_t(text):
+    """T crosses a jump as on the CPU. The translator splits a function at a block a jump reaches, and that block can
+    start with a bt/bf on the jumper's T (Dragon Force's 06014464 began `while (!t)` from t = 0: the load menu's row loop
+    never ended). A function that keeps T hands it to the function it jumps to (sat_set_t before tc_tail_sp), and a
+    function starts from the T a jump handed it (sat_in_t; 0 after a call, as before)."""
+    if not re.search(r"\bt = sat_in_t\(\)", text):
+        return text
+    return re.sub(r"\breturn tc_tail_sp\(", "return sat_set_t(t), tc_tail_sp(", text)
 
 
 WAIT_READ = r"(rd8\(sh4_stc_gbr\(\) \+ %du\);\s*t = [^;]+;)(\s*\} while \(t\);)"
@@ -235,6 +328,35 @@ def vblank_waits(text, offsets):
     """A loop on a byte only the vertical-blank handler sets (game.json "vblank_flags", offsets from GBR) tells the machine it waits."""
     for o in offsets:
         text = re.sub(WAIT_READ % o, lambda m: m.group(1) + " if (t) sat_vblank_wait();" + m.group(2), text)
+    return text
+
+
+OVL_STACK_READ = re.compile(r"\b(a\.s\[\d\]|arg_s\d)\s*=\s*rd32\(")
+HELPER_READ = re.compile(r"\bb\.s\[i\]\s*=\s*rd32\(")
+HELPER_CALL = re.compile(r"\breturn\s+tc_call\(target,\s*&b\);")
+OVL_CALL = re.compile(r"\btc_call\(([^;]*?),\s*&(a|b)\)")  # either form: `tc_call(X, &a)` or the compact `tc_call(X,&a)`
+
+
+def ovl_calls(text):
+    """An overlay row's calls and jumps go through the kit's sat_ovl_call / sat_ovl_tail (port/saturn/sat.h): its code ran
+    in the interpreter before, whose call out reads the 8 stack words at r15 on the bus and is a call only to a function
+    translated in that build; to anything else (another overlay function) the interpreter carried on in place, so the call
+    is quiet (no call count, save point or hooks) and the stack words are read here without side effects (sat_peek32).
+    A plain tc_call left passes r15 when it is the frame's real sp (pass_call_sp's rule; the translator's compact form,
+    `tc_call(X,&a)`, escapes CALL_SP, so it is matched here without the space: Dragon Force's READY0 002d8622 counted 10
+    calls a blank that the live build's interpreter made in place, and the fixed clock's blanks moved), else sp 0: the kit
+    places the frame, the words at sat_entry_sp. The tx_call helper's call is the same call (its r15 parameter). No
+    tc_call, tc_call_sp or tc_tail_sp is left in an overlay row."""
+    text = OVL_STACK_READ.sub(r"\1 = sat_peek32(", text)
+    text = HELPER_READ.sub("b.s[i] = sat_peek32(", text)
+    text = HELPER_CALL.sub("return sat_ovl_call(target, &b, r15);", text)
+    text = re.sub(r"\btc_call_sp\(", "sat_ovl_call(", text)
+    text = re.sub(r"\btc_tail_sp\(", "sat_ovl_tail(", text)
+    sp = "r15" if ("r15 = sat_entry_sp;" in text and "body(" not in text) or BODY_SP.search(text) else "0u"
+    text = OVL_CALL.sub(lambda m: f"sat_ovl_call({m.group(1)}, &{m.group(2)}, {sp})", text)
+    left = re.search(r"\btc_(?:call|call_sp|tail|tail_sp)\s*\(", text)
+    if left:
+        raise ValueError(f"gen_saturn: an overlay row keeps a kit call ovl_calls did not route: {text[left.start():left.start() + 80]}")
     return text
 
 
@@ -257,7 +379,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     guards = [parse_guard(g) for g in a.guard]
     overlays = [parse_overlay(o) for o in a.overlay]
-    cfg = json.loads(pathlib.Path(a.game).read_text(encoding="utf-8"))["saturn"]
+    whole = json.loads(pathlib.Path(a.game).read_text(encoding="utf-8"))
+    cfg, native, waits = whole["saturn"], nativiser_wait.saturn_native(whole.get("native")), []
     check_keys(cfg, a.game)
     regs = tuple(cfg.get("exit_regs", (4,)))
     out = pathlib.Path(a.out)
@@ -272,8 +395,22 @@ def main(argv=None):
     if not fns:
         sys.exit(f"no ADDR.c files in {', '.join(a.tx)}")
     rows, chunk, idx, extra_texts = [], [], 0, []
-    def prepare(addr, p):
-        """(the function's text for the kit, its frame bound, computed)"""
+    allfns = {**fns, **more}
+    srcs = [(b, dt, [x for x in sorted(allfns) if guard_words(x, [(b, dt)])]) for b, dt in guards]
+    srcs += [(img[0], img[1], [x for x in sorted(functions(d)) if guard_words(x, [img])]) for _, d, img in overlays]
+    apart = tell_apart(srcs) if len(srcs) > 1 else {}
+    sigs = {}  # a row's sat_sig_ok name: its words
+
+    def sig_for(src, addr, tag):
+        words = apart.get((src, addr))
+        if not words:
+            return None
+        name = f"sat_sig_{addr:08x}_{tag}"
+        sigs[name] = words
+        return name
+    def prepare(addr, p, ovl=False):
+        """(the function's text for the kit, its frame bound, computed). ovl: an overlay row (ovl_calls); the vblank_waits
+        and main_loops rewrites name the image's code and are not applied to it."""
         text = p.read_text(encoding="utf-8")
         body = ENTRY_SP.sub("r15 = sat_entry_sp;", text, count=1)
         text = body.replace('#include "tc_rt.h"\n', "")
@@ -285,23 +422,33 @@ def main(argv=None):
         text = exit_regs(text, regs)
         text = pr_returns(text)
         text = live_in(text)
-        text = vblank_waits(text, cfg.get("vblank_flags", ()))
-        if f"0x{addr:08x}" in cfg.get("main_loops", ()):
+        if not ovl:
+            text = vblank_waits(text, cfg.get("vblank_flags", ()))
+        if not ovl and f"0x{addr:08x}" in cfg.get("main_loops", ()):
             text = re.sub(r"(u32 fn_[0-9a-f]+\([^)]*\)\s*\{)", lambda m: m.group(1) + " sat_idle_turn();", text, count=1)
         text = pass_call_sp(text)
         if computed:
             text = track_sp(text)
+        own = POPS_MARK.search(text)
+        text = callee_pops(POPS_MARK.sub("", text), own and int(own.group(1)), tx=ovl)
         text = call_sites(text)
         text = BODY_SELF.sub(r"sat_body_out(body((sat_body_in(), r15),\1));", text)
+        if ovl:
+            text = ovl_calls(text)
         # a function that calls itself carries a file-local `static u32 body(...)`; a chunk holds many functions, so two
         # of them in one chunk clash (Saturn Bomberman: C2084). Each gets its own name; behaviour is unchanged.
         text = re.sub(r"\bbody\(", f"body_{addr:08x}(", text)
+        if nativiser_wait.TRANSFORM in native:  # off: not called, the text is the same bytes
+            text, res = nativiser_wait.transform(text, addr)
+            waits.extend(res)
         return text, fb, computed
 
-    for addr, p in sorted({**fns, **more}.items()):
+    for addr, p in sorted(allfns.items()):
         text, fb, computed = prepare(addr, p)
-        text = guard(text, addr, guards)
-        rows.append((addr, f"fn_{addr:08x}", fb, computed, guard_words(addr, guards)))
+        src = next((i for i, g in enumerate(guards) if guard_words(addr, [g])), None)
+        sig = sig_for(src, addr, "IMG") if src is not None else None
+        text = guard(text, addr, guards, sig)
+        rows.append((addr, f"fn_{addr:08x}", fb, computed, guard_words(addr, guards), sig, 0))
         if addr in more:
             extra_texts.append(text)
             continue
@@ -313,15 +460,16 @@ def main(argv=None):
         write_chunk(out, idx, chunk)
         idx += 1
     novl = 0
-    for tag, d, img in overlays:
+    for k, (tag, d, img) in enumerate(overlays):
         chunk = []
         for addr, p in sorted(functions(d).items()):
             words = guard_words(addr, [img])
             if words is None:
                 continue  # not inside the file: nothing to tell its code from another's
-            text, fb, computed = prepare(addr, p)
-            chunk.append(tagged(guard(text, addr, [img]), addr, tag))
-            rows.append((addr, f"fn_{addr:08x}_{tag}", fb, computed, words))
+            text, fb, computed = prepare(addr, p, ovl=True)
+            sig = sig_for(len(guards) + k, addr, tag)
+            chunk.append(tagged(guard(text, addr, [img], sig), addr, tag))
+            rows.append((addr, f"fn_{addr:08x}_{tag}", fb, computed, words, sig, 1))
             novl += 1
             if len(chunk) == CHUNK:
                 write_chunk(out, idx, chunk)
@@ -338,10 +486,13 @@ def main(argv=None):
         table += ["", "static const u32 sat_guard_words[][4] = {"]
         table += ["    {" + ", ".join(f"0x{x:08x}u" for x in r[4]) + "}," for r in gw]
         table += ["};"]
+    if sigs:  # more words of a function's own file, where another file at its address starts it alike (tell_apart)
+        table += [""] + [f"const u32 {n}[] = {{{len(w)}u, " + ", ".join(f"0x{a:08x}u, 0x{v:08x}u" for a, v in w) + "};"
+                         for n, w in sorted(sigs.items())]
     gi = {id(r): i for i, r in enumerate(gw)}
     table += ["", "const SatFn sat_fns[] = {"]
-    table += [f"    {{0x{r[0]:08x}u, {r[1]}, {r[2]}u" + (f", sat_guard_words[{gi[id(r)]}]" if r[4] else "") + "},"
-              for r in rows]
+    table += [f"    {{0x{r[0]:08x}u, {r[1]}, {r[2]}u" + (f", sat_guard_words[{gi[id(r)]}]" if r[4] else "")
+              + (f", {r[5]}" if r[5] else (", 0" if r[6] else "")) + (", 1" if r[6] else "") + "}," for r in rows]
     table += ["};", f"const int sat_nfns = {len(rows)};", ""]
     (out / "sat_table.c").write_text("\n".join(table), encoding="utf-8")
     hdr = [
@@ -417,7 +568,9 @@ def main(argv=None):
     (out / "scene_map.c").write_text(scene_map.scene_map_c({"dir": game_dir}, "", "", header=""), encoding="utf-8")
     (out / "sat_chunks.txt").write_text("\n".join(f"txchunk_{i:02d}.c" for i in range(idx)) + "\n", encoding="utf-8")
     print(f"{len(rows)} functions, {idx} chunks, {sum(1 for r in rows if r[3])} with a computed frame"
-          + (f", {novl} of them in {len(overlays)} overlay(s)" if overlays else ""))
+          + (f", {novl} of them in {len(overlays)} overlay(s)" if overlays else "")
+          + (f", {len(sigs)} told apart from code alike at their start" if sigs else "")
+          + (f", wait_loops: {sum(r['taken'] for r in waits)} of {len(waits)} candidate loops taken" if native else ""))
 
 
 PAD_BUTTONS = ("A", "B", "C", "X", "Y", "Z", "L", "R")  # the Saturn buttons a game's confirm and cancel can be
@@ -548,8 +701,19 @@ def auto_load_h(al):
     return [f"#define SAT_AUTO_LOAD_FILE {json.dumps(name)}", "#define SAT_AUTO_LOAD_STEPS {" + ", ".join(steps) + "}"]
 
 
+# the translator's `static u32 tx_call(...)` helper (an overlay function that calls through it carries its own copy; two of
+# them in one chunk clashed, C2084): one copy heads the unit
+TX_CALL_DEF = re.compile(r"(?:/\*\s*A call:.*?\*/\s*)?static u32 tx_call\([^)]*\)\s*\{.*?return [^;]*;\s*\}", re.S)
+
+
 def unit(out, name, texts):
-    head = '#include "tc_rt.h"\n#include "sat.h"\n' + "\n".join(HELPERS) + "\n"
+    defs = []
+
+    def take(m):
+        defs.append(m.group(0))
+        return ""
+    texts = [TX_CALL_DEF.sub(take, t) for t in texts]
+    head = '#include "tc_rt.h"\n#include "sat.h"\n' + "\n".join(HELPERS) + "\n" + (defs[0] + "\n" if defs else "")
     (out / name).write_text(head + "\n".join(texts), encoding="utf-8")
 
 

@@ -47,7 +47,7 @@ def tools(cfg):
     return env, found
 
 
-def raw_declarations(reg, files):
+def raw_declarations(reg, files, keep=None):
     """({addr: raw signature} of the functions without a registry name the files define, call or use as data,
     [notes]). The signature is the function's own harness signature, else its callee record."""
     own, sigs, notes, records = callee_drift.Signatures(paths.HARNESS), {}, [], collections.defaultdict(set)
@@ -62,7 +62,7 @@ def raw_declarations(reg, files):
         for c in meta["callees"]:
             if c["addr"] not in reg.functions:
                 records[c["addr"]].add(c["signature"])
-        for d in rcheck.data_functions(reg, addr, meta):
+        for d in rcheck.data_functions(reg, addr, meta, keep):
             if d not in reg.functions and own(d):
                 sigs.setdefault(d, own(d))
     for c, recs in records.items():

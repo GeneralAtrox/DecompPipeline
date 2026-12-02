@@ -1,0 +1,417 @@
+{
+ "run": "SJOYCEVirtex24-20261128-224711-s3",
+ "host": "SJOYCEVirtex24",
+ "workspace": "D:\\Projects\\Phangrade\\Integrations\\DreamCast\\TechRomancer\\decomp",
+ "target": "dreamcast_sh4",
+ "functions": 3,
+ "slots": 3,
+ "jobs": 8,
+ "kill_s": 300,
+ "sample_ms": 10,
+ "per_min": 3.07,
+ "setup_s": 0.8,
+ "exit": {
+  "prepare": 0,
+  "judge": 0
+ },
+ "prepare": {
+  "wall_s": 48.3,
+  "states": {
+   "prepared": 3
+  },
+  "cpu_pct": 59.4,
+  "busy_share": {
+   "1": 0.964,
+   "2": 0.753,
+   "3": 0.954
+  },
+  "phases_sum": {
+   "jvm": 13.2,
+   "startup": 13.1,
+   "open": 63.9,
+   "project": 18.9,
+   "program": 45.1,
+   "script": 38.2,
+   "exit": 0.0,
+   "post": 0.7,
+   "total": 129.1
+  },
+  "passes_sum": {
+   "set-up (decompile, prototypes, callees)": 16.86,
+   "vectors": 14.16,
+   "bound": 4.92,
+   "outside TcPrepare.run (script load)": 2.13,
+   "write harness": 0.05,
+   "reach": 0.03
+  },
+  "kinds_sum": {
+   "script code": 23.31,
+   "emulation": 10.53,
+   "decompile": 2.81,
+   "emulator access": 0.98,
+   "emulator construction": 0.43,
+   "emulator dispose": 0.05,
+   "write files": 0.05
+  },
+  "runs_sum": 1069,
+  "steps_sum": 235575,
+  "server_starts": 3,
+  "slowest": [
+   {
+    "addr": "8c013efc",
+    "state": "prepared",
+    "slot": 1,
+    "total_s": 46.594,
+    "phases": {
+     "jvm": 4.422,
+     "startup": 4.39,
+     "open": 20.907,
+     "project": 5.954,
+     "program": 14.953,
+     "script": 16.703,
+     "exit": 0.015,
+     "post": 0.157,
+     "total": 46.594
+    },
+    "steps": 172953,
+    "runs": 393,
+    "samples": 1486,
+    "ms": 10,
+    "passes": {
+     "vectors": 7.23,
+     "set-up (decompile, prototypes, callees)": 5.31,
+     "bound": 3.52,
+     "outside TcPrepare.run (script load)": 0.62,
+     "write harness": 0.02,
+     "reach": 0.01
+    },
+    "kinds": {
+     "script code": 8.85,
+     "emulation": 6.41,
+     "decompile": 0.88,
+     "emulator access": 0.39,
+     "emulator construction": 0.12,
+     "emulator dispose": 0.03,
+     "write files": 0.02
+    },
+    "judge": {
+     "verdict": "PASS",
+     "translate_s": 2.062,
+     "judge_s": 5.17,
+     "compile_s": 0.416,
+     "runner_s": 3.22,
+     "check_s": 5.165,
+     "rest_s": 1.534
+    }
+   },
+   {
+    "addr": "8c016f84",
+    "state": "prepared",
+    "slot": 3,
+    "total_s": 46.125,
+    "phases": {
+     "jvm": 4.437,
+     "startup": 4.297,
+     "open": 21.594,
+     "project": 6.703,
+     "program": 14.891,
+     "script": 15.656,
+     "exit": 0.016,
+     "post": 0.125,
+     "total": 46.125
+    },
+    "steps": 26603,
+    "runs": 291,
+    "samples": 1375,
+    "ms": 10,
+    "passes": {
+     "set-up (decompile, prototypes, callees)": 10.63,
+     "vectors": 4.19,
+     "outside TcPrepare.run (script load)": 0.82,
+     "write harness": 0.01
+    },
+    "kinds": {
+     "script code": 11.94,
+     "emulation": 1.75,
+     "decompile": 1.49,
+     "emulator access": 0.3,
+     "emulator construction": 0.16,
+     "write files": 0.01
+    },
+    "judge": {
+     "verdict": "PASS",
+     "translate_s": 0.656,
+     "judge_s": 6.33,
+     "compile_s": 0.373,
+     "runner_s": 3.241,
+     "check_s": 6.322,
+     "rest_s": 2.716
+    }
+   },
+   {
+    "addr": "8c014406",
+    "state": "prepared",
+    "slot": 2,
+    "total_s": 36.391,
+    "phases": {
+     "jvm": 4.36,
+     "startup": 4.422,
+     "open": 21.422,
+     "project": 6.187,
+     "program": 15.235,
+     "script": 5.796,
+     "exit": 0.016,
+     "post": 0.375,
+     "total": 36.391
+    },
+    "steps": 36019,
+    "runs": 385,
+    "samples": 359,
+    "ms": 10,
+    "passes": {
+     "vectors": 2.74,
+     "bound": 1.4,
+     "set-up (decompile, prototypes, callees)": 0.92,
+     "outside TcPrepare.run (script load)": 0.69,
+     "write harness": 0.02,
+     "reach": 0.02
+    },
+    "kinds": {
+     "script code": 2.52,
+     "emulation": 2.37,
+     "decompile": 0.44,
+     "emulator access": 0.29,
+     "emulator construction": 0.15,
+     "write files": 0.02,
+     "emulator dispose": 0.02
+    },
+    "judge": {
+     "verdict": "PASS",
+     "translate_s": 0.734,
+     "judge_s": 6.22,
+     "compile_s": 0.374,
+     "runner_s": 3.156,
+     "check_s": 6.216,
+     "rest_s": 2.69
+    }
+   }
+  ]
+ },
+ "judge": {
+  "wall_s": 10.3,
+  "cpu_pct": 49.2,
+  "runner_split_n": 3,
+  "median": {
+   "translate_s": 0.734,
+   "compile_s": 0.374,
+   "runner_s": 3.22,
+   "rest_s": 2.69,
+   "judge_s": 6.22
+  },
+  "runner_split_median": {
+   "new_exe_start": 0.0263,
+   "start": 0.0146,
+   "init": 0.0371,
+   "resets": 0.434,
+   "parse": 0.0147,
+   "function": 0.026,
+   "whole": 0.5197,
+   "vectors": 97
+  },
+  "runner_split": [
+   {
+    "addr": "8c013efc",
+    "new_exe_start": 0.0284,
+    "start": 0.0146,
+    "init": 0.037,
+    "resets": 0.4649,
+    "parse": 0.01,
+    "function": 0.026,
+    "whole": 0.5525,
+    "vectors": 105
+   },
+   {
+    "addr": "8c014406",
+    "new_exe_start": 0.0263,
+    "start": 0.0156,
+    "init": 0.0371,
+    "resets": 0.434,
+    "parse": 0.0192,
+    "function": -0.0062,
+    "whole": 0.4998,
+    "vectors": 97
+   },
+   {
+    "addr": "8c016f84",
+    "new_exe_start": 0.0251,
+    "start": 0.0144,
+    "init": 0.0378,
+    "resets": 0.418,
+    "parse": 0.0147,
+    "function": 0.0348,
+    "whole": 0.5197,
+    "vectors": 96
+   }
+  ]
+ },
+ "bytes": {
+  "harness": 3720021,
+  "judge_scratch": 23271816,
+  "ghidra_copies": 198906165
+ },
+ "cpu_measured": true,
+ "per_function": [
+  {
+   "addr": "8c013efc",
+   "state": "prepared",
+   "slot": 1,
+   "total_s": 46.594,
+   "phases": {
+    "jvm": 4.422,
+    "startup": 4.39,
+    "open": 20.907,
+    "project": 5.954,
+    "program": 14.953,
+    "script": 16.703,
+    "exit": 0.015,
+    "post": 0.157,
+    "total": 46.594
+   },
+   "steps": 172953,
+   "runs": 393,
+   "samples": 1486,
+   "ms": 10,
+   "passes": {
+    "vectors": 7.23,
+    "set-up (decompile, prototypes, callees)": 5.31,
+    "bound": 3.52,
+    "outside TcPrepare.run (script load)": 0.62,
+    "write harness": 0.02,
+    "reach": 0.01
+   },
+   "kinds": {
+    "script code": 8.85,
+    "emulation": 6.41,
+    "decompile": 0.88,
+    "emulator access": 0.39,
+    "emulator construction": 0.12,
+    "emulator dispose": 0.03,
+    "write files": 0.02
+   },
+   "judge": {
+    "verdict": "PASS",
+    "translate_s": 2.062,
+    "judge_s": 5.17,
+    "compile_s": 0.416,
+    "runner_s": 3.22,
+    "check_s": 5.165,
+    "rest_s": 1.534
+   }
+  },
+  {
+   "addr": "8c014406",
+   "state": "prepared",
+   "slot": 2,
+   "total_s": 36.391,
+   "phases": {
+    "jvm": 4.36,
+    "startup": 4.422,
+    "open": 21.422,
+    "project": 6.187,
+    "program": 15.235,
+    "script": 5.796,
+    "exit": 0.016,
+    "post": 0.375,
+    "total": 36.391
+   },
+   "steps": 36019,
+   "runs": 385,
+   "samples": 359,
+   "ms": 10,
+   "passes": {
+    "vectors": 2.74,
+    "bound": 1.4,
+    "set-up (decompile, prototypes, callees)": 0.92,
+    "outside TcPrepare.run (script load)": 0.69,
+    "write harness": 0.02,
+    "reach": 0.02
+   },
+   "kinds": {
+    "script code": 2.52,
+    "emulation": 2.37,
+    "decompile": 0.44,
+    "emulator access": 0.29,
+    "emulator construction": 0.15,
+    "write files": 0.02,
+    "emulator dispose": 0.02
+   },
+   "judge": {
+    "verdict": "PASS",
+    "translate_s": 0.734,
+    "judge_s": 6.22,
+    "compile_s": 0.374,
+    "runner_s": 3.156,
+    "check_s": 6.216,
+    "rest_s": 2.69
+   }
+  },
+  {
+   "addr": "8c016f84",
+   "state": "prepared",
+   "slot": 3,
+   "total_s": 46.125,
+   "phases": {
+    "jvm": 4.437,
+    "startup": 4.297,
+    "open": 21.594,
+    "project": 6.703,
+    "program": 14.891,
+    "script": 15.656,
+    "exit": 0.016,
+    "post": 0.125,
+    "total": 46.125
+   },
+   "steps": 26603,
+   "runs": 291,
+   "samples": 1375,
+   "ms": 10,
+   "passes": {
+    "set-up (decompile, prototypes, callees)": 10.63,
+    "vectors": 4.19,
+    "outside TcPrepare.run (script load)": 0.82,
+    "write harness": 0.01
+   },
+   "kinds": {
+    "script code": 11.94,
+    "emulation": 1.75,
+    "decompile": 1.49,
+    "emulator access": 0.3,
+    "emulator construction": 0.16,
+    "write files": 0.01
+   },
+   "judge": {
+    "verdict": "PASS",
+    "translate_s": 0.656,
+    "judge_s": 6.33,
+    "compile_s": 0.373,
+    "runner_s": 3.241,
+    "check_s": 6.322,
+    "rest_s": 2.716
+   }
+  }
+ ],
+ "guards": {
+  "harness_vs_project": {
+   "compared": 3,
+   "stamp_equal": 3,
+   "vectors.txt": 3,
+   "expected.txt": 3,
+   "oracle_summary.json": 3,
+   "meta.json": 3,
+   "differ": []
+  },
+  "changed_outside_n": 0,
+  "changed_outside": [],
+  "watched": "D:\\Projects\\Phangrade\\Integrations\\DreamCast\\TechRomancer"
+ }
+}

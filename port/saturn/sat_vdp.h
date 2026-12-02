@@ -106,6 +106,11 @@ static __inline u32 sat_rgb555(u32 w)
     return ((r << 3 | r >> 2) << 16) | ((g << 3 | g >> 2) << 8) | (b << 3 | b >> 2);
 }
 const SatPlane *sat_v2_plane(int n);       /* after a compose: plane n's registers (NBG0..NBG3, RBG0) */
+int sat_v2_word_rgb(u32 w, u32 *rgb); /* sat_vdp2.c: a VDP1 framebuffer word's colour on the sprite layer, 0 none */
+void sat_v1_hide(u32 srca, u32 size);  /* sat_vdp1_list.c: textured sprites with this texture (srca and size words) aren't
+                                          drawn until set again; 0, 0 none. A game's own pointer while the system's shows it */
+int sat_v1_texel_at(u32 cmd, int u, int v);                         /* sat_vdp1.c: a texel as the framebuffer word, -1 clear, -2 end */
+int sat_v1_sprite_argb(u32 cmd, u32 *out, int cap, int *w, int *h); /* sat_v1_art.c: a textured command's picture, 0 over cap */
 int sat_v2_sprite(u32 x, u32 y, u32 *rgb); /* after a compose: the sprite layer's colour at a screen dot, 0 none */
 
 #include "sat_text.h" /* clearer text */

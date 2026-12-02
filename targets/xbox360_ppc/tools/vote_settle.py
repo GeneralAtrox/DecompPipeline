@@ -11,7 +11,7 @@ the Xbox 360 runs its code in 32-bit mode (MSR[SF]=0), so XER[CA] is the carry o
 form's CR0 is that of the low 32 bits (Book I 3.3.9; the game's own code needs it: _fptostr 82a6cdc0 tests an int
 with addic. / bgt after cmpwi).
 
-Nearest existing: tests/test_xbox360_helpers.py - Python models of the runtime's float helpers, used to test that C;
+Nearest existing: the Python models of the runtime's float helpers, used to check that C;
 being the C's own answer key they are not an independent vote, and they model no FPSCR flags or NaN choice.
 """
 import math

@@ -21,6 +21,9 @@
 u32 sat_v1_dump_every; /* --v1dump N: the command list of every Nth vertical blank goes to the log */
 int sat_v1_ground_shadows = -1; /* 1: the game's floor shadows first; 0: the game's order; -1: not set (sat_main.c decides) */
 
+static u32 g_hide_srca, g_hide_size; /* sat_v1_hide */
+void sat_v1_hide(u32 srca, u32 size) { g_hide_srca = srca & 0xffffu, g_hide_size = size & 0xffffu; }
+
 static u32 lw(u32 a) { return ((u32)sat_v1_vram[a & 0x7fffeu] << 8) | sat_v1_vram[(a & 0x7fffeu) + 1]; }
 static int sx13(u32 v) { return (int)((s32)(v << 19) >> 19); }
 
@@ -58,6 +61,7 @@ static int walk(int pass, int dump)
         if (dump && n <= 3000) dump_cmd(cmd, ctrl);
         if (!(ctrl & 0x4000u)) {
             int draw = pass == ALL || (pass == SHADOWS ? (ctrl & 15u) >= 8u || ground_shadow(cmd, ctrl) : !ground_shadow(cmd, ctrl));
+            if (g_hide_size && (ctrl & 15u) <= 2u && lw(cmd + 8u) == g_hide_srca && lw(cmd + 0xau) == g_hide_size) draw = 0; /* sat_v1_hide */
             if (draw) sat_v1_cmd(cmd, ctrl);
         }
         switch ((ctrl >> 12) & 3u) {

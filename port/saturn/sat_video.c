@@ -221,7 +221,7 @@ void sat_present(void)
         snprintf(path, sizeof path, "%s/frame_%06u.png", g_dump_dir, g_dump_at[g_dump_next++]);
         if (!scr) sat_v2g_shot(&pic, &pw, &ph);
         if (sat_png_write(path, pic, pw, ph)) port_log("dump: %s (%ux%u) at vertical blank %u\n", path, pw, ph, sat_vblank_count());
-        if (sat_text_shots()) snprintf(path, sizeof path, "%s/frame_%06u_clear.png", g_dump_dir, g_dump_at[g_dump_next - 1]), sat_text_png(path, pic, pw, ph);
+        if (sat_text_shot_k()) snprintf(path, sizeof path, "%s/frame_%06u_clear.png", g_dump_dir, g_dump_at[g_dump_next - 1]), sat_text_png(path, pic, pw, ph);
         if (g_dump_ram) {
             FILE *f;
             snprintf(path, sizeof path, "%s/ram_%06u.bin", g_dump_dir, g_dump_at[g_dump_next - 1]);

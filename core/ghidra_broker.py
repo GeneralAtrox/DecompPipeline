@@ -12,7 +12,7 @@ takes a machine-wide token, so several games can run at once without more Ghidra
                every running Ghidra JVM may still grow to the largest one seen (its peak), every token held whose JVM
                has not started will take a peak; with that growth counted as in use already, one more JVM starts
                while it keeps RAM under fill_below (85: where work paused at the 95% stop resumes), up to max_jvms
-               (0: cores / 4). The first `slots` JVMs may also start above fill_below, while they keep RAM under
+               (0: the slot plan's count, at most 8, two cores and 4 GB each, ghidra_peak.planned_jvms; -1: cores / 4). The first `slots` JVMs may also start above fill_below, while they keep RAM under
                stop_line (95: the stop) and RAM is under stop_at, as before. No JVM starts that would take the
                machine past the stop line. The peak is measured (each JVM with the processes under it, Ghidra's
                decompile.exe: of each its working set or private bytes, the larger; read at the queue's head, kept in
@@ -45,8 +45,8 @@ that hold tokens go on to their end; none is stopped, and idle holders are not a
 under the slot rule as before): held(). A held process waits outside the queue, with no ticket: at the queue's
 head it could never be granted, and every ticket behind it, a pass holder's too, would wait with it.
 
-DP_BROKER_DIR (environment): the folder, unless the config names one. The test suite sets it to a folder of its own
-(tests/conftest.py, tests/test_sync.py), so a test never files a ticket in the machine's folder.
+DP_BROKER_DIR (environment): the folder, unless the config names one. Only the kept oracle checks in tests/ (test_sync.py) set it, to a folder of their own,
+so they never file a ticket in the machine's folder.
 """
 import contextlib
 import ctypes
@@ -130,7 +130,7 @@ def by_ram(b, ram, total, jvm_mb, pending, peak_mb, cores=None):
     one = 100.0 * peak_mb / total
     committed = ram + sum(100.0 * max(0.0, peak_mb - m) / total for m in jvm_mb) + pending * one
     slots = int(b["slots"])
-    ceiling = ghidra_peak.ceiling(b, ram, cores)
+    ceiling = ghidra_peak.ceiling(b, ram, cores, total)
     n = len(jvm_mb) + pending
     while n < ceiling and committed + one < (b["fill_below"] if n >= slots else b["stop_line"]):
         n += 1
@@ -240,7 +240,7 @@ def cap(b, d, holds, found, procs=()):
         return allowed(b, ram)
     pk, total = peak(b, d, mem), total_mb()
     n = by_ram(b, ram, total, [mem.get(p, 0.0) for p in found], in_use(holds, found) - len(found), pk)
-    note = ghidra_peak.throttle_note(b, n, ghidra_peak.ceiling(b, ram), pk, total, ram) if ram and ram < b["stop_at"] else ""
+    note = ghidra_peak.throttle_note(b, n, ghidra_peak.ceiling(b, ram, None, total), pk, total, ram) if ram and ram < b["stop_at"] else ""
     ghidra_peak.say(note)
     log_soon(d, ram, mem, float(b["fill_below"]), note)
     return n

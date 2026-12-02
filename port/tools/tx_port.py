@@ -20,11 +20,11 @@ The glue, generated here:
   callee's registry prototype (storages from core/readable_abi) and calls it by name (a game.json wrapper where one
   wraps it). tc_call takes any other address to the dispatch table's function with the argument words.
 """
-import hashlib
 import json
 import pathlib
 import re
 
+import sha_stat
 MODES = ("mix", "only")
 DYNAMIC = 0x2000   # a frame the text cannot bound (a computed stack move, a self call): 8 KB
 MARGIN = 64        # bytes past the bound, and the word an outgoing call's argument area may reach
@@ -43,23 +43,23 @@ class GlueError(Exception):
     pass
 
 
-def judged(tx_dir):
-    """({addr: path} of the judged files a port may compile, {addr: why not} of the others). A later results file
-    (by time; of equal times, as a tar gives, _all last) replaces an earlier one's row for the same function."""
+def judged(tx_dir, only=None):
+    """({addr: path} of the judged files a port may compile, {addr: why not} of the others; only: of those addrs alone,
+    the same rows, hashing no other file). A later results file (by time; of equal times, _all last) replaces an earlier."""
     rows = {}
     for f in sorted(tx_dir.glob("results_translated_sp_*.json"), key=lambda p: (p.stat().st_mtime_ns, "_all" in p.name)):
-        m = RESULTS.fullmatch(f.name)
         for r in json.loads(f.read_text(encoding="utf-8")):
-            rows[r["addr"]] = (r, m.group(1))
-    ok, why = {}, {}
-    for a, (r, game) in sorted(rows.items()):
+            rows[r["addr"]] = (r, RESULTS.fullmatch(f.name).group(1))
+    ok, why, st = {}, {}, sha_stat.Cache(tx_dir)
+    for a, (r, game) in sorted(x for x in rows.items() if only is None or x[0] in only):
         p = tx_dir / "translated_sp" / game / f"{a}.c"
         if r.get("verdict") != "PASS":
             why[a] = r.get("verdict") or "no verdict"
-        elif not p.is_file() or hashlib.sha256(p.read_bytes()).hexdigest() != r.get("sha256"):
+        elif (st.sha(p) or "-") != r.get("sha256"):
             why[a] = "changed since judged (no sha256 match)"
         else:
             ok[a] = p
+    st.save()
     return ok, why
 
 

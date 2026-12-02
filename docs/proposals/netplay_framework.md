@@ -158,7 +158,7 @@ copy), joiner input streams, hashes, ready, desync, leave and full. The goodbye 
 goodbye share one ordered reliable channel, so a joiner runs every record sent before the host's goodbye and stops at the
 same tick as every other joiner.
 
-The game-free tests are `tests/test_netplay.py` and `tests/netplay_check.c`. A fake deterministic game runs as 2, 3 and 4
+The game-free check is a fake deterministic game runs as 2, 3 and 4
 copies over real UDP on loopback:
 
 | Scenario | What it proves |

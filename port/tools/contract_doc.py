@@ -1,17 +1,16 @@
-"""The game contract's tables (port/CONTRACT.md), written here once with their meanings: the game.json keys of each
-kit and the SDK modules (those in contract_sdk.py); the exit codes come from base/exit_codes.h, the one list both kits include. Run, it rewrites
-those tables in CONTRACT.md between their markers ("<!-- generated: NAME ... -->" and "<!-- end generated: NAME -->");
---check only says whether they are current. game_config.py takes KNOWN and SATURN_KEYS from here, and
-tests/test_port_contract.py fails while the document differs from what this writes.
+"""The game contract's tables (port/CONTRACT.md), written here once with their meanings: the game.json keys of each kit and the
+SDK modules (those in contract_sdk.py); the exit codes come from base/exit_codes.h, the one list both kits include. Run, it rewrites those
+tables in CONTRACT.md between their markers ("<!-- generated: NAME ... -->", "<!-- end generated: NAME -->"); --check only says whether
+they are current. game_config.py takes KNOWN and SATURN_KEYS from here.
 
     py -3.12 port/tools/contract_doc.py [--check]
 
-Nearest existing: game_config.py - it holds the key list and loads game.json, but it is at the 400-line limit, and the
-meanings are the document's prose, which the loader does not need.
+Nearest existing: game_config.py - it holds the key list and loads game.json, but is at the 400-line cap; the meanings are prose.
 """
 import pathlib
 import re
 import sys
+from media_table import KEY_DOC as MEDIA_KEY_DOC  # noqa: E402 (game.json "media", described beside its checks)
 
 KIT = pathlib.Path(__file__).resolve().parents[1]  # DecompPipeline/port
 DOC = KIT / "CONTRACT.md"
@@ -69,8 +68,7 @@ GAME_KEYS = {
     "interp_scene": ("Optional boolean (default false): in-between frames come from the renderer blending the scene "
                      "with the one before (`pvr/pvr_blend.c`), not from the game's draw function, so no game code "
                      "runs and guest RAM is neither copied nor restored. `--interp-scene off` selects the draw "
-                     "function again (a technical option: no menu entry, and a saved `interp-scene` line is "
-                     "ignored)"),
+                     "function again (a technical option: no menu entry, and a saved `interp-scene` line is ignored)"),
     "part_draw": ('Optional: `{"function": addr, "stamp": "0x..", "world": "0x.."}`, the game\'s per-part 3D draw, '
                   "whose first two arguments are the object and the part (`tools/part_draw.py` wraps it with "
                   "`port_part_begin`/`_end`, `platform.h`). Each vertex the renderer parses is tied to the part "
@@ -88,12 +86,17 @@ GAME_KEYS = {
                       "stores overwrote the blocks already sent)"),
     "sq_fast": ("Optional boolean (default false): the store-queue helpers of the translated C (`SqQueues`) run a "
                 "block at a time in the play build (`tools/tx_sqfast.py`, also `build.py --sq-fast`); the judged "
-                "files stay as they are and the helpers' meaning does not change (`tests/test_sq_fast.py`). A game "
+                "files stay as they are and the helpers' meaning does not change. A game "
                 "turns it on with a whole-replay proof that its frames and audio are identical"),
     "game_o2": ("Optional boolean (default false): the game's own C (readable, translator, game sources, generated "
                 "glue) builds at `/O2`, not the judge's `/O1`; also `build.py --game-o2`, and a build folder set up "
                 "the other way is set up again. The judge's own builds do not change. A game turns it on with a "
                 "whole-replay proof that its frames and audio are identical"),
+    "native": ("Optional list (default none, off): the nativiser's transforms (`tools/nativiser.py`: `o2`, `ret_switch`) "
+               "the play build takes; a translated function builds from its nativised copy "
+               "(`decomp/main/native/gen`) only while the copy was made and judged PASS with exactly these and its "
+               "source is the judged file, else from the judged file. A Saturn build takes only `wait_loops` "
+               "(`tools/nativiser_wait.py`, applied by `tools/gen_saturn.py`). Off builds today's files exactly"),
     "vram_init": ('Optional: `{"hex byte offset in texture memory": "hex bytes"}`, set in the 8 MB texture memory '
                   "before the game's first read or upload (`pvr/pvr_state.c`, `PORT_VRAM_INIT`). For texels a game "
                   "samples that it never uploads: the console keeps the frame buffers or leftovers there, the port "
@@ -171,6 +174,7 @@ GAME_KEYS = {
                       '...; `"runtime"` is the list the game gives with `pg_native_menu_list`. `--menu-pick` takes the '
                       'whole path (`base/menu_data.c`, `base/host_menu_tagged.cpp`). Not with `game_menu`: such a game '
                       'sets `PortMenuItem.tag` in C'),
+    "media": MEDIA_KEY_DOC,  # media_table.py
     "keys": ("Optional: the game's whole keyboard and mouse layout (player 1), an object of key or mouse name to "
            'targets joined by `+`, e.g. `{"W": "LSUP", "MOUSELEFT": "RT"}`. Keys are SDL\'s names plus `UP DOWN LEFT '
            'RIGHT RETURN KP_ENTER SPACE ESCAPE BACKSPACE TAB LSHIFT RSHIFT LCTRL RCTRL LALT`; mouse names are '

@@ -243,7 +243,7 @@ class Wiring(unittest.TestCase):
         fix = (GC / "ghidra_scripts" / "TcFixups.java").read_text(encoding="utf-8")
         self.assertIn('m.matches("fres\\\\.?|frsqrte\\\\.?")', fix)
         self.assertIn("put(emu, op.equals(\"fres\") ? TcEstimate.fres(operand) : TcEstimate.frsqrte(operand));", fix)
-        self.assertIn("TcCallOther.install(emu, fn.getEntryPoint().getAddressSpace());",
+        self.assertIn("TcCallOther.install(emu, fn.getEntryPoint().getAddressSpace(), fix);",
                       (GC / "ghidra_scripts" / "TcOracle.java").read_text(encoding="utf-8"))
         m = re.search(r'if \(m\.matches\("([^"]*)"\)\) \{', fix[fix.index("static String refuse"):])
         refused = m.group(1).replace("\\\\", "\\")

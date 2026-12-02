@@ -179,6 +179,27 @@ def parse_typedefs(path):
     return out
 
 
+TYPES_H = "\n".join(['#ifndef TYPES_H', '#define TYPES_H', '#include "rd_rt.h"',
+                     "/* The game's types: none yet. A fresh workspace's readable stage starts with raw names",
+                     "   (docs/NEW_GAME.md section 5 designs them). */", '#endif', ''])
+
+
+def fresh_registry(log=print, names_dir=None, include_dir=None):
+    """A workspace with no readable stage yet gets an empty names registry and a types.h without game types, so a
+    readable run starts (callees and globals keep raw or machine names) instead of finding nothing to do, and a port
+    built from translator C alone (port/tools/gen_port.py: game.h includes types.h) compiles. Was core/refine.py's;
+    PenPen's first AutoOnboard boot, 2026-11-24, stopped on C1083 types.h in a translator-only workspace."""
+    names_dir, include_dir = names_dir or NAMES, include_dir or INCLUDE
+    made = [p for p in (names_dir, include_dir / "types.h") if not p.exists()]
+    names_dir.mkdir(parents=True, exist_ok=True)
+    include_dir.mkdir(parents=True, exist_ok=True)
+    if include_dir / "types.h" in made:
+        (include_dir / "types.h").write_text(TYPES_H, encoding="utf-8")
+    if made:
+        log("fresh readable stage: made " + ", ".join(paths.show(p) for p in made))
+    return made
+
+
 def fn_pointer_type(proto):
     ret, _, params = parse_proto(proto)
     types = [t for t, _ in params] + (["..."] if is_variadic(proto) else [])

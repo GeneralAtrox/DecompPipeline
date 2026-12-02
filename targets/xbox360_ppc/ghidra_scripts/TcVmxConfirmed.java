@@ -182,6 +182,21 @@ public final class TcVmxConfirmed {
         // Rotating right reads lvlx's zero fill or another argument (arg 3 is never used, arg 4 twice); a reversed mask
         // (bit 0 = word 0) overwrites lane 0 and leaves the rows' scale factors zero.
         row("vrlimi128", "game code: 827be458 (827be644-827be654, read back 827be660-827be668) and 827c5530 (827c5548-827c5574, read back 827c559c-827c55b4); Xenia 3c660748 ppc_emit_altivec.cc:1291");
+        // P3 (2026-11-25). vupkhsh128: the VX128 form of vupkhsh, as P1 (b); Xenia decodes it as vupkhsb128 with VA = 0x60
+        // and runs vupkhsh there (3c660748 ppc_emit_altivec.cc:2044-2051), the same split TcVmxDecode.decode6 makes.
+        row("vupkhsh128", "VX128 form of vupkhsh (PEM ch.6 vupkhsh); Xenia 3c660748 ppc_emit_altivec.cc:2044-2051 (vupkhsb128 VA=0x60); fields ppc_decode_data.h");
+        // vmsum3fp128 / vmsum4fp128: the dot of lanes 0-2 (lane 3 ignored) or 0-3, splat to every lane. 8281a320 tests a
+        // point against planes twice: 8281a360-8281a3f4 forms x*px + y*py + z*pz with vspltw and vmaddfp; the second path
+        // (8281a43c, 8281a448) takes vmsum3fp128 of plane and point minus vspltw lane 3, of |plane| and extent, then
+        // vpermwi128 24 reads lanes 0, 1, 2, 0 of both into vcmpgtfp. (all-true), so every lane 0-2 holds the 3-term dot
+        // and lane 3 does not enter it; 82e90d48 adds lane 3 back by hand the same way. 826c7938 (826c7a34-826c7a78)
+        // multiplies 4x4 matrices with 16 vmsum4fp128 of vmrghw/vmrglw-transposed rows and keeps lanes 0 and 1 of each
+        // by vmrghw (826c7a7c-826c7ab8). Xenia 3c660748 x64_sequences.cc:2340-2490 is the second reading. Arithmetic:
+        // TcVmxFloat.dot runs only where the exact sum rounded once equals Xenia's double sum in its own order; any
+        // other case (two NaNs, inf*0, inf-inf, finite overflow, a result near the denormal range, an order-dependent
+        // rounding) is refused per vector, since no hardware result settles it.
+        row("vmsum3fp128", "game code: 8281a320 (8281a43c-8281a458, against 8281a360-8281a3f4) and 82e90d48; Xenia 3c660748 x64_sequences.cc:2340-2490");
+        row("vmsum4fp128", "game code: 826c7938 (826c7a34-826c7ab8); Xenia 3c660748 x64_sequences.cc:2340-2490");
         // END CONFIRMED
     }
 

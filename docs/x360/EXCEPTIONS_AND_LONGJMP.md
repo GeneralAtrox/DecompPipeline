@@ -108,7 +108,7 @@ As built, and where the design below proved wrong:
   every vector the parent does not write (it cannot change between its entry and its call), and the ones it writes live in its
   volatile locals, stored before each call and return (`fn_parts.vector_abi`). So the two agree on all that ABI-keeping code reads;
   the earlier note here that they differ was wrong, and no replay of the prologues was built.
-- Tests: `tests/test_x360_eh.py`. Translated and compiled at b218fb45 on MAGNUS: the 260 functions, no errors; all 51 continuations
+- Translated and compiled at b218fb45 on MAGNUS: the 260 functions, no errors; all 51 continuations
   inside their parents' bodies. Not done: no Too Human build runs it yet.
 
 ### The design, as written before it was built
@@ -150,7 +150,7 @@ transfer: a mocked longjmp returns, the landing path after setjmp is reached onl
 longjmp ends in a `blr` to a loaded LR that the harness takes as a return, and with the port's change the setjmp and
 longjmp sites are not the judged form at all. A throw is a kernel import, outside the judge.
 
-What does prove them: `tests/test_x360_setjmp.py` builds the translated C of a made-up setjmp caller with the runtime's
+What proved them: a one-off run that built the translated C of a made-up setjmp caller with the runtime's
 `xb_jmp.h` on stubs and runs it (a longjmp from two frames below and one from the function itself land, return the
 right register, call nothing twice, and put back depth, `tc_sp` and the vector file). In the game: a replay that makes a
 Lua error and catches it (a script calling `error()` inside `pcall`), compared with Xenia's run of the same input: the

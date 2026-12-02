@@ -94,11 +94,11 @@ void client_size(PlaceRect area, int cw, int ch, int *w, int *h)
     place_client(area, cw, ch, w, h);
 }
 
-// Sizes the windowed window and puts it, title bar and all, inside the work area of the display it is on. The chrome
-// is read from the window itself (the menu bar may wrap at another width), so the size is settled in two passes.
-void place_window()
+// Sizes and places the windowed window in its display's work area; a maximised one stays so (sized, it kept its frame).
+void place_window(bool restore = false)
 {
     HWND hwnd = static_cast<HWND>(host_window_hwnd());
+    if (hwnd && IsZoomed(hwnd)) { if (!restore) return; ShowWindow(hwnd, SW_RESTORE); }
     int cw, ch, w = 0, h = 0;
     for (int pass = 0; pass < 2; pass++) {
         chrome_size(hwnd, &cw, &ch);
@@ -157,7 +157,7 @@ void handle(const SDL_Event &e)
         if (e.window.data1 > 0 && e.window.data2 > 0) {
             port_log("host: output %dx%d\n", e.window.data1, e.window.data2);
             game_log_line("window: resized, output %dx%d", e.window.data1, e.window.data2);
-            gfx_resize(static_cast<unsigned>(e.window.data1), static_cast<unsigned>(e.window.data2));
+            host::output_resize(static_cast<unsigned>(e.window.data1), static_cast<unsigned>(e.window.data2)); // timed (host_fullscreen.cpp)
         }
         break;
     case SDL_EVENT_KEY_DOWN:
@@ -165,7 +165,7 @@ void handle(const SDL_Event &e)
                                                          (e.key.mod & SDL_KMOD_ALT)))) {
             game_log_line("keyboard: %s (full screen %s)", e.key.key == SDLK_F11 ? "F11" : "Alt+Enter",
                           g_windowed ? "on" : "off");
-            host::window_set_fullscreen(g_windowed);
+            host::fullscreen_key(g_windowed); // timed (host_fullscreen.cpp)
         }
         if (!e.key.repeat && e.key.key == SDLK_F9) game_log_line("keyboard: F9 (Copy agent prompt)"), scene_dump_request();
         if (!e.key.repeat && (e.key.key == SDLK_F5 || e.key.key == SDLK_F8)) save_state_key(e.key.key == SDLK_F8); // save_state.c
@@ -224,7 +224,7 @@ void window_set_scale(int n)
     g_scale = n;
     g_win_w = g_win_h = 0;
     if (g_windowed) {
-        place_window();
+        place_window(true); // a size picked: a maximised window is restored to it
         settings_set("window", window_setting());
     } else {
         window_set_fullscreen(false);
@@ -277,8 +277,8 @@ extern "C" int host_window_option(const char *arg, const char *value)
 
 extern "C" int host_window_open(const char *title, unsigned *w, unsigned *h, int *fullscreen)
 {
-    // the gamepad keeps working while another window has the focus (a launcher that started the game, a second
-    // screen); SDL otherwise reads it as released
+    host_app_identity(title); // the game's name for the taskbar and the window class (host_app_name.cpp)
+    // the gamepad keeps working while another window has the focus (a launcher, a second screen); SDL reads it released
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, input_live() ? "1" : "0");
     // a run that plays by itself (runtime/gfx/gfx_live.c) never takes the focus from what the user is doing
     const bool take_focus = input_live() != 0;
@@ -303,8 +303,7 @@ extern "C" int host_window_open(const char *title, unsigned *w, unsigned *h, int
     host::menu_attach(host_window_hwnd());
     host::menu_show(g_windowed);
     if (g_windowed) place_window(); // the client area under the bar, the whole window inside the work area
-    // to the front with the focus, for the keyboard: a launcher that started the game may otherwise keep it (not for a
-    // run that plays by itself: raising takes the foreground even from a window that cannot be focused)
+    // to the front with the focus, for the keyboard (not for a run that plays by itself: raising takes the foreground)
     if (take_focus && !SDL_RaiseWindow(g_window)) port_log("host: could not raise the window: %s\n", SDL_GetError());
     int pw = 0, ph = 0;
     SDL_GetWindowSizeInPixels(g_window, &pw, &ph);
@@ -403,6 +402,7 @@ extern "C" void gfx_pump(void)
         gfx_unlock();
     }
     host::mouse_capture_sync(); /* the game turns mouse steer on and off between pumps */
+    host::fullscreen_pump(SDL_GetWindowID(g_window)); /* --window-toggle (host_fullscreen.cpp) */
     if (g_paused) {
         gfx_lock();
         for (SDL_Event e; g_paused;) if (SDL_WaitEventTimeout(&e, 100)) handle(e);

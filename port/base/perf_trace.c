@@ -125,7 +125,14 @@ void perf_trace_write(void)
     if (fopen_s(&f, path, "w") || !f) return;
     n = g_nticks < TICKS_MAX ? g_nticks : TICKS_MAX, first = g_nticks - n;
     fprintf(f, "t_us,tick,vblank");
-    for (u32 i = 0; i < g_nparts; i++) fprintf(f, ",%s", g_part_names[i]);
+    for (u32 i = 0; i < g_nparts; i++) { /* a CSV field each: a name may hold a comma ("sound tick (AICA mix, CD)") */
+        fputs(",\"", f);
+        for (const char *c = g_part_names[i]; *c; c++) {
+            if (*c == '"') fputc('"', f);
+            fputc(*c, f);
+        }
+        fputc('"', f);
+    }
     fprintf(f, "\n");
     for (u32 j = 0; j < n; j++) {
         const TickRow *r = &g_ticks[(first + j) % TICKS_MAX];

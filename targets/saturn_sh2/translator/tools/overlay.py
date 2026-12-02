@@ -20,7 +20,7 @@ import time
 
 HERE = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
-from sh2translate.translate import (FunctionTranslator, Image, Signature, TargetFacts, compact, fit,  # noqa: E402
+from sh2translate.translate import (stack_pop, FunctionTranslator, Image, Signature, TargetFacts, compact, fit,  # noqa: E402
                                     TranslateError)
 
 DP = pathlib.Path(__file__).resolve().parents[4]  # the DecompPipeline checkout this translator is part of
@@ -45,6 +45,9 @@ def main():
     ap.add_argument("--simplify", default="all", help="simplification passes: all, none, or a comma list")
     ap.add_argument("--call-sites", action="store_true",
                     help="each call's return address as a /*@ret ADDR*/ mark for the port (gen_saturn.py); not for judged C")
+    ap.add_argument("--count-steps", action="store_true",
+                    help="count the SH-2 instructions run, as the kit's interpreter does (tc_steps points, translate.py "
+                         "count_steps): for code the port ran interpreted before (overlays); not for judged C")
     args = ap.parse_args()
     from sh2translate.simplify import PASSES
     passes = set(PASSES if args.simplify == "all" else () if args.simplify == "none" else args.simplify.split(","))
@@ -73,10 +76,15 @@ def main():
             ft.simplify = passes    # the same C translate_function gives
             ft.call_helper = helper
             ft.call_sites = args.call_sites
+            ft.hw_push = args.call_sites  # the port's build: mov.l r15,@-r15 stores what the CPU stores (translate.py hw_push)
+            ft.count_steps = args.count_steps
             made.append(ft)
             return ft.translate()
         try:
             src = fit(make, False)    # as translate_function: under DP's 60 KB lint cap
+            pop = stack_pop(img, e) if args.call_sites else None
+            if pop and pop > 0:  # the port's build: this function takes its caller's words off (gen_saturn.callee_pops)
+                src += f"/*@pops {pop}*/\n"
             ft = made[-1]
             errs = lint(src, {"name": sig.name, "signature": sig.text})
             if errs:

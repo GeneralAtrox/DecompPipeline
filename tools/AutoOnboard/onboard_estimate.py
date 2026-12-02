@@ -34,13 +34,24 @@ steps done for the full pass.
 import json
 import pathlib
 import random
+import re
 import subprocess
 import sys
 import time
 
 import onboard_stages as S
 
-BANDS, SAMPLE, SLOTS, JOBS, REPS, SEED = 5, 60, 2, 4, 400, 20261115
+BANDS, SAMPLE, SLOTS, JOBS, REPS, SEED = 5, 60, 2, 4, 400, 20261115  # SLOTS, JOBS: an estimate file without its own
+
+
+def machine():
+    """(slots, jobs) for the estimate's prepare and judge runs: sized to this machine (tools/machine_size.plan, the
+    same numbers tools/wave_game.py's translate stage takes), printed on stderr."""
+    import machine_size
+    p = machine_size.plan(json.loads((pathlib.Path(__file__).resolve().parents[2] / "config.json").read_text(
+        encoding="utf-8")), overlap=False)  # its prepare and judge runs are one after the other
+    machine_size.say("onboard estimate", p, slots=(p["slots"], False), jobs=(p["jobs"], False))
+    return max(1, p["slots"]), max(1, p["jobs"])
 PREPARE_S, TRANSLATE_S = 1800, 900  # together under one 50-minute wait; prepare_list and the judge resume
 ROOTS = ("harness", "packets", "runs", "build")
 
@@ -141,9 +152,9 @@ class Estimate(S.Built):
     def calls(self, ctx):
         return [f"tools/wave_game.py _scope WS; a seeded {SAMPLE}-function draw from {BANDS} size bands",
                 f"tools/jobreg.py run -- tools/bounded.py {PREPARE_S} -- tools/prepare_list.py --project WS @sample "
-                f"--serve --slots {SLOTS}",
+                "--serve --slots N (N, J: tools/machine_size.plan, sized to the machine)",
                 f"tools/jobreg.py run -- tools/bounded.py {TRANSLATE_S} -- tools/translate_backlog.py --project WS "
-                f"--only @sample --jobs {JOBS} --record --json ROWS (rows reduced into estimate_detail.json, then deleted)"]
+                f"--only @sample --jobs J --record --json ROWS (rows reduced into estimate_detail.json, then deleted)"]
 
     def run(self, ctx):
         ws, state = S.ws_of(ctx), ctx.project / S.STATE_DIR
@@ -156,9 +167,10 @@ class Estimate(S.Built):
         sample = sorted(a for v in picks.values() for a in v)
         lst = state / "estimate_sample.txt"
         lst.write_text("".join(a + "\n" for a in sample), encoding="utf-8")
+        slots, jobs = machine()
         t0 = time.time()
         rc, tail = S.run_tool(ctx, "estimate", ["tools/prepare_list.py", "--project", ws, f"@{lst}", "--serve",
-                                                "--slots", SLOTS, "--out", state / "estimate_prepare.tsv"], PREPARE_S,
+                                                "--slots", slots, "--out", state / "estimate_prepare.tsv"], PREPARE_S,
                               why=f"onboard estimate of {ctx.name}: prepare a {len(sample)}-function sample",
                               produces=ws / "harness" / sample[0])
         prep_wall = time.time() - t0
@@ -167,7 +179,7 @@ class Estimate(S.Built):
                                f"read {S.log_path(ctx, 'estimate')}; a run again resumes (prepare_list keeps them)")
         rows_f, t1 = state / "estimate_rows.json", time.time()
         rc, tail = S.run_tool(ctx, "estimate", ["tools/translate_backlog.py", "--project", ws, "--only", f"@{lst}",
-                                                "--jobs", JOBS, "--record", "--json", rows_f], TRANSLATE_S,
+                                                "--jobs", jobs, "--record", "--json", rows_f], TRANSLATE_S,
                               why=f"onboard estimate of {ctx.name}: translate and judge the sample", produces=rows_f)
         tx_wall = time.time() - t1
         if rc or not rows_f.is_file():
@@ -188,12 +200,12 @@ class Estimate(S.Built):
             per[band_of[a]].append({"addr": a, "prepare_s": prep.get(a), "translate_s": tx,
                                     "pass": 1.0 if r.get("verdict") == "PASS" else 0.0, "verdict": r.get("verdict"),
                                     "bytes": sum(du(ws / d / a) for d in ROOTS) + du(ws / "matched" / f"{a}.c")})
-        model = (sum(x["prepare_s"] or 0 for v in per.values() for x in v) / SLOTS
-                 + sum(x["translate_s"] for v in per.values() for x in v) / JOBS)
+        model = (sum(x["prepare_s"] or 0 for v in per.values() for x in v) / slots
+                 + sum(x["translate_s"] for v in per.values() for x in v) / jobs)
         whole = len(fresh) == len(sample)  # every sample function prepared in this run: the walls are the sample's own
         calib = (prep_wall + tx_wall) / model if whole and model > 0 else 1.0
         sizes = {b: len(bs[b]) for b in picks}
-        got = project(sizes, per, calib=calib)
+        got = project(sizes, per, slots=slots, jobs=jobs, calib=calib)
         judged = [x for v in per.values() for x in v if x["verdict"]]
         got["pass"] = pass_range(*got["pass"], int(sum(x["pass"] for x in judged)), len(judged))
         verdicts = {}
@@ -201,7 +213,7 @@ class Estimate(S.Built):
             for x in v:
                 verdicts[x["verdict"] or "no row"] = verdicts.get(x["verdict"] or "no row", 0) + 1
         est = {"scope": len(sc), "sample": len(sample), "bands": [{"functions": len(b), "insns": [
-            cat[b[0]].get("insns"), cat[b[-1]].get("insns")]} for b in bs], "seed": SEED, "slots": SLOTS, "jobs": JOBS,
+            cat[b[0]].get("insns"), cat[b[-1]].get("insns")]} for b in bs], "seed": SEED, "slots": slots, "jobs": jobs,
             "prepared_now": len(fresh), "prepared_before": len(prep) - len(fresh),
             "prepare_wall_s": round(prep_wall, 1), "translate_wall_s": round(tx_wall, 1),
             "model_s": round(model, 1), "calibration": round(calib, 3), "verdicts": verdicts, "projection": got,
@@ -216,13 +228,12 @@ class Estimate(S.Built):
                             "calibration": round(calib, 2)},
                 "paths": {"estimate": str(state / "estimate_detail.json"), "sample": str(lst)},
                 "message": (f"{len(sc)} functions in scope: about {h[0]:.1f} h ({h[1]:.1f}-{h[2]:.1f}) of prepare and "
-                            f"translation on {SLOTS} slots and {JOBS} jobs, translator PASS {p[0]:.0%} "
+                            f"translation on {slots} slots and {jobs} jobs, translator PASS {p[0]:.0%} "
                             f"({p[1]:.0%}-{p[2]:.0%}: up to {1 - p[1]:.0%} may FAIL), {g[0]:.2f} GB; from a "
                             f"{len(sample)}-function sample. Agents for the FAILs are not in it"),
                 "next": [f"Plan the translate stage's disk ({g[2]:.2f} GB at most by the sample) and time "
                          f"({h[2]:.1f} h at most) on the build box"] + ([
                              "Over 5 GB: cut the run down first (CLAUDE.md)"] if g[2] > 5 else [])}
-
 
 
 TX_BOUND_S, TX_CHUNK, TX_FILL = 2700, 100, 0.66  # a run under the 50-minute wait; default chunk; a chunk's share of a run
@@ -274,6 +285,42 @@ def chunk_size(ctx, bound):
     return max(10, min(1000, int(TX_FILL * bound / per))) if per > 0 else TX_CHUNK
 
 
+STUB_ADDR = re.compile(r"^STUB #\d+ ([0-9a-f]{8})", re.M)  # port/runtime/port_stub.c (onboard_dc_boot.STUB_LINE)
+
+
+def boot_path(project, ws):
+    """The functions the boot reaches as far as is known, entry first: port/game.json's entry, what it calls by the
+    prepared packets' callee records (packets/ADDR/meta.json "callees"), transitively, and what the last boot run
+    called with no C (STUB lines in its port.log). Empty until the boot stage has chosen an entry. The translate stage
+    puts these ahead of the rest (wave_game --first): PenPen, 2026-11-24, booted to the entry's first callee, 8c0100d8,
+    whose 60 s prepare timeout waited for its 300 s try behind the other 1,945 functions."""
+    try:
+        entry = (json.loads((project / "port" / "game.json").read_text(encoding="utf-8")).get("entry") or {}).get("addr")
+    except (OSError, ValueError, AttributeError):
+        entry = None
+    if not entry:
+        return []
+    out, todo = [], [str(entry).lower()]
+    try:
+        log = __import__("onboard_dc_bootsplit").settled_log(project)  # DP_BOOT_SPLIT: the whole run, never a part
+        todo += STUB_ADDR.findall(log.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        pass
+    seen = set()
+    while todo:
+        a = todo.pop(0)
+        if a in seen:
+            continue
+        seen.add(a)
+        out.append(a)
+        try:
+            meta = json.loads((ws / "packets" / a / "meta.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        todo += [str(c.get("addr", "")).lower() for c in meta.get("callees") or [] if c.get("addr")]
+    return [out[0]] + sorted(out[1:])
+
+
 def stale_ghidra_locks(ws):
     """Removes the Ghidra project locks a time-bound stop leaves: bounded.py has killed the whole tree, so no Ghidra
     owns them (Skies, 2026-11-15: ghidra_slots/slot1/geae8p.lock stayed after the stopped run). Returns the paths."""
@@ -318,11 +365,14 @@ class Translate(S.Built):
     def calls(self, ctx):
         b = self.bound(ctx)
         return [f"tools/jobreg.py run -- tools/bounded.py {b} -- tools/wave.py run --game WS --stop-after translate "
-                f"--tx-chunk N --fn-seconds {FN_S} --fn-seconds-late {self.late(ctx)} (N from the estimate: {TX_FILL:.0%} of a {b} s run)",
+                f"--tx-chunk N --fn-seconds {FN_S} --fn-seconds-late {self.late(ctx)} [--first @boot_path.txt] (N from the "
+                f"estimate: {TX_FILL:.0%} of a {b} s run; --first: boot_path(), the entry and what it calls, when the boot "
+                "stage has chosen an entry)",
                 "read state/wave_game.json, wave_game_summary.json, wave_game_translate.tsv; on a run that does not "
                 "finish, tools/AutoOnboard/onboard_gaps.write (a partial GAPS.md)"]
 
     def run(self, ctx):
+        import onboard_gaps
         import wave_game
         ws, b = S.ws_of(ctx), self.bound(ctx)
         n = chunk_size(ctx, b)
@@ -340,12 +390,22 @@ class Translate(S.Built):
                    if sc0 and last is not None and before > last else None)
         if sc0:
             mark.write_text(json.dumps({"recorded": before, "at": S.stamp()}) + "\n", encoding="utf-8")
+        first = boot_path(ctx.project, ws)
+        extra = []
+        if first:
+            bp = ctx.project / S.STATE_DIR / "boot_path.txt"
+            bp.parent.mkdir(parents=True, exist_ok=True)
+            bp.write_text("".join(a + "\n" for a in first), encoding="utf-8", newline="\n")
+            extra = ["--first", f"@{bp}"]
+        hist = onboard_gaps.history_mark(ws)  # this pass's lines, for the history
         t0 = time.time()
         rc, tail = S.run_tool(ctx, "translate", ["tools/wave.py", "run", "--game", ws, "--stop-after", "translate",
-                                                 "--tx-chunk", n, "--fn-seconds", FN_S, "--fn-seconds-late", self.late(ctx)], b,
+                                                 "--tx-chunk", n, "--fn-seconds", FN_S, "--fn-seconds-late",
+                                                 self.late(ctx)] + extra, b,
                               why=f"onboard translate of {ctx.name}: the translator's first pass, no agents",
                               produces=ws / "state" / "wave_game.json", changed=changed)
         mins = max((time.time() - t0) / 60, 1e-6)
+        onboard_gaps.history_since(ctx.project / S.STATE_DIR, "onboard", ws, hist, mins * 60, f"rc {rc}")
         if rc == 124:
             stale_ghidra_locks(ws)
         st = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {"steps": {}}
@@ -354,16 +414,14 @@ class Translate(S.Built):
         rows = wave_game.prepare_rows(ws)
         t1 = sum(1 for a, (s, lim, _) in rows.items() if s == "timeout" and lim == FN_S and a in sc)
         t2 = sum(1 for a, (s, lim, _) in rows.items() if s == "timeout" and lim == FN_LATE_S and a in sc)
-        timeouts = t1 + t2
         this = done - (before if sc0 else 0)
         pace = {"recorded this run": this, "minutes": round(mins, 1), "per minute": round(this / mins, 2),
-                "prepare timeouts": timeouts, f"timeouts at {FN_S} s": t1, f"timeouts at {FN_LATE_S} s": t2,
+                "prepare timeouts": t1 + t2, f"timeouts at {FN_S} s": t1, f"timeouts at {FN_LATE_S} s": t2,
                 "prepare limit s": FN_S, "late limit s": FN_LATE_S}
         pl = (f"; this run recorded {this} in {pace['minutes']} min ({pace['per minute']} a "
               f"minute), {t1} prepare timeout(s) at {FN_S} s and {t2} at {FN_LATE_S} s (the {FN_S} s ones get one "
               f"{FN_LATE_S} s try once nothing else is left; a {FN_LATE_S} s one is final)")
         if not st["steps"].get("translate"):
-            import onboard_gaps
             out = ctx.project / S.STATE_DIR / "GAPS.md"
             try:
                 g = onboard_gaps.write(ws, ctx.console, out, ctx.name)

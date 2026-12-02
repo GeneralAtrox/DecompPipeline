@@ -29,7 +29,8 @@ def stamp_scope(cfg, addr, scope):
     that can make a 17th call (late_calls), and the scripted r4 after a callee returning r3:r4 (TcCallFx, vectors.txt
     Q) only one that can call such a callee (r4_calls), and the oracle's last resorts (TcVectors.lastResort, vectors.txt
     K) only one whose harness lost a vector (dropped). Then RETS 64 to 1024 (only a run past 64 calls: late_calls) and
-    genretptr results (TcCallFx.grow: only a function whose hints file has the form, retptr_hint). "switch_body":
+    genretptr results (TcCallFx.grow: only a function whose hints file has the form, retptr_hint), and the rfi, tw and
+    twi callbacks (TcCallOther: only a body with one, rfi_trap). "switch_body":
     TcSwitchBody's jump-table cases outside the body, TcSwitchHits' notes and TcSwitchPass's directed
     vectors reach only a body with a bctr
     (has_bctr). An unknown scope
@@ -39,7 +40,7 @@ def stamp_scope(cfg, addr, scope):
         return unchecked_args.hook(cfg, addr, paths.FUNCTION_BODIES, 4, True)
     if scope == "save_helper_frame":
         return save_helper(cfg, addr) or late_calls(cfg, addr) or r4_calls(cfg, addr) or dropped(addr) or (
-            retptr_hint(addr))
+            retptr_hint(addr) or rfi_trap(cfg, addr))
     if scope == "switch_body":
         return has_bctr(cfg, addr)
     return True
@@ -62,6 +63,28 @@ def has_bctr(cfg, addr):
             o = next((off + a - at for at, off, n in secs if at <= a <= at + n - 4), -1)
             w = int.from_bytes(img[o:o + 4], "big") if 0 <= o <= len(img) - 4 else 0
             if (w & 0xFC0007FF) == 0x4C000420 and (w >> 21) & 0x14 == 0x14:
+                return True
+    return False
+
+
+def rfi_trap(cfg, addr):
+    """Whether addr's body holds an rfi, tw or twi (TcCallOther's returnFromInterrupt and trapWord callbacks): the only
+    functions the oracle ran differently, since it refused them before. True (in scope) for a body not recorded or an
+    image not read."""
+    from core import paths, unchecked_args
+    try:
+        img = pathlib.Path(cfg["binary_path"]).read_bytes()
+    except (KeyError, OSError):
+        return True
+    spans = unchecked_args.bodies(paths.FUNCTION_BODIES).get(str(addr).lower())
+    secs = unchecked_args.dol_sections(img) if len(img) >= 0x100 else []
+    if not spans or not secs:
+        return True
+    for lo, hi in spans:
+        for a in range(lo, hi, 4):
+            o = next((off + a - at for at, off, n in secs if at <= a <= at + n - 4), -1)
+            w = int.from_bytes(img[o:o + 4], "big") if 0 <= o <= len(img) - 4 else 0
+            if w >> 26 == 3 or w == 0x4C000064 or (w >> 26 == 31 and (w >> 1) & 0x3FF == 4):
                 return True
     return False
 

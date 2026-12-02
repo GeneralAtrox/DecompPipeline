@@ -55,6 +55,7 @@ import xb_join  # noqa: E402
 import xb_leaf  # noqa: E402
 import xb_pool  # noqa: E402
 import x360_check  # noqa: E402
+from xb_build_flags import O2_FILES, prof_flags  # noqa: E402
 sys.path.insert(0, str(REPO / "port" / "tools"))
 import build_saturn, scene_map  # noqa: E402
 import shader_convert  # noqa: E402
@@ -64,9 +65,6 @@ from xenontranslate.translate import Signature, TranslateError, translate_functi
 BASE = REPO / "port" / "base"                 # the port base every kit stands on (window, device, log, pads, pacing)
 KIT_RUNTIME = [KIT / "runtime" / n for n in ("xb_mem.c", "xb_call.c", "xb_imports.c", "xb_file.c", "xb_flow.c", "xb_prof.c", "xb_xact.c", "xb_sound.c", "xb_sound_out.c", "xb_xma_dll.c", "xb_xma_hw.c", "xb_state.c", "xb_content.c", "xb_d3d.c", "xb_vconv.c", "xb_gpu.c", "xb_main.c", "console_x360.c")]
 SHARED_RUNTIME = [X360 / "runtime" / "tc_ppc.c"]
-# Kit files built /O2 (with /fp:strict like the rest): the vertex conversion's loop, 45 ms of a Too Human gameplay frame at /O1 (2026-11-14). The
-# rest of the kit stays at the judge's /O1 (docs/RUNTIME_TARGET.md)
-O2_FILES = {"xb_vconv.c"}
 BASE_LIBS = ["user32.lib", "gdi32.lib", "winmm.lib", "kernel32.lib", "shell32.lib", "advapi32.lib", "ole32.lib", "d3d11.lib", "dxgi.lib", "dxguid.lib",
              "comctl32.lib", "bcrypt.lib", "dbghelp.lib", "ws2_32.lib"]
 CXX_FLAGS = ["/std:c++20", "/EHsc", "/permissive-", "/utf-8", "/DNOMINMAX", "/DWIN32_LEAN_AND_MEAN"]   # build_saturn's: for the base's C++ files
@@ -348,6 +346,7 @@ class Kit:
         srcs = sorted(self.gen.glob("*.c")) + KIT_RUNTIME + SHARED_RUNTIME + base + game_c
         incs = [X360 / "runtime", KIT / "runtime", self.game, BASE, sdl / "include"]
         flags = ["/nologo", "/c", "/O1", "/fp:strict", "/W3", "/MP","/DTC_PORT", x360_check.fma_define(cfg),
+                 *prof_flags(),
                  *(f"/I{i}" for i in incs), *CXX_FLAGS, f"/Fo{self.obj}\\"]
         hdrs = [X360 / "runtime" / "tc_rt.h", *(KIT / "runtime").glob("*.h"), *self.game.glob("*.h")]
         newest_h = max(p.stat().st_mtime for p in hdrs)

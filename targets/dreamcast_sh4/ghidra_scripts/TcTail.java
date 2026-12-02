@@ -23,8 +23,37 @@ import ghidra.program.model.symbol.*;
 import java.util.*;
 
 public class TcTail {
-    // f's body plus the shared tails it runs (the body itself when there are none).
+    // TcMemo (DP_ORACLE_TAIL_MEMO): extentFresh per entry, for one program (made again for another; TcServe puts both
+    // back to null per request). The key carries TcBase.sqWindow, which prValue's TcBase.fold reads.
+    private static Program extProg;
+    private static TcMemo.Table<TcMemo.Entry<AddressSetView>> extKept;  // by entry offset (+ 2^32 under sqWindow)
+
+    // f's body plus the shared tails it runs (the body itself when there are none). With TcMemo's tail switch on, kept
+    // per function entry: no caller changes the set; the first hit is checked against extentFresh (TcMemo.same).
     static AddressSetView extent(Program prog, Function f) {
+        if (!TcMemo.tailOn()) return extentFresh(prog, f);
+        if (extProg != prog || extKept == null) {
+            extProg = prog;
+            extKept = new TcMemo.Table<>();
+        }
+        Address entry = f.getEntryPoint();
+        long key = entry.getOffset() + (TcBase.sqWindow ? 0x100000000L : 0);
+        TcMemo.Entry<AddressSetView> e = extKept.get(key);
+        if (e == null) {
+            TcMemo.miss(TcMemo.EXTENT);
+            e = new TcMemo.Entry<>(extentFresh(prog, f));
+            extKept.put(key, e);
+            return e.value;
+        }
+        TcMemo.hit(TcMemo.EXTENT);
+        if (e.checked) return e.value;
+        e.checked = true;
+        AddressSetView fresh = extentFresh(prog, f);
+        return TcMemo.same(TcMemo.EXTENT, entry, fresh.hasSameAddresses(e.value)) ? e.value : fresh;
+    }
+
+    // f's body plus the shared tails it runs (the body itself when there are none).
+    static AddressSetView extentFresh(Program prog, Function f) {
         AddressSetView body = f.getBody();
         Listing listing = prog.getListing();
         FunctionManager fm = prog.getFunctionManager();
@@ -79,7 +108,8 @@ public class TcTail {
         Instruction p = in;
         for (int k = 0; k < LOOKBACK * 4 && p != null; k++, p = p.getPrevious()) {
             if (p.getFlowType().isCall()) return true;
-            if (p.toString().toLowerCase().replaceFirst("^_", "").matches("^lds(\\.l)?\\s+\\S+,pr$")) return false;
+            if (TcMemo.smallOn() ? LDS_ANY_PR.matcher(TcKeep.text(p)).matches()
+                : p.toString().toLowerCase().replaceFirst("^_", "").matches("^lds(\\.l)?\\s+\\S+,pr$")) return false;
             if (entered(refs, p)) return false;
         }
         return false;
@@ -134,7 +164,8 @@ public class TcTail {
     // writes rN in a form without a `,rN` destination (dt, movt, shifts and rotates, @rN+ / @-rN addressing).
     // TcCont uses it before the code there is decoded (TC 8c061ec4's continuation 8c061ee4).
     static Address prValue(Program prog, Instruction in) {
-        java.util.regex.Matcher m = LDS_PR.matcher(in.toString().toLowerCase().replaceFirst("^_", ""));
+        java.util.regex.Matcher m = LDS_PR.matcher(TcMemo.smallOn() ? TcKeep.text(in)
+            : in.toString().toLowerCase().replaceFirst("^_", ""));
         if (!m.matches()) return null;
         String reg = m.group(1);
         ReferenceManager refs = prog.getReferenceManager();
@@ -147,7 +178,7 @@ public class TcTail {
             if (!owner && entered(refs, next)) return null;
             if (!owner && (p.isInDelaySlot() || p.getFlowType().isCall() || p.getFlowType().isJump()
                 || p.getFlowType().isTerminal())) return null;
-            String t = p.toString().toLowerCase().replaceFirst("^_", "");
+            String t = TcMemo.smallOn() ? TcKeep.text(p) : p.toString().toLowerCase().replaceFirst("^_", "");
             // @-r1 must not match @-r15 (8c061698: `fmov.s fr13,@-r15` before `lds r1,PR` is not a write of r1)
             if (t.matches(ONE_OPERAND_WRITE + reg + "$") || t.contains("@" + reg + "+")
                 || t.matches(".*@-" + reg + "(?!\\d).*")) return null;
@@ -172,6 +203,7 @@ public class TcTail {
     }
 
     static final java.util.regex.Pattern LDS_PR = java.util.regex.Pattern.compile("^lds\\s+(r\\d+),pr$");
+    static final java.util.regex.Pattern LDS_ANY_PR = java.util.regex.Pattern.compile("^lds(\\.l)?\\s+\\S+,pr$");  // callPr's
     static final int LOOKBACK = 12;
     static final String ONE_OPERAND_WRITE = "^(dt|movt|shll\\d*|shlr\\d*|shal|shar|rotl|rotr|rotcl|rotcr)\\s+";
 

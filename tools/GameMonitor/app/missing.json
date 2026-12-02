@@ -1,0 +1,170 @@
+[
+ {
+  "id": "boot-order",
+  "group": "Every console: the steps of a game",
+  "where": "Game page, step 3: Check that it boots (Saturn, GameCube, Xbox 360)",
+  "reason": "Running the boot check makes the game's Raw C result count as out of date.",
+  "prompt": "Make autoonboard.py --only boot (or a boot-only route) run after a finished translate pass without making translate, estimate and gaps stale.",
+  "consoles": [
+   "Saturn",
+   "GameCube",
+   "Xbox 360"
+  ]
+ },
+ {
+  "id": "boot-nobuild",
+  "group": "Every console: the steps of a game",
+  "where": "Game page, step 3: Check that it boots (Skies of Arcadia, Dragon Force II)",
+  "reason": "These games have no PC build yet, so there is nothing to start.",
+  "prompt": "Build the game's port for the first time and record the build in its LOCATIONS.md.",
+  "consoles": [
+   "Saturn",
+   "GameCube"
+  ]
+ },
+ {
+  "id": "rawc-robopit",
+  "group": "Every console: the steps of a game",
+  "where": "Game page, step 2: Run translate and judge (Robo Pit and other hand-made games)",
+  "reason": "Nothing is prepared for judging on this laptop.",
+  "prompt": "Prepare the game's functions (tools/prepare_list.py, or tools/wave.py run --game WS --stop-after translate) on a build machine, or record where its translation workspace is.",
+  "consoles": [
+   "Saturn"
+  ]
+ },
+ {
+  "id": "golive-line",
+  "group": "Every console: the steps of a game",
+  "where": "Game page, step 6: Go live (games not on the live line)",
+  "reason": "Only Spawn, Power Stone 2 and Toy Commander are on the live line.",
+  "prompt": "Add the game to the live line (live_push.py GAMES and the launcher's live folder)."
+ },
+ {
+  "id": "checklist",
+  "group": "Every console: the steps of a game",
+  "where": "Game page, step 6: Your checklist",
+  "reason": "Only three games have a checklist; the others show none.",
+  "prompt": "Make a playtest checklist (a markdown 'Pass list' table: Point, Result, Evidence) in the game's docs folder."
+ },
+ {
+  "id": "remote-config",
+  "group": "Not tied to a console: this app, the laptops and the tools",
+  "where": "Remote jobs on laptop2 and MAGNUS",
+  "reason": "The app's job folders there have no build settings, so a build may stop at its first step.",
+  "prompt": "Give each Game Monitor job checkout a config.local.json for its machine (copy the newest one from a card clone there), and record it in the kit's LOCATIONS.md."
+ },
+ {
+  "id": "loc-paths",
+  "group": "Not tied to a console: this app, the laptops and the tools",
+  "where": "Game LOCATIONS.md files for laptop2",
+  "reason": "They still name old folders; the app maps them itself.",
+  "prompt": "Update the laptop2 and MAGNUS sections of every game's LOCATIONS.md to the paths under Phangrade\\Integrations."
+ },
+ {
+  "id": "hold-others",
+  "group": "Not tied to a console: this app, the laptops and the tools",
+  "where": "Machines page: holds",
+  "reason": "Only laptop2 has a hold you can set; no hold is recorded for MAGNUS or the main laptop.",
+  "prompt": "Add a hold file for MAGNUS and for the main laptop like laptop2.hold in the user's .claude\\hooks folder, and make the hook and the Game Monitor honour them."
+ },
+ {
+  "id": "remote-sizes",
+  "group": "Not tied to a console: this app, the laptops and the tools",
+  "where": "Storage page: folders on laptop2 and MAGNUS",
+  "reason": "Nobody records how big the job folders on the other laptops are.",
+  "prompt": "Make the Game Monitor's remote runner write the size and file count of each job's .work folder into its state file when a job ends, so the Storage page can show it."
+ },
+ {
+  "id": "storage-remove",
+  "group": "Not tied to a console: this app, the laptops and the tools",
+  "where": "Storage page: removing what runs left behind",
+  "reason": "No tool removes spent run logs safely, so the page lists them and gives you a prompt.",
+  "prompt": "Make a tool that lists the Game Monitor's spent run logs and temp folders per game and removes the ones the user ticked, only inside the game's .work, never a running run's files."
+ },
+ {
+  "id": "tool-facts",
+  "group": "Not tied to a console: this app, the laptops and the tools",
+  "where": "Tools page: Multicore and Multithreaded",
+  "reason": "Nothing in the kit records whether a tool uses several cores or threads.",
+  "prompt": "Record per kit tool, in one file in the kit (tools/tool_facts.json), whether it uses several cores, several threads and has had an optimisation pass, with the file and line the answer comes from."
+ },
+ {
+  "id": "bench",
+  "group": "Not tied to a console: this app, the laptops and the tools",
+  "where": "Tools page: Benchmark",
+  "reason": "There is no benchmark for the tools yet.",
+  "prompt": "Build a benchmark the user can press for each kit tool the Game Monitor calls: it times the tool's parts and reports where the time went, slowest first, with one sentence on why."
+ },
+ {
+  "id": "sister-report",
+  "group": "Not tied to a console: this app, the laptops and the tools",
+  "where": "Console page: sister projects, what each can teach us",
+  "reason": "An agent's study has nowhere to be recorded, so what a sister project can teach reads not recorded yet.",
+  "prompt": "Let an agent that studied a sister project write its learnings (one line each, what it helps, which games, licence) to the console's folder, and let the Game Monitor read and list them."
+ },
+ {
+  "id": "console-steps",
+  "group": "Not tied to a console: this app, the laptops and the tools",
+  "where": "Console page: the eight steps",
+  "reason": "Nothing records how far a console is on each of its eight steps.",
+  "prompt": "Record each console's eight steps (research, games, disc and catalog, translator and judge, port kit, onboarding automation, focus game at the main menu, other games at the main menu) as done, in progress or not started in the console's LOCATIONS.md or a console progress file."
+ },
+ {
+  "id": "automap",
+  "group": "Every console: the steps of a game",
+  "where": "Game page, step 3: Automap",
+  "reason": "The automap tool is not built yet.",
+  "prompt": "Build the automap tool: one unattended run of the game finds each screen and menu, presses every choice (saves backed up first and put back after), keeps a saved state at each branch with the route that reached it, and one screenshot per unique moment, until the player is in control."
+ },
+ {
+  "id": "bw1-numbers",
+  "group": "Black & White 1",
+  "where": "Black & White 1 page: units taken upstream",
+  "reason": "No file in the project records which units someone else has an open pull request for, so that reads not recorded yet. (How much of each version matches now comes from the project's own progress report, made with the Make the progress report button.)",
+  "prompt": "Make the bw1-decomp project keep a file the Game Monitor can read that lists, per unit, any open pull request by someone else (number and author), refreshed by the project's own tooling, so the Black & White 1 page can show which units are taken upstream.",
+  "consoles": [
+   "Black & White 1"
+  ]
+ },
+ {
+  "id": "nativ-map",
+  "group": "Every console: the steps of a game",
+  "where": "Game page, step 4: Start the nativiser (Dragon Force, Saturn Bomberman, Too Human)",
+  "reason": "The build you play has no map file beside it, so the nativiser cannot name the parts of a timing run.",
+  "prompt": "Make the Saturn and Xbox 360 kit builds write their map file beside the exe (linker /MAP, as the Dreamcast builds' port.map), so nativiser.py report can read a timing run of the launcher's build.",
+  "consoles": [
+   "Saturn",
+   "Xbox 360"
+  ]
+ },
+ {
+  "id": "nativ-x360",
+  "group": "Every console: the steps of a game",
+  "where": "Game page, step 4: Start the nativiser (Too Human)",
+  "reason": "The nativiser reads an Xbox 360 run in another shape (--stretch per scene), which a timing run does not give.",
+  "prompt": "Let nativiser.py report take a perf.py segment folder for --console xbox360 without --stretch (the whole run as one scene), so a Time it run of Too Human can feed it.",
+  "consoles": [
+   "Xbox 360"
+  ]
+ },
+ {
+  "id": "golive-nodisc",
+  "group": "Every console: the steps of a game",
+  "where": "Game page, step 6: Run the go-live checks (Too Human)",
+  "reason": "The replay compare needs a disc file, and Too Human starts from its unpacked game folder without one.",
+  "prompt": "Let port/tools/replay_compare.py run builds that take no --disc (pass the game's own arguments only), so Too Human's builds can be compared.",
+  "consoles": [
+   "Xbox 360"
+  ]
+ },
+ {
+  "id": "dc-symbols",
+  "group": "Every console: the steps of a game",
+  "where": "Game page, step 1: Onboard, the symbols stage (Dreamcast)",
+  "reason": "Dreamcast games get no names. Nothing matches our archive of other Dreamcast games' symbol files against a new game, so the stage reports not needed.",
+  "prompt": "Give AutoOnboard's symbols stage a Dreamcast route that names the Sega library functions in a new game from our archive of other Dreamcast games' symbols. Sources, all listed in the Dreamcast console folder's LOCATIONS.md (Integrations, DreamCast) (sections on other games' symbol files): the sets with MAP, SYM, DWARF or ELF files; the debug files already copied off the user's disc images on 2026-11-28, in the PDBs folder beside that LOCATIONS.md, under Extracted (index INDEX.tsv: 163 PDB files from Armada, Taxi 2 and Urban Chaos, 7 linker maps, the Floigan Bros. GAME.ELF with a symbol table, and the .exe, .dll and boot files they describe) and the 12 libraries under Libs in the same folder; docs/DREAMCAST_BUILD_VERSIONS.md has a row for each set with its name counts (ELF files, link maps, the PDB 2.00 files and the .lib files are all read: tools/symset_sega.py and tools/symset_ms.py), so the job is tying names to the code bytes they belong to (most are Windows CE games, so say plainly which names can and cannot apply to a Katana game); the Rage dev-kit folder beside them (not looked inside yet: list what it holds first); never change or delete the disc images; PowerStoneSymbols.txt; and two public name lists the user named, symbols_dc.txt in github.com/gibletto/mvc2-naomi-dc and the symbols.txt files under config/ in github.com/reshaped/sonic-adventure (names only; ask the user before downloading anything, and copy no source code from either). All of these sources are already found, extracted and counted (the Already done table in that LOCATIONS.md): do not search for, list or extract them again. A second Sega SDK release was added on 2026-11-28 (Release 9 Europe, Shinobi 1.61, described in docs/DREAMCAST_BUILD_VERSIONS.md): build its Function ID database with tools/sdk_fid.py beside the R9 and R10.1 ones, on laptop2 or MAGNUS. Tech Romancer's Shinobi, KAMUI and Ninja stamps equal the Space Channel 5 set's to the second, so try that set first for it. Reuse what exists first: tools/sdk_fid.py, sdk_fid_lib.py, sdk_classify.py and the Saturn route sgl_flirt.py. Match on code bytes, not on names or addresses, and only accept a name when the bytes match with relocations masked; report per game how many functions were named and from which set. Game-agnostic: no table for one game. The stage must stay 'not needed' when no set matches, never a guess. Done when Tech Romancer and one finished Dreamcast game (Toy Commander) run the stage and the report gives the named count for each. Heavy work on laptop2 or MAGNUS, files in .work, nothing committed from the symbol archive, no test cases.",
+  "consoles": [
+   "Dreamcast"
+  ]
+ }
+]

@@ -72,7 +72,7 @@ def warm_slots(cfg):
     from core import ghidra
     for i in range(1, int(cfg.get("ghidra_parallel", 1))):
         with ghidra.slot_master():
-            ghidra._refresh_copy(i)
+            ghidra._refresh_copy(i, cfg)
 
 
 def watch(state, ws, stop, ram_stop, log, every=2.0):

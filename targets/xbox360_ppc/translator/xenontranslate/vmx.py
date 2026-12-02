@@ -746,6 +746,17 @@ static xv xv_vrlimi(xv d, xv b, int m, int z)
     return r;
 }""")
 # the port form's vector register file (fn_parts.vector_abi): v0..v127 in the thread's tc_vr (runtime/xb_call.c)
+# the judge form's entry value of a vector register (exit_form.seed_judge; tc_exit.c, vectors.txt S)
+helper("xv_inv", """
+static xv xv_inv(u32 n)
+{
+    xv r;
+    tcx_in_v(n, r.w);
+    return r;
+}
+""")
+
+
 helper("xv_ldv", """
 extern __declspec(thread) u32 tc_vr[128][4];
 static xv xv_ldv(u32 k)
@@ -890,8 +901,7 @@ def helper_closure(names):
 # The port form's fast path (runtime/xv_simd.h): a helper named here becomes, in the port form only, a call of its SSE
 # version xs_<name> on these operands, with the scalar body kept beside it as xv_<name>_s. xb_vmx_mode picks the route:
 # 0 SSE, 1 scalar (XB_VMX_SCALAR=1, or a host without SSSE3 / SSE4.1), 2 check (XB_VMX_CHECK=1: both, the scalar result
-# used, a differing one counted by xb_vmx_check). The scalar body is the answer key (tests/test_vmx.py runs both on the same
-# vectors); the judge's form is unchanged byte for byte.
+# used, a differing one counted by xb_vmx_check). The scalar body is the answer key; the judge's form is unchanged byte for byte.
 SIMD = {}
 _AB, _B = ("a", "b"), ("b",)
 for _n in ("vperm",):

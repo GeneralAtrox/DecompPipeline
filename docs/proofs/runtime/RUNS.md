@@ -155,3 +155,25 @@ Not settled: 3 of 11 thread-on runs and 2 of 7 thread-off runs stalled for secon
 ### Widescreen: game.json `wide_cull` stays off
 
 Robo Pit's proof (2026-11-07, `.work/wide` in its project): 4:3 checks byte-identical to master in 445 --det shots, the save and the peeked words; with the chips widened and its culling not, --det at 16:9 gives the same save and words; a fight recorded on master in a real-clock headless run and replayed on master and on sat-wide at 21:9 and 16:10 gives, without `wide_cull`, the same save, energy words and SGL random word every blank and all 2000 shots' 4:3 middles the same; with it, the save and energy are the same but the random word parts from blank 6295 (21:9) or 6279 (16:10) and 321 or 388 middles differ (not a frame's lag): the game's own logic reads the culling, so it stays off.
+
+## Huge translated functions (DP_TX_HUGE_FN)
+
+A clean build's long pole is one translated function: Power Stone 2's 8c188422 (Lib_RenderModelAWithAlpha), 588 s of a
+~1,030 s build on MAGNUS, because sq_fast forces 207 store-queue stores inline into its 5,600 statements and MSVC's
+global optimiser (/Og, part of /O1) blows up on the result. `DP_TX_HUGE_FN=1` (off by default; off writes the same
+files as before) gives a sq_fast copy whose estimate (statements, plus 20 for each forced-inline store) is 8,000 or more
+`/d2ReducedOptimizeHugeFunctions`, on that object only, through port_files.cmake (port/tools/tx_sqfast.py).
+
+Measured on MAGNUS, 2026-12-01, the object alone and relinked into the 2026-11-13 core-perf build, front-end template:
+
+| 8c188422 built | compile (alone) | frames differing, 3,038 frames + sound | make ms median / p99, paired run vs unchanged | 8c188422 self ms a tick (within bar) |
+|---|---|---|---|---|
+| as is | 588 s (earlier run) | 0 (relink control) | - | 0.35 (2026-11-13 profile) |
+| A: `/d2ReducedOptimizeHugeFunctions` | 20.6 s (39 s earlier) | 0 | 0.223 / 9.17 vs 0.240 / 9.91 | 0.37 |
+| B: helpers not forced inline | 52.1 s (83 s earlier) | 0 | 0.253 / 12.29 vs 0.224 / 10.20 | 0.20 + sq_put 0.15 + sq_wrf32 0.09 = 0.44 |
+
+A is taken: same frames, no slower inside the run-to-run spread (p99 varies by ~3 ms between runs of one build). B costs
+about 0.09 ms a tick in this function. One paired run per option (the 15-minute cap), so a small cost under the noise is
+not ruled out. The flag is not limited to functions the compiler finds huge: on PenPen it made 8c035fce (no store queues,
+3,697 statements) slower to build (29 s to 37 s) and larger (22k to 34k instructions), hence the size bar. The largest
+other estimates are Power Stone 2's 8c18bf20 (5,728) and PenPen's 8c035fce (3,697): neither is marked.

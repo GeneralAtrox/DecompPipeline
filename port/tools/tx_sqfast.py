@@ -4,10 +4,10 @@ The judged C carries the helpers of targets/dreamcast_sh4/translator/sh4translat
 byte; in a game that draws through them they are a fifth of a tick (docs/RUNTIME_TARGET.md). For a play build this writes a copy of each such file
 into the generated folder with sq_put and sq_pref swapped for the versions below and the wrapper including the copy. The
 judged file is not touched, nothing else in the copy changes, and without the switch the build includes the judged file.
-tests/test_sq_fast.py runs both versions through the same random stores and sends: queues and RAM stay equal.
 
 Nearest existing: tx_port.py - writes the wrappers this edits, but it is the judge's way in and sits at the 400-line cap.
 """
+import os
 import re
 
 # Both helpers keep sqmodel.py's meaning for every address. Only a store wholly inside one block of the window takes
@@ -128,23 +128,68 @@ def rewrite(text):
     return HEAD + text
 
 
-def apply(tx_texts, out, write_if_changed):
-    """Points each wrapper in {addr: text} whose judged file has store queues at a rewritten copy; returns how many."""
+def made(src, addr):
+    """(the rewritten copy's text, or None when the file has no store queues; None)."""
+    with open(src, encoding="utf-8") as f:
+        text = f.read()
+    if "SqQueues" not in text:
+        return None, None
+    fast = rewrite(text)
+    if fast is None:
+        raise SystemExit(f"sq_fast: {addr} carries store queues this tool does not recognise ({src})")
+    return fast, None
+
+
+# DP_TX_HUGE_FN (on by default; "0" turns it off): a copy whose estimated size is HUGE_AT or more compiles with HUGE_FLAG, alone. MSVC's
+# global optimiser (/Og, in /O1) takes most of a clean build on such a function: one with ~200 forced-inline stores in
+# 5,600 statements took 588 s of a 1,030 s build, 39 s with the flag, with zero differing frames over a replay and no
+# slower a tick; not forcing the stores in instead took 83 s and cost 0.09 ms a tick (docs/proofs/runtime/RUNS.md,
+# "Huge translated functions"). The flag changes the code of every function it is given (a 3,700-statement one grew from
+# 22k to 34k instructions and built slower), so it goes only to a copy over the bar. Estimate: statements, each
+# forced-inline store counted as HUGE_STORE of them (the measured function 9,740; the next largest seen 5,728).
+# On by default from 2026-12-02 (laptop2, Power Stone 2): replay 37,532 frames 0 differing, sound identical; six
+# alternating real-clock runs p99 off 16.48 against on 16.66 ms, inside the 0.43 to 0.54 ms spread of each side.
+HUGE_ENV, HUGE_AT, HUGE_STORE = "DP_TX_HUGE_FN", 8000, 20
+HUGE_FLAG = "/d2ReducedOptimizeHugeFunctions"
+STORES = re.compile(r"\bsq_(?:put|wr32|wrf32)\s*\(")
+
+
+def huge_on():
+    return os.environ.get(HUGE_ENV) != "0"
+
+
+def estimate(text):
+    """The rewritten copy's size in statements, a forced-inline store counted as HUGE_STORE."""
+    return text.count(";") + HUGE_STORE * len(STORES.findall(text))
+
+
+def huge_cmake(wrappers):
+    """port_files.cmake's lines giving each wrapper (tx_ADDR.c) HUGE_FLAG: empty for none, so the file is as before."""
+    return "".join(f'set_source_files_properties("{p.as_posix()}" PROPERTIES COMPILE_OPTIONS "{HUGE_FLAG}")\n'
+                   for p in wrappers)
+
+
+def apply(tx_texts, out, write_if_changed, keep=None, huge=None):
+    """Points each wrapper in {addr: text} whose judged file has store queues at a rewritten copy; returns how many.
+    keep: gen_gate.PassKeep (a function whose judged file is unchanged since the last run is not read again).
+    huge: a list, given when DP_TX_HUGE_FN is on, that gets each address whose copy is over the HUGE_AT bar."""
     done = 0
     for addr, wrapper in tx_texts.items():
         m = INCLUDE.search(wrapper)
         if not m:
             continue
-        with open(m.group(1), encoding="utf-8") as f:
-            text = f.read()
-        if "SqQueues" not in text:
-            continue
-        fast = rewrite(text)
-        if fast is None:
-            raise SystemExit(f"sq_fast: {addr} carries store queues this tool does not recognise ({m.group(1)})")
         copy = out / "tx_sq" / f"{addr}.c"
-        copy.parent.mkdir(parents=True, exist_ok=True)
-        write_if_changed(copy, fast)
+        if keep:
+            wrote = keep.run(addr, m.group(1), copy, lambda: made(m.group(1), addr), write_if_changed)[0]
+        else:
+            fast = made(m.group(1), addr)[0]
+            if wrote := fast is not None:
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                write_if_changed(copy, fast)
+        if not wrote:
+            continue
         tx_texts[addr] = wrapper[:m.start(1)] + copy.as_posix() + wrapper[m.end(1):]
         done += 1
+        if huge is not None and estimate(copy.read_text(encoding="utf-8")) >= HUGE_AT:
+            huge.append(addr)
     return done

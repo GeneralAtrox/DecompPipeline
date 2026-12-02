@@ -1,6 +1,5 @@
-"""One Ghidra per slot (r15 prototype, config "ghidra_serve"): a long-lived headless Ghidra keeps a read-only slot's
-program open and runs TcPrepare once per request (core/ghidra_serve/TcServe.java), instead of a new JVM, project
-open and program open for every prepare (about 76% of a short prepare).
+"""One Ghidra per slot (config "ghidra_serve"): a long-lived headless Ghidra keeps a read-only slot's program open and
+runs TcPrepare once per request (core/ghidra_serve/TcServe.java), not a new JVM and program open per prepare.
 
 Which prepares: only slots 1.. (read-only copies). Slot 0 (the master, which saves the queued marks) starts a fresh
 Ghidra as before. Staged prepares (gates, regress, probes: their own scripts folder, also read-only) only with
@@ -8,10 +7,11 @@ Ghidra as before. Staged prepares (gates, regress, probes: their own scripts fol
 
 A server is keyed by (project folder, scripts folder, the scripts' names, sizes and mtimes, the catalog stamp): a
 change in any (a script sync, a slot copy refresh after a catalog change) restarts it. It is also restarted after
-every failed request (a script that threw may leave a decompiler or emulator behind), after `max_requests`
-requests, and stopped after `idle_s` seconds unused, so its memory comes back. Each request has a watchdog: past
+every failed request (a script may leave a decompiler or emulator behind), after `max_requests` requests, and stopped
+after `idle_s` seconds unused. Every close appends its reason to state/ghidra_serve_closes.log. Each request has a watchdog: past
 kill_timeout (or a stop) the server's whole process tree is killed and the request fails as a fresh prepare
-would ("Ghidra timeout"). A server that fails before TcServe is ready (it exited, its launcher waits on a key, or
+would ("Ghidra timeout"); with "serve_soft_timeout" the request is cancelled and its server kept when it then answers
+clean (core/ghidra_soft.py). A server that fails before TcServe is ready (it exited, its launcher waits on a key, or
 Ghidra aborted: a project path it refuses, a project owned by another user) raises StartError: every request on that
 project would fail the same way, so a caller with a list stops (tools/prepare_list.py).
 
@@ -33,9 +33,9 @@ import subprocess
 import threading
 import time
 
-from . import ghidra_broker, paths, toolcfg
+from . import core_placement, ghidra_broker, ghidra_soft, paths, toolcfg
 
-DEFAULTS = {"enabled": False, "staged": False, "max_requests": 200, "idle_s": 120, "lease_s": 30,
+DEFAULTS = {"enabled": False, "staged": False, "max_requests": 1000, "idle_s": 120, "lease_s": 30, "warm_first": False,
             "yield_idle_s": 2}
 SERVE_DIR = pathlib.Path(__file__).resolve().parent / "ghidra_serve"
 DONE = re.compile(r"TcServe: done (\d+) (ok|error) ?(.*?)\s*(\(GhidraScript\))?\s*$")
@@ -66,10 +66,17 @@ def serves(cfg, slot_index, staging):
     return bool(s["enabled"]) and slot_index > 0 and (not staging or bool(s["staged"]))
 
 
-def key_of(project, scripts, stamp):
+from .ghidra_env import (CTX_CAP, DECODE_MEMO, JVM_OPTS, SERVE_HOLD, SERVE_PROTO, SMALL_MEMO, SOFT, STEP_MEMO,  # noqa: F401
+                         TAIL_MEMO, jvm_env)
+
+
+def key_of(project, scripts, stamp, env=None):
     files = tuple((p.name, p.stat().st_size, p.stat().st_mtime_ns)
                   for p in sorted(pathlib.Path(scripts).glob("*.java")))
-    return str(project), str(scripts), files, stamp
+    e = env or {}
+    # a server keeps its JVM's switches
+    return (str(project), str(scripts), files, stamp, e.get(CTX_CAP), e.get(STEP_MEMO), e.get(TAIL_MEMO),
+            e.get(SMALL_MEMO), e.get(SERVE_HOLD), e.get(SERVE_PROTO), e.get(SOFT), e.get(DECODE_MEMO))
 
 
 def command(cfg, project, scripts):
@@ -85,10 +92,11 @@ def command(cfg, project, scripts):
 
 class Server:
     def __init__(self, cfg, slot, project, scripts, key, env, lease=None):
-        self.slot, self.key, self.n, self.used, self.heap = slot, key, 0, time.monotonic(), []
+        self.slot, self.key, self.n, self.heap, self.used = slot, key, 0, [], time.monotonic()
         self.lease = lease  # the machine-wide token this server's JVM holds (core/ghidra_broker.Lease), or None
-        self.settings = settings(cfg)
-        self.busy = 0  # requests in run() (start-up included): the idle reaper never closes a busy server
+        self.settings, self.cfg = settings(cfg), cfg
+        self.soft, self.kept, self.kept_n = (env or {}).get(SOFT) == "1", None, 0  # core/ghidra_soft.py
+        self.busy, self.born = 0, self.used  # busy: requests in run() (start-up included); the reaper never closes one
         self.lines = queue.Queue()
         self.proc = subprocess.Popen(
             command(cfg, project, scripts), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -130,8 +138,9 @@ class Server:
                     raise fail(f"Ghidra server (slot {self.slot}) failed to start:\n" + "".join(out[-25:]))
                 if starting and ABORT in line:  # e.g. "Path element starting with '.' is not permitted"
                     raise StartError(f"Ghidra server (slot {self.slot}) aborted: {line.split(ABORT, 1)[1].strip()}")
-            if time.monotonic() > deadline:
-                raise RuntimeError("Ghidra timeout")
+            if time.monotonic() > deadline:  # never ready: the server's fault, not a function's (no timeout refusal)
+                raise (StartError(f"Ghidra server (slot {self.slot}) not ready in {timeout:g} s:\n" + "".join(out[-25:]))
+                       if starting else RuntimeError("Ghidra timeout"))
             if stop_flag is not None and stop_flag.is_set():
                 raise RuntimeError("Ghidra stopped")
 
@@ -145,15 +154,31 @@ class Server:
         self.n += 1
         self.proc.stdin.write("REQ " + "\t".join([str(rid)] + [str(a) for a in args]) + "\n")
         self.proc.stdin.flush()
-        line = self._until(lambda x: (m := DONE.search(x)) is not None and int(m[1]) == rid, timeout, on_line,
-                           stop_flag, out)
+        self.kept = None  # set by a soft time-out that kept this JVM (core/ghidra_soft.py)
+        try:
+            line = self._until(lambda x: (m := DONE.search(x)) is not None and int(m[1]) == rid, timeout, on_line,
+                               stop_flag, out)
+        except RuntimeError as e:
+            if str(e) == "Ghidra timeout" and self.soft:
+                ghidra_soft.after_timeout(self, rid, out)
+            raise  # kept or not: the request fails as today ("Ghidra timeout")
         self.used = time.monotonic()
         m = DONE.search(line)
         if m[2] != "ok":
             raise RuntimeError(f"Ghidra failed (server, slot {self.slot}): {m[3]}\n" + "".join(out[-25:]))
         return out
 
-    def close(self, wait=30):
+    def close(self, reason, wait=30):
+        if not reason:  # the built-in check: every close says why
+            raise ValueError(f"ghidra server slot {self.slot}: close without a reason")
+        try:
+            with open(pathlib.Path(paths.STATE) / "ghidra_serve_closes.log", "a", encoding="utf-8") as f:
+                f.write("\t".join((time.strftime("%Y-%m-%d %H:%M:%S"), f"slot {self.slot}", f"served {self.n}",
+                                   f"alive {time.monotonic() - self.born:.1f} s", reason,
+                                   "heap " + (" ".join(self.heap[-1]) if self.heap else "-"),
+                                   f"kept after time-out {self.kept_n}")) + "\n")
+        except (OSError, AttributeError, TypeError):  # no state folder (a bare call): the close still happens
+            pass
         try:
             if self.alive():
                 self.proc.stdin.write("QUIT\n")
@@ -177,6 +202,14 @@ def _current(srv, key, s):
     return bool(srv and srv.key == key and srv.n < int(s["max_requests"]) and srv.alive())
 
 
+def _stale(srv, key, s):  # why srv is not current: its close's reason
+    if not srv.alive():
+        return f"dead (exit {srv.proc.poll()})"
+    if srv.key != key:
+        return "key changed: " + ",".join(str(i) for i, (a, b) in enumerate(zip(srv.key, key)) if a != b)  # key_of
+    return f"max_requests {s['max_requests']}"
+
+
 def run(cfg, slot, project, scripts, stamp, args, env, on_line=None, stop_flag=None):
     """TcPrepare args on slot's server (started, or restarted, as needed). Caller holds the slot. Returns the
     output (the server's start-up lines too when this request started it). A server that has to start first waits
@@ -184,14 +217,14 @@ def run(cfg, slot, project, scripts, stamp, args, env, on_line=None, stop_flag=N
     (it then counts the JVM); asked for outside _LOCK, which a token holder may need. A server that is not current
     is closed before that wait, so its own lease never stands in the way of its successor's."""
     s = settings(cfg)
-    key = key_of(project, scripts, stamp)
-    lease = None
+    key = key_of(project, scripts, stamp, env)
+    lease, gate = None, _warm_gate(s, key)
     try:
         while True:
             with _LOCK:
                 srv = _servers.get(slot)
                 if srv is not None and not _current(srv, key, s):
-                    _servers.pop(slot).close()
+                    _servers.pop(slot).close(_stale(srv, key, s))
                     srv = None
                 if srv is not None:
                     srv.busy += 1
@@ -204,21 +237,61 @@ def run(cfg, slot, project, scripts, stamp, args, env, on_line=None, stop_flag=N
                     _start_reaper(s)
                     break
             lease = ghidra_broker.lease(cfg, ghidra_broker.current_prio(), f"server slot {slot}", stop_flag)
+    except BaseException:
+        _open_gate(gate, False)
+        raise
     finally:
         if lease is not None:  # not handed to a server (an error before it started)
             lease.release()
-    return _run(srv, fresh, args, kill_timeout(cfg), on_line, stop_flag)
+    return _run(srv, fresh, args, kill_timeout(cfg), on_line, stop_flag, gate)
 
 
-def _run(srv, fresh, args, timeout, on_line, stop_flag):
+_warm, _warm_locks = set(), {}  # scripts folders (with their files' stats) a server of this process started on
+
+
+def _warm_gate(s, key):
+    """ghidra_serve "warm_first" (config.json: on; off when the key is absent): until one server on these scripts
+    (folder, files as key_of has them) is ready, servers start one at a time, so N JVMs never compile the same new OSGi bundle into Ghidra's shared
+    compiled-bundles folder at once. Measured 2026-11-29 on laptop2 at 8 slots: 3 of 5 runs stopped at start with
+    ClassFormatError ("Truncated class file", "Incompatible magic value 0 in class file TcOut"), each JVM writing and
+    reading the same class files; with it on, 9 of 9 such runs started, harnesses 58 of 58 equal, wall unchanged.
+    Returns [lock, wkey] held by this caller, or None (off, or already started)."""
+    wkey = key[1:3]
+    if not s.get("warm_first") or wkey in _warm:
+        return None
+    with _LOCK:
+        lk = _warm_locks.setdefault(wkey, threading.Lock())
+    lk.acquire()
+    if wkey in _warm:  # another server became ready while this one waited
+        lk.release()
+        return None
+    return [lk, wkey]
+
+
+def _open_gate(gate, ready):
+    if gate:
+        lk, wkey = gate.pop(0), gate.pop(0)
+        if ready:
+            _warm.add(wkey)
+        lk.release()
+
+
+def _run(srv, fresh, args, timeout, on_line, stop_flag, gate=None):
     out = []
     try:
         if fresh:
             srv.ready(timeout, on_line, stop_flag, out)
+            if placed := core_placement.place(srv.cfg, srv.slot, srv.proc):  # "ghidra_core_placement"; in no stamp
+                out.append(f"core_placement: {placed}\n")
+        _open_gate(gate, True)  # its bundle is built: the other servers may start together
         out += srv.request(args, timeout, on_line, stop_flag)
-    except BaseException:
-        stop(srv.slot, wait=0)  # a failed, timed-out or stopped request: its server's process tree is killed now
-        raise
+    except BaseException as e:
+        _open_gate(gate, False)
+        if srv.kept:  # a soft time-out: the request failed, its JVM answered clean and is kept (core/ghidra_soft.py)
+            raise
+        stop(srv.slot, wait=0, reason=("start" if srv.n == 0 else "request") + " failed: "
+             + (str(e) or repr(e)).splitlines()[0][:160])
+        raise  # a failed, timed-out or stopped request: its server's process tree is killed now
     finally:
         with _LOCK:
             srv.busy -= 1
@@ -239,7 +312,7 @@ def give_back(slot):
         if not srv.lease.contested(time.monotonic() - srv.used, float(st["lease_s"]), float(st["yield_idle_s"])):
             return False
         _servers.pop(slot)
-    srv.close()
+    srv.close(f"lease contested (idle {time.monotonic() - srv.used:.1f} s)")
     return True
 
 
@@ -250,17 +323,17 @@ def up(slot):
         return bool(srv and srv.alive())
 
 
-def stop(slot, wait=30):
+def stop(slot, wait=30, reason="stop (slot copy refresh or whole-program run)"):
     with _LOCK:
         srv = _servers.pop(slot, None)
     if srv:
-        srv.close(wait)
+        srv.close(reason, wait)
 
 
-def stop_all():
+def stop_all(reason="stop_all (scripts sync or whole-program run)"):
     with _LOCK:
         for slot in list(_servers):
-            stop(slot)
+            stop(slot, reason=reason)
 
 
 def _start_reaper(s):
@@ -298,9 +371,9 @@ def _close_if_idle(slot, idle):
             if not srv or srv.busy or time.monotonic() - srv.used <= idle:
                 return
             _servers.pop(slot)
-        srv.close()
+        srv.close(f"idle {idle:g} s")
     finally:
         ghidra.release_slot(slot)
 
 
-atexit.register(stop_all)
+atexit.register(stop_all, "end of run (process exit)")

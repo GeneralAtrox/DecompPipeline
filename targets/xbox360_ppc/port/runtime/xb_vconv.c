@@ -69,7 +69,9 @@ void xb_vconv_run(const XbVcEl *el, unsigned nat, unsigned n, const u32 *vindex,
         const float *b8 = byte[e->t & 3u], *src = v + e->isrc * 4u + e->icomp;
         float *o = v + (size_t)k * 4u;
         const u32 base = e->base, step = e->step;
-        if (e->mode == 0) {
+        if (e->mode == 3) {   /* XB_VTX_KEEP: the rows an earlier conversion made from the same bytes */
+            for (i = 0; i < n; i++) _mm_storeu_si128((__m128i *)(o + (size_t)i * ostep), _mm_loadu_si128((const __m128i *)(e->from + (size_t)i * ostep)));
+        } else if (e->mode == 0) {
             VC_DECODERS(base + i * step)
         } else if (e->mode == 1) {
             VC_DECODERS(base + vindex[i] * step)

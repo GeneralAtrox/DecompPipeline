@@ -85,6 +85,8 @@ int sat_quit_requested(void);
 void sat_pad_key(unsigned vk, int down);  /* sat_pad.c: a key message from the window */
 void sat_pad_focus_lost(void);
 void sat_pad_script(const char *spec);          /* --input NAME@V[+N],...: scripted presses */
-u32 sat_pad_data(u32 data[2]);            /* each port's two data bytes, 0 = pressed; returns bit p: port p + 1 has a pad */
+u32 sat_pad_data(u32 data[2]);
+void sat_pad_tick(void);                  /* sat_input.c, each vertical blank: the pads read for a game that asks (sat_hooks.h pads_wanted) */
+u32 sat_pad_ticks(void);                  /* those reads so far (tests, logs) */            /* each port's two data bytes, 0 = pressed; returns bit p: port p + 1 has a pad */
 
 #endif

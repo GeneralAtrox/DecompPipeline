@@ -1,0 +1,14 @@
+Raw C benchmark SJOYCEVirtex24-20261128-224827-s3: 3 functions, 3 slots, 8 jobs, kill 300 s
+functions/min 3.29 (prepare 45 s + judge 10 s; set-up 1 s and runner replays not counted)
+prepare: prepared 3; slot busy share 0.96 0.71 0.95; CPU 60.8% / judge 48.4%
+prepare phases (s, sum): jvm 14, startup 12, open 53, project 18, program 36, script 38, exit 0, post 0, total 118
+script by pass (s): 
+script by kind (s): 
+oracle: 1069 runs, 235575 steps
+judge per function (median s): translate_s 0.687, compile_s 0.365, runner_s 3.213, rest_s 2.729, judge_s 6.23
+runner (median s over 0): 
+bytes: harness 3.5 MB, judge scratch 22.2 MB, Ghidra copies 190 MB (set-up)
+guards: harness vs project {'compared': 3, 'stamp_equal': 3, 'vectors.txt': 3, 'expected.txt': 3, 'oracle_summary.json': 3, 'meta.json': 3, 'differ': []}; files changed outside the run folder: 0
+  slowest 8c013efc: prepared 43.281 s; 
+  slowest 8c016f84: prepared 42.656 s; 
+  slowest 8c014406: prepared 32.141 s; 

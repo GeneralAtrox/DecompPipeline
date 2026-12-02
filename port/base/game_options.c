@@ -15,6 +15,9 @@
  *     replay (a recording without it: the original); else the flag or setting when one was given; else the default in a
  *     play run (an unscripted run of the player's: an improvement is on there) and the original everywhere else (checks,
  *     scripted runs, --det), so the goldens and the judge never see an improvement they did not ask for.
+ *     With PORT_OPTION_AT_ONCE as well, a menu change applies at the game's next pad read instead: it goes as a tagged
+ *     pick (port_menu_post), recorded in the EVENTS section at that read, and port_options_pick applies it (in a replay,
+ *     the recording's pick at the same read). A recording without one replays as before.
  *   - a live option (no flag) changes as soon as it is picked, and is never recorded: it must not change what the game
  *     does (fast forward's speed, base/speed.c).
  * `original` is the value that is the original game exactly: a game's code does nothing at all for it.
@@ -134,12 +137,40 @@ static int get(unsigned i)
     if (!(o->flags & PORT_OPTION_NOTE)) return port_option_at((int)i);
     return g_want[i] >= 0 ? g_want[i] : (int)o->dflt; /* what the next start takes */
 }
+/* An AT_ONCE option's menu pick travels as a tagged pick (host_menu_extra.cpp's queue, recorded at the pad read): its
+ * tag is 0x7f000000 and 24 bits of the id's hash, so it never meets a game's own tags (1..65535) and holds across builds
+ * whose option tables differ. */
+static int at_once(const PortOption *o) { return (o->flags & PORT_OPTION_NOTE) && (o->flags & PORT_OPTION_AT_ONCE); }
+static int tag_of(const PortOption *o)
+{
+    u32 h = 2166136261u;
+    for (const char *c = o->id; *c; c++) h = (h ^ (u8)*c) * 16777619u;
+    return (int)(0x7f000000u | (h & 0xffffffu));
+}
 static void set(unsigned i, int v)
 {
     const PortOption *o = g_opt[i];
+    int now = at_once(o) && g_started && !session_replaying();
     if (v < 0 || (unsigned)v >= count(o)) return;
     g_want[i] = v;
-    game_log_line("menu: %s = %s%s", o->id, word(o, (unsigned)v), o->flags & PORT_OPTION_NOTE ? " (from the next start)" : "");
+    if (now) port_menu_post(tag_of(o), v);
+    game_log_line("menu: %s = %s%s", o->id, word(o, (unsigned)v),
+                  now ? " (at the game's next pad read)" : o->flags & PORT_OPTION_NOTE ? " (from the next start)" : "");
+}
+int port_options_pick(int tag, int index)
+{
+    if ((u32)tag >> 24 != 0x7fu) return 0;
+    list();
+    for (unsigned i = 0; i < g_n; i++) {
+        const PortOption *o = g_opt[i];
+        if (!at_once(o) || tag_of(o) != tag) continue;
+        if (index >= 0 && (unsigned)index < count(o) && g_value[i] != index) {
+            g_value[i] = index;
+            port_log("options: %s = %s from pad read %u (the menu's pick, recorded)\n", o->id, word(o, (unsigned)index), session_reads());
+        }
+        return 1;
+    }
+    return 1; /* an option this build lacks: still not the game's */
 }
 #define OPT_FNS(n)                                                                                                     \
     static int get##n(void) { return get(n##u); }                                                                     \

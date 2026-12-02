@@ -8,7 +8,10 @@
 
 #define TCRT_RAM_BASE 0x8c000000u
 #define TCRT_RAM_SIZE 0x01000000u
-#define TCRT_VALID_LO 0x8c010000u
+#define TCRT_VALID_LO 0x8c010000u /* the image's start: inputs, pokes and the stricter judge's reach begin here */
+/* Main RAM's first byte: an access of the C from here on is memory, the system area below the image included (BIOS
+ * syscall vectors, the console's stack under 8c00f400), as in the oracle (TcBase.MEM_LO). It reads 0 unless written. */
+#define TCRT_MEM_LO TCRT_RAM_BASE
 
 /* vectors.txt header line S (TcSq: a function sending a state pointer's store queue): the store-queue window
  * 0xe0000000..0xe3ffffff folds onto RAM too, its four views of the 16 MB, as in the port (port.h GUEST_SQ_BASE). */
@@ -54,6 +57,7 @@ static inline int tcrt_p4_logged(u32 a, u32 size)
 
 int tcrt_init(const char *image, const char *code_ranges, const char *fsca_table);
 void tcrt_reset(void);
+int tcrt_done(void); /* the runner's exit code at the end of the run (tc_reset.h) */
 void tcrt_set_fpscr(u32 fpscr);          /* FPSCR at entry (vectors.txt line P): its RM sets MXCSR.RC at reset */
 void tcrt_poke(u32 addr, const u8 *data, u32 len);
 void tcrt_set_xf(const u32 bits[16]);
@@ -82,6 +86,7 @@ void tcrt_set_call_returns(const u32 rets[TCRT_RETS]);
 void tcrt_add_live(u32 target, u32 reg, u32 n, const u32 d[4]); /* header line K: a callee changing rN (TcLive, TcOut) */
 void tcrt_set_draws(const u32 draws[16]); /* line A: the vector's draws for the K callees' deltas */
 void tcrt_report(FILE *out, u32 r0, u32 fr0_bits);
+int tcrt_reimage(const char *image); /* tc_onestart.h: the second image's pass in the same start (argc 9) */
 /* tc_halt (TcExit), tc_spin (TcSpin): longjmp here; the runner sets it before each vector. tcrt_halted: the vector
  * halted (1: HALT, 2: HALT SPIN). */
 extern jmp_buf tcrt_halt_jmp;

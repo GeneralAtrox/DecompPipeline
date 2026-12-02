@@ -1,13 +1,16 @@
 /* Platform layer: CRI ADX (ADXT, streamed music) and Sofdec (movies).
  *
- * ADXT_StartFname reads the whole file through the kit's gdFs and plays it into the kit's mix (runtime/media: the
+ * ADXT_StartFname reads the whole file through the kit's gdFs and plays it into the kit's mix (base/media, the Core: the
  * ADX decoder and the talk, mixed beside the AICA's voices at each vertical blank), looping as its header says, at
  * the handle's output volume (0.1 dB steps, 0 the loudest); ADXT_GetStat answers the talk's state, ADXT_Pause holds
  * it and ADXT_GetErrCode has no error to report. A game that fades music by reading the volume back
  * (ADXT_GetOutVol, then ADXT_SetOutVol a step further) sees its own steps and the fade ends. Sofdec's start-up and
  * the middleware servers do nothing. The error callback is kept and never called.
  *
- * mwPlyCreateSofdec hands out a player that plays movies (runtime/media/movie.c): a game calls the player's methods
+ * A file the game's clip table names (game.json "media", base/media/media_clip.c) plays with that clip's rate, loop,
+ * volume and skip; any other file, or every file with --media-table off (kept in the recording), plays as before.
+ *
+ * mwPlyCreateSofdec hands out a player that plays movies (base/media/video.h, movie.c): a game calls the player's methods
  * through its table (the handle's first word). StartFname reads the whole movie through gdFs and starts it; GetStat
  * answers playing until its last picture and sound are out, then ended; Stop and Destroy end it and take its picture
  * away; Pause and SetOutVol act on it; every other method does nothing and returns 0. The handle and the table are
@@ -20,6 +23,7 @@
 #include "game.h"
 #include "platform.h"
 #include "media/media.h"
+#include "media/video.h"
 
 #define HANDLES 8u
 #define VOLUME_DEFAULT 0 /* ADX volumes are in 0.1 dB below full, 0 the loudest */
@@ -73,6 +77,7 @@ void ADXT_StartFname(ADXT adxt, const char *fname)
     GDFS fs;
     u8 *buf;
     const AdxInfo *h;
+    const PgMediaClip *clip;
     if (i >= HANDLES || !g_talks[i].talk || !fname) return;
     fs = gdFsOpen(fname, NULL);
     if (!fs) {
@@ -90,6 +95,11 @@ void ADXT_StartFname(ADXT adxt, const char *fname)
     }
     gdFsClose(fs);
     media_talk_volume(g_talks[i].talk, g_talks[i].volume);
+    clip = pg_media_find(fname);
+    media_talk_clip(g_talks[i].talk, clip);
+    if (clip)
+        port_log("media: clip %s: rate %.2f, volume %+d (0.1 dB), loop %d\n", clip->id, (double)clip->play_rate,
+                 clip->volume_cb, clip->loop);
     h = media_talk_info(g_talks[i].talk);
     port_log("adx: stream %s: %u Hz, %u channel(s), %u.%02u s%s (vblank %u)\n", fname, h->rate, h->channels,
              h->samples / h->rate, h->samples % h->rate * 100u / h->rate, h->loop ? ", looping" : "",
@@ -102,7 +112,7 @@ void ADXT_Stop(ADXT adxt)
     if (i < HANDLES) media_talk_stop(g_talks[i].talk);
 }
 
-/* ADXT_STAT: runtime/media's talk states are ADXT's numbers (STOP 0, PLAYING 3, PLAYEND 5, ERROR 6) */
+/* ADXT_STAT: base/media's talk states are ADXT's numbers (STOP 0, PLAYING 3, PLAYEND 5, ERROR 6) */
 s32 ADXT_GetStat(ADXT adxt)
 {
     u32 i = slot(adxt);
@@ -172,64 +182,81 @@ void mwPlyInitSofdec(MWS_PLY_INIT_SFD *param) { (void)param; }
 
 static u32 g_ply_table[PLY_METHODS];
 static u32 g_ply[16]; /* the handle: its table, then words a game may read; one player at a time */
-static MediaMovie *g_movie;
+static u32 g_video; /* the player's video (base/media/video.h), 0 before its first */
+/* the opener's file, closed once the start has taken it (as the start always closed it after media_movie_start) */
+static GDFS g_open_fs;
+static DiscFill *g_open_fill;
+static s32 g_open_size;
 
 static u32 ply_nothing(u32 ply) { (void)ply; return 0; }
 
 static u32 ply_stop(u32 ply)
 {
+    MediaMovie *m = pg_video_movie(g_video);
     (void)ply;
-    if (g_movie && media_movie_state(g_movie) != MEDIA_TALK_STOP)
-        port_log("sofdec: stopped after %u pictures (vblank %u)\n", media_movie_pictures(g_movie), port_vblank_count());
-    media_movie_stop(g_movie);
+    if (m && media_movie_state(m) != MEDIA_TALK_STOP)
+        port_log("sofdec: stopped after %u pictures (vblank %u)\n", media_movie_pictures(m), port_vblank_count());
+    pg_video_stop(g_video);
     return 0;
 }
 
 static u32 ply_destroy(u32 ply) { return ply_stop(ply); }
 
-/* fname: the guest's address of the file name, which the host reads where the guest's RAM is mapped */
-static u32 ply_start_fname(u32 ply, u32 fname)
+/* the video interface's opener (pg_video_opener): the movie read whole through gdFs, or read behind its player when it
+ * is large (disc_fill.c); the file is left open for ply_start_fname to close after the start */
+static int ply_open(const char *name, MediaMovie *m, u32 *out)
 {
-    const char *name = (const char *)(uintptr_t)fname;
     s32 size = 0, sectors, r;
-    GDFS fs;
     u8 *buf;
     DiscFill *fill = NULL;
-    ply_stop(ply);
-    if (!g_movie) g_movie = media_movie_new();
-    if (!g_movie || !fname) return 0;
-    fs = gdFsOpen(name, NULL);
+    GDFS fs = gdFsOpen(name, NULL);
+    g_open_fs = NULL, g_open_fill = NULL, g_open_size = 0;
     if (!fs) {
         port_log("sofdec: movie %s: no such file\n", name);
-        media_movie_fail(g_movie);
         return 0;
     }
     gdFsGetFileSize(fs, &size);
     sectors = (size + GD_SECTOR - 1) / GD_SECTOR;
-    buf = size > 0 ? media_movie_load(g_movie, (u32)sectors * GD_SECTOR) : NULL;
+    buf = size > 0 ? media_movie_load(m, (u32)sectors * GD_SECTOR) : NULL;
     if (buf && sectors >= BEHIND_SECTORS && (fill = disc_fill_start(gdfs_lba(fs), (u32)sectors, buf)) != NULL) {
         port_log("gdfs: read %s: %d of %d sectors at pos 0 -> %08x, behind\n", name, sectors, sectors,
                  (u32)(uintptr_t)buf);
-        media_movie_behind(g_movie, fill, disc_fill_wait_v, disc_fill_end_v);
+        media_movie_behind(m, fill, disc_fill_wait_v, disc_fill_end_v);
         disc_fill_reader(fill, DISC_READER_ADX); /* the first bytes, waited for inside the start */
     }
     r = !buf ? -1 : fill ? 0 : gdFsRead(fs, sectors, buf);
-    if (r != 0 || !media_movie_start(g_movie, (u32)size)) {
+    if (r != 0) {
         gdFsClose(fs);
-        port_log("sofdec: movie %s (%d bytes) could not be %s (%d)\n", name, size, r ? "read" : "started", r);
-        media_movie_fail(g_movie); /* the game sees it end and moves on */
+        port_log("sofdec: movie %s (%d bytes) could not be read (%d)\n", name, size, r);
         return 0;
     }
-    gdFsClose(fs);
-    disc_fill_reader(fill, DISC_READER_MOVIE);
-    port_log("sofdec: movie %s: %d bytes (vblank %u)\n", name, size, port_vblank_count());
+    g_open_fs = fs, g_open_fill = fill, g_open_size = size;
+    *out = (u32)size;
+    return 1;
+}
+
+/* fname: the guest's address of the file name, which the host reads where the guest's RAM is mapped */
+static u32 ply_start_fname(u32 ply, u32 fname)
+{
+    const char *name = (const char *)(uintptr_t)fname;
+    PgVideoStatus st;
+    ply_stop(ply);
+    if (!fname) return 0;
+    g_video = pg_video_play(name, 0.0f); /* the clip's rate; a failed start ends at once (the game moves on) */
+    if (!g_open_fs) return 0;
+    gdFsClose(g_open_fs);
+    g_open_fs = NULL;
+    pg_video_query(g_video, &st);
+    if (st.why == PG_VIDEO_FAILED) return 0;
+    disc_fill_reader(g_open_fill, DISC_READER_MOVIE);
+    port_log("sofdec: movie %s: %d bytes (vblank %u)\n", name, g_open_size, port_vblank_count());
     return 0;
 }
 
 static u32 ply_get_stat(u32 ply)
 {
     (void)ply;
-    switch (media_movie_state(g_movie)) {
+    switch (media_movie_state(pg_video_movie(g_video))) {
     case MEDIA_TALK_PLAYING: return PLY_STAT_PLAYING;
     case MEDIA_TALK_PLAYEND: return PLY_STAT_PLAYEND;
     case MEDIA_TALK_ERROR: return PLY_STAT_ERROR;
@@ -240,14 +267,14 @@ static u32 ply_get_stat(u32 ply)
 static u32 ply_pause(u32 ply, u32 on)
 {
     (void)ply;
-    media_movie_pause(g_movie, (s32)on != 0);
+    pg_video_pause(g_video, (s32)on != 0);
     return 0;
 }
 
 static u32 ply_set_out_vol(u32 ply, u32 volume)
 {
     (void)ply;
-    media_movie_volume(g_movie, (s32)volume);
+    pg_video_volume(g_video, (s32)volume);
     return 0;
 }
 
@@ -262,6 +289,7 @@ void *mwPlyCreateSofdec(void *cprm)
     g_ply_table[PLY_PAUSE] = (u32)(uintptr_t)ply_pause;
     g_ply_table[PLY_SET_OUT_VOL] = (u32)(uintptr_t)ply_set_out_vol;
     g_ply[0] = (u32)(uintptr_t)g_ply_table;
+    pg_video_opener(ply_open);
     port_log("sofdec: player created\n");
     return g_ply;
 }

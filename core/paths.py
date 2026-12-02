@@ -157,6 +157,11 @@ def sync_scripts():
     return out
 
 def fsca_table():
+    """_fsca_table(), held per run while the file is there (core/run_consts, config "judge_run_consts")."""
+    from . import run_consts
+    return run_consts.held("fsca_table", str(FSCA_TABLE), _fsca_table, valid=lambda p: p.is_file())
+
+def _fsca_table():
     """FSCA_TABLE made the current table (core/fsca.ensure) and returned. Named by its content (state/fsca/<the first
     16 hex of its SHA-256>.bin) and written once, so no checkout rewrites the table another checkout's prepares and
     judges read: one state/fsca_table.bin did (a checkout of another table format rewrote it and every other
@@ -169,6 +174,20 @@ def fsca_table():
         pass  # a reader holds it: the next use refreshes it
     prune_unused(FSCA_TABLE.parent, FSCA_TABLE.name)
     return FSCA_TABLE
+
+LIST_RESET_RC = 5  # a runner's exit code when its reset check failed (targets/*/runtime/tc_reset.h TCRT_RESET_RC)
+
+def runner_env(cfg, env=None):
+    """A judge runner's environment: config "judge_list_reset" (default off) sets DP_JUDGE_LIST_RESET=1, the reset by
+    list (targets/*/runtime/tc_reset.h). The key moves the judge stamp; the variable set by hand is the trial hook and
+    moves none. Off: env as it is (None: the caller's environment)."""
+    return dict(os.environ if env is None else env, DP_JUDGE_LIST_RESET="1") if cfg.get("judge_list_reset") else env
+
+def judge_crt():
+    """DP_JUDGE_CRT_DLL (on by default; "0" turns it off): the judge's runner and its runtime objects build with the DLL C runtime
+    (/MD), so each runner's link takes no static CRT: 135 to 107 ms a build, runner output byte for byte the same (MAGNUS,
+    Toy Commander, 2026-12-01). check._flags, runtime_objs (its own sources) and the /Od rebuild add it. Off: ()."""
+    return () if os.environ.get("DP_JUDGE_CRT_DLL") == "0" else ("/MD",)
 
 def norm_addr(addr):
     a = addr.lower().removeprefix("0x")
@@ -210,11 +229,33 @@ def resolve_exe(name):
                            f"\"none\" to work from job folders)")
     return found
 
+_FN = threading.local()  # the judge's per-function limit of the calling thread (dp_judge --fn-timeout)
+
+
+def fn_limit(secs):
+    """Starts the calling thread's wall limit of secs seconds (0 or None: none) for every run_bounded it makes."""
+    _FN.deadline = time.monotonic() + secs if secs else None
+
+
+def fn_expired():
+    d = getattr(_FN, "deadline", None)
+    return d is not None and time.monotonic() > d
+
+
+def fn_left(timeout):
+    """timeout, cut to what is left of the calling thread's function limit (unchanged when it has none)."""
+    d = getattr(_FN, "deadline", None)
+    return timeout if d is None else max(0.0, min(timeout, d - time.monotonic()))
+
+
 def run_bounded(cmd, timeout, cwd=None, env=None, stdin_text=None, on_line=None, stop_flag=None):
     """Run a command with a hard timeout; the whole process tree is killed when it expires.
 
     Returns (returncode or None when killed, combined output, reason).
     """
+    if fn_expired():  # the function's own limit is spent: start nothing more for it
+        return None, "", "timeout"
+    timeout = fn_left(timeout)
     flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
     proc = subprocess.Popen(
         cmd, cwd=cwd, env=env, stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,

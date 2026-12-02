@@ -19,7 +19,7 @@ session_ahead): checked by game_config.load, written to port_config.h.
     "session_ahead": "keep" (default) or "old", how a replay reads notes of sound mixed ahead (base/session.c)
                     -> PORT_SESSION_AHEAD 1, only for "old"
 
-Kept out of game_config.py so that file stays under the 400-line cap (tests/test_sizes.py).
+Kept out of game_config.py so that file stays under the 400-line cap (tools/merge_check.py size).
 
 Nearest existing: game_config.py - these checks lived there, and with them it is over the 400-line cap; part_draw.py is
 the same kind of split for one key.

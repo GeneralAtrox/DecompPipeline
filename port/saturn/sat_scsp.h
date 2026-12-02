@@ -28,6 +28,7 @@ void sat_audio_enable(int on);
 void sat_audio_wav(const char *path);
 void sat_audio_snap(void); /* the blank's fast forward and black screen state, for the next frame of samples pushed */
 void sat_audio_push(const s16 *stereo, u32 frames);
+u32 sat_audio_ahead(void); /* sat_audio.c: frames of sound queued past the margin and a video frame (a real-clock replay waits them out) */
 int sat_audio_silent(void); /* sat_audio.c: the last frame of mixed sound was all zero */
 void sat_audio_fade(s16 *out, const s16 *in, u32 frames, int up); /* sat_audio.c: a frame faded in (up) or out (fast forward) */
 void sat_audio_close(void);

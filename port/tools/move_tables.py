@@ -154,26 +154,37 @@ def rewrite_text(text, moves, func):
     return "".join(out), ends
 
 
-def apply(tx_texts, out, write_if_changed, moves):
+def made(src, moves, addr):
+    """(the rewritten copy's text, or None when nothing moved; [[table name, end], ...] found in addr)."""
+    with open(src, encoding="utf-8") as f:
+        text = f.read()
+    new, ends = rewrite_text(text, moves, addr)
+    if new == text:
+        return None, sorted(ends)
+    return (COUNT_DECL + chr(10) + new if "g_move_count[" in new else new), sorted(ends)
+
+
+def apply(tx_texts, out, write_if_changed, moves, keep=None):
     """Points each wrapper in {addr: text} whose included judged C (or the copy an earlier pass made, such as
     tx_sqfast's) holds a moved address at a rewritten copy in out/tx_move. Returns (functions changed, ends found);
-    stops when a listed end function is not translated or has no end literal."""
+    stops when a listed end function is not translated or has no end literal. keep: gen_gate.PassKeep (a function
+    whose included file is unchanged since the last run is not read again)."""
     done, found = 0, set()
     for addr, wrapper in tx_texts.items():
         m = INCLUDE.search(wrapper)
         if not m:
             continue
-        with open(m.group(1), encoding="utf-8") as f:
-            text = f.read()
-        new, ends = rewrite_text(text, moves, addr)
-        found |= set(ends)
-        if new == text:
-            continue
-        if "g_move_count[" in new:
-            new = COUNT_DECL + chr(10) + new
         copy = out / "tx_move" / f"{addr}.c"
-        copy.parent.mkdir(parents=True, exist_ok=True)
-        write_if_changed(copy, new)
+        if keep:
+            wrote, ends = keep.run(addr, m.group(1), copy, lambda: made(m.group(1), moves, addr), write_if_changed)
+        else:
+            text, ends = made(m.group(1), moves, addr)
+            if wrote := text is not None:
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                write_if_changed(copy, text)
+        found |= {tuple(e) for e in ends}
+        if not wrote:
+            continue
         tx_texts[addr] = wrapper[:m.start(1)] + copy.as_posix() + wrapper[m.end(1):]
         done += 1
     missing = [f"{t['name']} end in {e}" for t in moves for e in t["ends"] + t["counts"] if (t["name"], e) not in found

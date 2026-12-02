@@ -22,6 +22,7 @@
  *                                  frame_extra.c)
  *            [--thunks on|off]    (calls through guest pointers jump straight to the host function, dispatch.c)
  *            [--replay FILE.ptrec] [--record off]   (the session recording from boot, session.c)
+ *            [--state-save VB:SLOT] [--state-load VB:SLOT|VB:FILE]   (save states, replayed from boot: dc_state.c)
  *            [--scene-dump-at V] [--scene-dir DIR] [--stop-at V]   (Copy agent prompt, scene_dump.c)
  *            [--lockstep-spec FILE] [--lockstep-trace FILE] [--lockstep FILE] [--lockstep-end exit]
  *            [--lockstep-watch W@N]
@@ -223,6 +224,7 @@ int port_main(int argc, char **argv)
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         if ((used = input_live_option(a, v)) != 0) continue; /* every argument is offered to it first: the options below
                                                                   would otherwise hide --fixed-clock and --fast-until */
+        if ((used = dc_state_option(a, v)) != 0) continue; /* before --fast-until and --replay: a state load sets them */
         used = v ? 2 : 1;
         if (!strcmp(a, "--disc") && v) image = v;
         else if (!strcmp(a, "--seconds") && v) g_seconds = (DWORD)atoi(v);
@@ -248,6 +250,7 @@ int port_main(int argc, char **argv)
     port_log_open(log);
     game_log_start();
     host_phangrade_start();
+    dc_state_start();
 #ifdef PORT_CHECKED
     _RTC_SetErrorFuncW(rtc_report);
 #endif

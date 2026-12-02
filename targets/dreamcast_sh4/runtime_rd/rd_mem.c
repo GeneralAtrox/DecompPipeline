@@ -38,7 +38,7 @@ static void protect(u32 addr, u32 size, DWORD prot)
         VirtualProtect((void *)(uintptr_t)(addr - TCRT_RAM_BASE + SQ_BASE + i * TCRT_RAM_SIZE), size, prot, &old);
 }
 
-/* Header line S, before the first vector: the window's views (the system area below the image faults there too). */
+/* Header line S, before the first vector: the window's views (the system area is memory there too: TCRT_MEM_LO). */
 void tcrt_set_sq_window(void)
 {
     for (u32 i = 0; !tcrt_sq_window && i < SQ_VIEWS; i++) {
@@ -49,7 +49,6 @@ void tcrt_set_sq_window(void)
         }
     }
     tcrt_sq_window = 1;
-    protect(TCRT_RAM_BASE, TCRT_VALID_LO - TCRT_RAM_BASE, PAGE_NOACCESS);
 }
 
 int rd_is_code(u32 addr)
@@ -84,8 +83,7 @@ int tcrt_init(const char *image, const char *code_ranges, const char *fsca_table
         fprintf(stderr, "runner: cannot map guest RAM at %08x and %08x\n", TCRT_RAM_BASE, RD_MIRROR_BASE);
         return 0;
     }
-    /* Below the image (system area) and just past RAM: any access faults. */
-    protect(TCRT_RAM_BASE, TCRT_VALID_LO - TCRT_RAM_BASE, PAGE_NOACCESS);
+    /* Just past RAM: any access faults. The system area below the image is memory (TCRT_MEM_LO). */
     VirtualAlloc((void *)(uintptr_t)(TCRT_RAM_BASE + TCRT_RAM_SIZE), 0x10000, MEM_RESERVE, PAGE_NOACCESS);
     VirtualAlloc((void *)(uintptr_t)(RD_MIRROR_BASE + TCRT_RAM_SIZE), 0x10000, MEM_RESERVE, PAGE_NOACCESS);
     g_pristine = (u8 *)calloc(TCRT_RAM_SIZE, 1);
@@ -147,7 +145,7 @@ void tcrt_reset(void)
 {
     static const u32 zero[16] = {0};
     disarm();
-    u32 lo = TCRT_VALID_LO - TCRT_RAM_BASE;
+    u32 lo = TCRT_MEM_LO - TCRT_RAM_BASE;
     memcpy(RAM + lo, g_pristine + lo, TCRT_RAM_SIZE - lo);
     rd_sh4_reset();
     rd_calls_reset(zero);
@@ -174,7 +172,7 @@ void tcrt_set_call_returns(const u32 rets[TCRT_RETS]) { rd_calls_reset(rets); }
 /* Just before the run: remember memory, then make every page holding machine code fault on access. */
 void rd_arm(void)
 {
-    u32 lo = TCRT_VALID_LO - TCRT_RAM_BASE;
+    u32 lo = TCRT_MEM_LO - TCRT_RAM_BASE;
     memcpy(g_snapshot + lo, RAM + lo, TCRT_RAM_SIZE - lo);
     for (u32 p = 0; p < NPAGES;) {
         u32 q = p;
@@ -192,7 +190,7 @@ void tcrt_report(FILE *out, u32 r0, u32 fr0_bits)
     rd_report_retx(out);
     if (tcrt_halted) fprintf(out, tcrt_halted == 2 ? "HALT SPIN\n" : "HALT\n");
     /* all of RAM, the guest stack window too (globals below the frame): core/compare.judged leaves out the frame */
-    u32 lo = TCRT_VALID_LO - TCRT_RAM_BASE, hi = TCRT_RAM_SIZE;
+    u32 lo = TCRT_MEM_LO - TCRT_RAM_BASE, hi = TCRT_RAM_SIZE;
     for (u32 o = lo; o + 4 <= hi; o += 4) { /* a stored host address of the function under test: its guest one */
         u32 w, s;
         memcpy(&w, RAM + o, 4);

@@ -378,24 +378,25 @@ PLAIN = {"project": "set up the game folder", "disc": "read the disc", "extract"
 
 def _table():
     import onboard_dc as DC
+    import onboard_dc_boot as DCB
+    import onboard_dc_prewarm as DCP
     import onboard_estimate as EST
     import onboard_gaps as GAPS
     import onboard_gc as GC
     import onboard_sat as SAT
     import onboard_symbols as SYM
     import onboard_x360 as X360
-
     def per(dc, x360, gc, saturn):
         return {"dreamcast": dc, "xbox360": x360, "gamecube": gc, "saturn": saturn}
     stages = [
         Stage("project", "game folder, local git repo, allow-list .gitignore (no disc data, no decompiled C), "
               "LOCATIONS.md skeleton, .work/onboard", (), ".gitignore, LOCATIONS.md, .work/onboard/", False,
-              {**{c: Scaffold() for c in CONSOLES}, "saturn": SAT.Project()}),
+              {**{c: Scaffold() for c in CONSOLES}, "saturn": SAT.Project(), "dreamcast": DCB.Project()}),
         Stage("machine", "this machine's build settings (config.local.json: Ghidra, 32-bit MSVC, vcpkg) and the "
               "console's shared files (Saturn: the FLIRT signature library): taken from another checkout or a known "
               "place when missing, else what to set, exactly", ("project",), "config.local.json (missing keys only)",
               False, {**{c: NotApplicable(f"{c}: its boot and census stages name their own missing settings")
-                         for c in CONSOLES}, "saturn": SAT.Machine()}),
+                         for c in CONSOLES}, "saturn": SAT.Machine(), "dreamcast": DCB.Machine()}),
         Stage("disc", "find the disc image in the project root, identify the console, list and scan its files",
               ("project",), ".work/onboard/disc_scan.tsv", False,
               per(DC.Disc(), X360.Disc(), GC.Disc(), SAT.Disc())),
@@ -414,19 +415,19 @@ def _table():
                   SYM.Symbols(SYM.X360), SYM.Symbols(SYM.GAMECUBE), SAT.Symbols())),
         Stage("boot", "a bounded headless boot of the translator's C on the console's kit: built or not, frames "
               "reached, the first error", ("census",), ".work/onboard/boot.log, port/game.json (a starter)", True,
-              per(DC.Boot(), X360.Boot(), GC.Boot(), SAT.Boot())),
+              per(DCB.Boot(), X360.Boot(), GC.Boot(), SAT.Boot())),
         Stage("register", "the game's entry in Phangrade's launcher catalogue (Base/data/catalogue.json), starting the "
               "game folder's Start Game.bat: added when missing, missing keys filled, a person's values kept; never "
               "dist, no commit, no release", ("boot",), "Base/data/catalogue.json, .work/onboard/catalogue_entry.json",
               False, {**{c: NotApplicable(f"{c}: its launcher entry is written with its first release (Base "
                                            "docs/port-contract.md); the kit's start path differs") for c in CONSOLES},
-                      "saturn": SAT.Register()}),
+                      "saturn": SAT.Register(), "dreamcast": DCB.Register()}),
         Stage("estimate", "translate a seeded sample, extrapolate hours and pass rate to the whole scope", ("census",),
               ".work/onboard/estimate_detail.json", True,
               per(EST.Estimate(), EST.Estimate(), EST.Estimate(), EST.Estimate())),
         Stage("translate", "the translator's first pass over the scope in bounded chunks, no agents", ("census",),
               "decomp/state/ledger.json (source translated)", True,
-              per(EST.Translate(), EST.Translate(), EST.Translate(), EST.Translate())),
+              per(DCP.Translate(), EST.Translate(), EST.Translate(), EST.Translate())),
         Stage("gaps", "GAPS.md: untranslated functions by cause, what the kit lacks for this game; partial while the "
               "translator pass is not finished", ("census",), "GAPS.md", False,
               {c: GAPS.Gaps() for c in CONSOLES}),
@@ -436,6 +437,22 @@ def _table():
 
 
 _BUILT = {}
+
+
+def ordered(names, console):
+    """`names` in the order this console runs them: a stage whose adapter has `after` (stage names; the Dreamcast boot's
+    translate, which makes the harnesses its translator needs) goes behind the last of those in the list, and the stages
+    that need it (register needs boot) go with it. Other consoles keep the table's order."""
+    out, by = list(names), __getattr__("BY_NAME")  # module __getattr__ is not reached by a bare name here
+    for n in list(out):
+        after = [x for x in getattr(by[n].adapters.get(console), "after", ()) if x in out]
+        if not after:
+            continue
+        moved = [m for m in out if m == n or n in by[m].needs]
+        rest = [m for m in out if m not in moved]
+        k = max(rest.index(x) for x in after) + 1
+        out = rest[:k] + moved + rest[k:]
+    return out
 
 
 def __getattr__(name):

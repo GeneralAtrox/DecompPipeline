@@ -2,7 +2,7 @@
  * sat_frame (0x00RRGGBB). Per pixel each layer gives a colour and a priority; the highest priority wins, and a layer
  * with colour calculation on blends with the one under it (by its ratio, or added: CCMD). Cell and bitmap planes, 1- and 2-word pattern names, the
  * colour modes, scroll and zoom, colour offset, RBG0 (rotation parameter A, sat_vdp2_rot.c), windows and line scroll
- * (sat_vdp2_win.c); wider than the screen (sat_wide.c). Not yet: RBG1, rotation parameter B, vertical cell scroll, the sprite window, mosaic.
+ * (sat_vdp2_win.c); wider than the screen (sat_wide.c; a bitmap plane over the screen alone). Not yet: RBG1, rotation parameter B, vertical cell scroll, the sprite window, mosaic.
  *
  * Nearest existing: pvr/ (PowerVR) - a different chip; nothing Saturn-side to extend. */
 #include <stdio.h>
@@ -228,6 +228,31 @@ static __inline int nbg_prio(const Nbg *g, u32 sf, int *cce)
 
 static u32 spr_word(u32 x, u32 y) { u32 o = (((y << g_spr_sh) + x + g_spr_ox) * 2u) & g_spr_mask; return (u32)g_spr_fb[o] << 8 | g_spr_fb[o + 1]; }
 /* the sprite layer at (x, y): 1 with colour and priority when a VDP1 pixel is there */
+/* a sprite framebuffer word's priority, colour calculation and dot code, by the sprite data type (SPCTL) */
+static __inline void spr_split(u32 w, u32 type, u32 *ppr, u32 *pcc, u32 *pdc)
+{
+    u32 pr, cc, dc;
+    switch (type) { /* the VDP2 manual's sprite data types: in 2..7 bit 15 is the shadow / sprite window bit, not priority */
+    case 0: pr = w >> 14; cc = (w >> 11) & 7u; dc = w & 0x7ffu; break;
+    case 1: pr = w >> 13; cc = (w >> 11) & 3u; dc = w & 0x7ffu; break;
+    case 2: pr = (w >> 14) & 1u; cc = (w >> 11) & 7u; dc = w & 0x7ffu; break;
+    case 3: pr = (w >> 13) & 3u; cc = (w >> 11) & 3u; dc = w & 0x7ffu; break;
+    case 4: pr = (w >> 13) & 3u; cc = (w >> 10) & 7u; dc = w & 0x3ffu; break;
+    case 5: pr = (w >> 12) & 7u; cc = (w >> 11) & 1u; dc = w & 0x7ffu; break;
+    case 6: pr = (w >> 12) & 7u; cc = (w >> 10) & 3u; dc = w & 0x3ffu; break;
+    case 7: pr = (w >> 12) & 7u; cc = (w >> 9) & 7u; dc = w & 0x1ffu; break;
+    default: pr = (w >> 7) & 1u; cc = 0; dc = w & 0x7fu; break;
+    }
+    *ppr = pr, *pcc = cc, *pdc = dc;
+}
+/* the colour a VDP1 framebuffer word shows as on the sprite layer (the last compose's registers and colours), 0 none */
+int sat_v2_word_rgb(u32 w, u32 *rgb)
+{
+    u32 pr, cc, dc;
+    if ((g_spctl & 0x20u) && (w & 0x8000u)) return *rgb = sat_rgb555(w), 1;
+    spr_split(w, g_spctl & 15u, &pr, &cc, &dc);
+    return dc ? (*rgb = sat_cram_rgb(dc + g_spr_craoff), 1) : 0;
+}
 static int spr_dot(const u8 *fb, u32 x, u32 y, u32 *rgb, int *prio, int *ccen, int *ratio)
 {
     u32 o = (((y << g_spr_sh) + x + g_spr_ox) * 2u) & g_spr_mask, w = ((u32)fb[o] << 8) | fb[o + 1], type = g_spctl & 15u, pr, cc, dc, code, msb;
@@ -237,17 +262,7 @@ static int spr_dot(const u8 *fb, u32 x, u32 y, u32 *rgb, int *prio, int *ccen, i
         cc = 0;
         msb = 1u;
     } else {
-        switch (type) { /* the VDP2 manual's sprite data types: in 2..7 bit 15 is the shadow / sprite window bit, not priority */
-        case 0: pr = w >> 14; cc = (w >> 11) & 7u; dc = w & 0x7ffu; break;
-        case 1: pr = w >> 13; cc = (w >> 11) & 3u; dc = w & 0x7ffu; break;
-        case 2: pr = (w >> 14) & 1u; cc = (w >> 11) & 7u; dc = w & 0x7ffu; break;
-        case 3: pr = (w >> 13) & 3u; cc = (w >> 11) & 3u; dc = w & 0x7ffu; break;
-        case 4: pr = (w >> 13) & 3u; cc = (w >> 10) & 7u; dc = w & 0x3ffu; break;
-        case 5: pr = (w >> 12) & 7u; cc = (w >> 11) & 1u; dc = w & 0x7ffu; break;
-        case 6: pr = (w >> 12) & 7u; cc = (w >> 10) & 3u; dc = w & 0x3ffu; break;
-        case 7: pr = (w >> 12) & 7u; cc = (w >> 9) & 7u; dc = w & 0x1ffu; break;
-        default: pr = (w >> 7) & 1u; cc = 0; dc = w & 0x7fu; break;
-        }
+        spr_split(w, type, &pr, &cc, &dc);
         if (dc == 0) return 0;
         *rgb = sat_cram_rgb(dc + g_spr_craoff);
         msb = g_cram_msb[(dc + g_spr_craoff) & sat_cram_mask];
@@ -333,6 +348,7 @@ static void rows(void *ctx, unsigned band, unsigned bands)
                 const Nbg *g = &g_n[n];
                 u32 sx = (wl.scx[n] + x * wl.zx[n]) >> 8, sy = wl.scy[n] >> 8;
                 if (each[i] && sat_win_hide(&wl, n + 1, x)) continue;
+                if (n < 4 && g->bitmap && x >= w) continue; /* widened: an NBG bitmap shows over the screen alone (sat_wide.c); RBG0 carries on */
                 if (n == 4 && !(b->rok[wx] && (sx = b->rx[wx], sy = b->ry[wx], 1))) continue; /* RBG0: its map dot, or none */
                 if (nbg_dot(b, g, sx, sy, &rgb, &sf) && (np = nbg_prio(g, sf, &ncc)) > 0) {
                     if (g_v2on && b->lt && (id = sat_text_v2_map[y * g_ww + wx]) != 0 && sat_text_v2_layer[id] == (u8)n) { /* a plane's lettering: with it only */

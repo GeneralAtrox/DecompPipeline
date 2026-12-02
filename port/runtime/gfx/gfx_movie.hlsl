@@ -28,3 +28,20 @@ float4 ps_movie_rgba(float4 pos : SV_Position) : SV_Target
 {
     return float4(picture.Sample(linear_clamp, (pos.xy - rect.xy) / rect.zw).rgb, 1.0);
 }
+
+// A movie the game decodes itself, converted here (gfx_movie_game.c): its YUV422 bytes, one texel a pair of pixels
+// (U, Y0, V, Y1), into the RGBA picture ps_movie_rgba lays, drawn into a viewport at 0,0 the picture's own size.
+// pvr_twiddle.c yuv()'s sums (BT.601 in 16.16 fixed point) in whole numbers: the same bytes as pvr_yuv422_rgba.
+Texture2D<uint4> pairs : register(t4);
+
+float4 ps_movie_yuv422(float4 pos : SV_Position) : SV_Target
+{
+    int2 at = int2(pos.xy);
+    uint4 p = pairs.Load(int3(at.x >> 1, at.y, 0));
+    int c = (int)((at.x & 1) != 0 ? p.a : p.g) << 16;
+    int u = (int)p.r - 128;
+    int v = (int)p.b - 128;
+    int3 sum = int3(c + 91881 * v + 32768, c - 22554 * u - 46802 * v + 32768, c + 116130 * u + 32768);
+    int3 rgb = clamp(sum >> 16, 0, 255);
+    return float4(float3(rgb) / 255.0, 1.0);
+}

@@ -1,13 +1,32 @@
-# Runtime target: 144 fps at 2560x1600, no emulated hardware in the play path
+# Runtime target: 60 fps at 2560x1600 for now, no emulated hardware in the play path
+
+Updated 2026-11-24: 60 fps target, nativiser route, readable C on demand.
 
 The user's rule (2026-10-31), for every port on every console, now and in future: emulated hardware does not match
-the target of 144 fps at 2.5k. "Ideally we prove out how it needs to work, then swap it to a modern solution."
+the target at 2.5k. "Ideally we prove out how it needs to work, then swap it to a modern solution." The frame rate was
+144 fps then. On 2026-11-24 the user moved the bar: "The 144fps frame rate appears to be a problem that is difficult
+to solve. Lets stick with 60fps instead for future titles for now." And: "60fps covers existing games too". So the bar
+is 60 fps, for existing and future games. 144 fps (6.67 ms) is the later aim, not the bar; the 144 material below is kept
+because the measurement method is the same and the aim is still wanted.
+
+The route to the bar is raw C, then the nativiser (automatic, game-agnostic, a generated third codebase), then
+cherry-picked native rewrites of what is still expensive: see "The route to the target" below and `docs/NATIVISER.md`.
 
 ## The target
 
 Measured on the user's laptop (2560x1600 panel, RTX 5080 Laptop GPU), through the launcher, on the game's heaviest section.
 
-| Number | Target |
+**The bar now (2026-11-24): 60 fps.** 99% of frames are made (game tick plus draw, ready to show) within 16.67 ms at
+2560x1600 through the launcher on the user's laptop. Only a loading screen may be slower. Every port's game log records
+the numbers. The verdict comes only from the user's laptop. MAGNUS and laptop2 are slower (the user, 2026-11-24, on MAGNUS:
+"Its a much older spec laptop"): they compare builds side by side and find which functions are heavy, and never pass or
+fail a game. A game that passes 60 is no longer held back by performance.
+
+**The later aim: 144 fps.** The table and text below are that aim, and how to measure it. Until the user moves the
+bar back, they are reported alongside the 60 fps verdict but a game is not failed for missing them. The same measurement
+with 16.67 ms in place of 6.67 ms (and 60 slots in place of 144) gives the 60 fps verdict.
+
+| Number (144 fps aim) | Aim |
 |---|---|
 | Shown frames | 144 a second, at the panel's full 2560x1600, game world filling the screen (see "Any aspect ratio"; the kit renders at output size) |
 | Making a frame | 6.67 ms at the 99th percentile: the game tick and the draw, until the frame is ready to show (150 fps of headroom under the 144 cap) |
@@ -18,8 +37,9 @@ Measured on the user's laptop (2560x1600 panel, RTX 5080 Laptop GPU), through th
 The user (2026-10-31): "The 99% frame should be 144fps. There is no valid reason why, except a loading screen, we
 should be getting less." So the 99th percentile is measured with only loading screens left out, and a run with sustained drops elsewhere fails even if its percentile passes.
 
-The bar is "150 fps headroom" (the user's choice, 2026-11-05): 99% of frames are made within 6.67 ms, and at most 1 in
-1,000 shown frames misses its 144 slot, at 2560x1600 through the launcher. The verdict is for the user's
+The 144 aim was "150 fps headroom" (the user's choice, 2026-11-05): 99% of frames are made within 6.67 ms, and at most 1 in
+1,000 shown frames misses its 144 slot, at 2560x1600 through the launcher. The 60 fps bar is the same shape with
+16.67 ms. The verdict is for the user's
 laptop (`target_laptop`) only: only its launcher runs pass or fail a game. The user (2026-11-05): "Magnus might not be able to
 do it and that is OK." MAGNUS and laptop2 figures compare builds side by side and never count as a fail. Every game log
 ends with both figures and the verdict, which names the machine it ran on (`base/play_stats.c`, rule point 5 below). It leaves a loading screen out of both and counts it
@@ -28,7 +48,7 @@ far less). The Saturn kit has no disc hook yet, so its verdict leaves nothing ou
 
 ### Capped at 144 by default
 
-The user's rule (2026-11-04), for every port: "By default, our projects should cap at 144fps. Then have an option for uncapped."
+The cap stays at 144 (it is a display setting, not the bar). The user's rule (2026-11-04), for every port: "By default, our projects should cap at 144fps. Then have an option for uncapped."
 
 - **Play runs pass `--fps 144`** (`base/host_main.cpp`), before the saved settings. Display > Frame rate offers None
   (as many as the display takes), 60, 120, 144 and 240. The choice is saved (`fps`, 0 for None) and wins over the
@@ -37,7 +57,7 @@ The user's rule (2026-11-04), for every port: "By default, our projects should c
   is followed by one that much sooner, so the rate holds without a wake-up's delay added to every gap. The old way made
   the cap cost frame time (`docs/LESSONS.md`, "Ports and frame timing").
 - **A missed slot is a late frame.** Under the cap no gap is shorter than a slot, so their spacing is not the test. The
-  game log's `play verdict:` line counts the slots no new frame filled (a gap that spans n slots, to the nearest, is n - 1 late) against 1 in 1,000 shown frames.
+  game log's `play verdict:` line counts the slots no new frame filled (a gap that spans n slots, to the nearest, is n - 1 late) against 1 in 1,000 shown frames: slots of 60 for the bar, which decides pass or fail, and slots of 144 for the aim, reported beside it. The cap stays 144 either way.
 - **Every console takes it once it has in-between frames.** The menu entry is greyed on a kit without
   `PORT_CONSOLE_FPSCAP`: today the Saturn and Xbox 360 kits, whose `extra_set_fps` does nothing. They get the cap with
   their in-between frames.
@@ -46,13 +66,15 @@ The user's rule (2026-11-04), for every port: "By default, our projects should c
 
 Every native port: Spawn, Power Stone 2, Toy Commander, Robo Pit, Vigilante 8 when its port starts, and every new project.
 
-The user accepts pausing native production while this gets fixed. For a game below the target:
+The bar is 60 fps for all of them, existing and future (2026-11-24). The user accepts pausing native production while this
+gets fixed. For a game below 60 fps:
 - **Pauses:** new gameplay work, tweaks, new native features and playtest requests for that game.
 - **Continues:** performance work, the front end's fixes, and a problem the user asks about directly. Work already in flight finishes.
-- **Does not pause:** raw C, readable C and translators. They don't touch the play path until a port adopts them, and
-  performance work needs them.
+- **Does not pause:** raw C, the nativiser and translators. They don't touch the play path until a port adopts them, and
+  performance work needs them. Readable C is made on demand, not as a stage (see "The route to the target").
 
-A game with no port yet starts with this budget, not with a plan to fix it later.
+A game with no port yet starts with this budget, not with a plan to fix it later. A game that passes 60 fps no longer
+pauses for performance; 144 fps is the later aim.
 
 The game's simulation keeps its original tick (30 or 60 Hz): that is behaviour, and the judge and goldens depend on it.
 The frames between ticks come from in-between frames (`runtime/frame_extra.c`, `--present interp`), which need the
@@ -104,7 +126,7 @@ has the border colour around it rather than the background plane's, which its ar
 frame-buffer reads (the game gets the 640x480 screen) and movies sit on the screen. A game without the key stays 4:3
 until its card wraps its culling and sets it (a wider frame would show the holes the game's own culling leaves). The game.json of each game says whether it is set; the table above says which are proven. A still frame can't prove culling or a wrap: a part cut at the old edge only shows when something stands there, and a pop only between two frames, so a shape's proof scans motion (`port/tools/motion_check.py`, and a whole recorded fight compared with a wider test). Checks and goldens stay 4:3 unless `--aspect` is given (`tests/test_gfx_aspect.py` is the shape maths; PS2 at 4:3 is byte-identical to before in the front end's 52 dump frames, and TC's frame 10645 of replay 20261031-121005 too). In-between frames draw into the same target at every shape. `port_shape_chosen()` is 0 only in a check at its original 4:3 (no `--aspect`): a picture fix that should also change a picked 4:3, such as a background drawn larger, turns on with it.
 
-The Saturn kit (`port/saturn/sat_wide.c`) composes the picture wider than the screen in play runs of a game with game.json `widescreen`: `true` for every picture, `"rbg0"` only for pictures with RBG0 on (BGON), a 3D floor; the log's `widescreen: composed` lines are that decision and its `widescreen: shown` lines the last lit picture's width, since Robo Pit keeps RBG0 on over an empty map through its black logos and movies (a 2D screen's planes hold the map's unused fill past the screen, so menus keep their width and bars). VDP1 draws into host framebuffers 1024 dots wide, twins of the guest's, with clip edges and erases that reach the screen's edges taken to the wide ones and the middle copied back for the game; VDP2 composes each plane, RBG0, the windows that reach an edge and the sprite layer at screen x minus the added width; the base's CPU presenter draws the screen at its 4:3 size with the sides beside it. game.json `wide_cull` widens SGL's window words as its readers are entered (SGL 3.0x: GBR 0x060ffc00); Robo Pit leaves it out, because a replay proves it changes the game (`docs/proofs/runtime/RUNS.md`, Robo Pit). High-resolution modes and frames narrower than 4:3 are not widened (bars). The composer works a line at a time (RBG0's coefficient once a line unless dKAx moves it, X and Y stepped as exact integers, the layers a window hides along the whole line dropped, the top two layers kept as they come): 4:3 byte-identical, about 2.4 times faster than master; the wide picture costs in proportion to its dots (1.20 at 16:10, 1.71 at 21:9 in one thread's cycles).
+The Saturn kit (`port/saturn/sat_wide.c`) composes the picture wider than the screen in play runs of a game with game.json `widescreen`: `true` for every picture, `"rbg0"` only for pictures with RBG0 on (BGON), a 3D floor; the log's `widescreen: composed` lines are that decision and its `widescreen: shown` lines the last lit picture's width, since Robo Pit keeps RBG0 on over an empty map through its black logos and movies (a 2D screen's planes hold the map's unused fill past the screen, so menus keep their width and bars). VDP1 draws into host framebuffers 1024 dots wide, twins of the guest's, with clip edges and erases that reach the screen's edges taken to the wide ones and the middle copied back for the game; VDP2 composes each plane, RBG0, the windows that reach an edge and the sprite layer at screen x minus the added width, except an NBG bitmap plane, which shows over the screen alone (RBG0 in bitmap mode, a 3D floor such as Dragon Force's battlefield, carries on) (past it the game parks art it is not showing, and a 512-dot bitmap wraps: Dragon Force's duel banner and command windows showed at both sides); the base's CPU presenter draws the screen at its 4:3 size with the sides beside it. game.json `wide_cull` widens SGL's window words as its readers are entered (SGL 3.0x: GBR 0x060ffc00); Robo Pit leaves it out, because a replay proves it changes the game (`docs/proofs/runtime/RUNS.md`, Robo Pit). High-resolution modes and frames narrower than 4:3 are not widened (bars). The composer works a line at a time (RBG0's coefficient once a line unless dKAx moves it, X and Y stepped as exact integers, the layers a window hides along the whole line dropped, the top two layers kept as they come): 4:3 byte-identical, about 2.4 times faster than master; the wide picture costs in proportion to its dots (1.20 at 16:10, 1.71 at 21:9 in one thread's cycles).
 `port_read_whole_frame(1)` makes frame-buffer reads squeeze the whole frame into 640x480 instead of taking the screen
 in its middle, for a game that draws what it read back over the whole frame (Toy Commander's pause picture).
 
@@ -159,14 +181,15 @@ A game without a key screen still needs the kit's Controls screen, which doesn't
    draw, shown-frame and make times (median, 99th percentile, worst), then the verdict against the bar, so the user's own
    launcher runs are the measurement. The lines are
    `play summary: shown_fps F output WxH frames N tick_ms M/P/X draw_ms M/P/X frame_ms M/P/X make_ms M/P/X` (milliseconds)
-   and `play verdict: pass|fail|none make_ms p99 P (bar 6.67) late L of N shown (R per 1000, bar 1) loading S shown K late machine M`;
+   and `play verdict: pass|fail|none at 60 fps make_ms p99 P (bar 16.67) late L of N shown (R per 1000 of 60 slots, bar 1); 144 aim met|not met: make_ms p99 (aim 6.67) late L2 (R2 per 1000 of 144 slots, aim 1); loading S shown K late machine M` (L in slots of 60, L2 and K in slots of 144; exes built before 2026-11-24 write the older `make_ms p99 P (bar 6.67) late L of N shown (R per 1000, bar 1) ...`, L in slots of 144, which the scorecard still reads);
    the scorecard's gate 6 reads both (`tools/scorecard_runtime.py`).
 6. **Report against the target.** A performance report names the game, the section and these numbers, and says how much
    of the number comes from each row below. Agent load changes wall time by up to 2x: use per-thread CPU time or a quiet
    machine for comparisons, and only the user's laptop for the final number.
 
 The front end still comes first (global `CLAUDE.md`): boot, logos, title, main menu, and they must also run at this target.
-A front end that passes while below 144 fps is reported as failing this rule, by name.
+A front end that passes while below 60 fps is reported as failing this rule, by name. The `play verdict:` line judges
+the 60 fps bar (`base/play_stats.c`, since 2026-11-24); a log from an older exe says `(bar 6.67)`: read its p99 against 16.67.
 
 ## New console kits start with no hardware model
 
@@ -181,18 +204,42 @@ and Saturn kits began with hardware models that now have to be swapped out, one 
 3. **The kit's table names every part:** what calls it, the first log or function that needed it, what it uses on the host and its
    share of the budget. A part without a caller is deleted.
 4. **Each kit lists what it must not contain.** Needing one of those parts stops the work and goes to the user with the evidence;
-   it does not go in as bring-up. A test fails if the kit's source contains the listed names.
+   it does not go in as bring-up. `tools/merge_check.py` refuses a merge if the kit's source contains the listed names.
 5. **The answer key is outside the kit:** the judged functions and captures from the original, or from an existing emulator run
    apart from the port. The emulated-layers table starts empty for this kit and gate 6 reads it.
 
 Xbox 360's list: Xenos register file, PM4 command stream parser, eDRAM model, shader microcode interpreter at play time, Xenon
 hardware-thread scheduler, XMA hardware model, kernel object emulation where a host object does the job.
 
+## The route to the target
+
+The user, 2026-11-24, for every game, existing and future: raw C, then the nativiser, then cherry-picked rewrites.
+Design: `docs/NATIVISER.md`.
+
+- **Workflow:** automation sets up the project on the shared kit; raw C is generated and judged; automation boots the game
+  to the main menu and reports the gaps; the benchmark measures where each tick goes; the nativiser ranks the waste and
+  applies its automatic transforms, generating a third codebase beside the raw C; the benchmark runs again; what is
+  still expensive becomes a work order an agent rewrites natively. Repeat until the game meets the 60 fps bar.
+- **Highest cost first, automation first.** Automation is game-agnostic (console-wide, or across consoles). A fix for one
+  game's function is a work order, not a transform.
+- **Nativised code is generated, never edited by hand,** and every transform can be switched off, with off identical to
+  the raw C build. It may be compiled at full and whole-program optimisation (the user, 2026-11-24: "Yes full
+  optimization. That would allow the compiler to fix a lot of our problems"). It is judged on what its caller can see,
+  then proven by one replay. Work orders trigger on milliseconds against the 60 fps bar, not a percentage.
+- **Readable C is not a required stage** (the user: "I dont find Readable C as a requirement anymore. We only cherry
+  pick what Raw C we want to rewrite"). Make it only for a function picked for rewrite, or one someone must debug or
+  change. Existing readable C stays. The translated route stays selectable as the answer key.
+- Slow translated code is fixed by the nativiser first, then rewritten natively where the nativiser can't (the user,
+  2026-11-11, still holds for the rewrite step: "We should aim to rewrite ... if its not performant"). Measure first to
+  find which functions.
+
 ## What native code must match
 
-The user's rule (2026-10-31): going from raw C to readable C to native code, native code matches the behaviour while
-keeping maximum performance. It matches and proves it; "close enough" is not a result. Maximum performance means the
-target above is the minimum, and work on a game continues until it meets it.
+The user's rule (2026-10-31, route updated 2026-11-24): going from raw C through the nativiser to native code, nativised
+and native code match the behaviour while keeping maximum performance. They match and prove it; "close enough" is not a
+result. Maximum performance means the 60 fps bar is the minimum, and work on a game continues until it meets it.
+Nativised code is judged on what its caller can see and proven by one replay; native rewrites are proven on the whole
+game by replays.
 
 | Must match, and is proven | Free to change for speed |
 |---|---|
@@ -201,8 +248,8 @@ target above is the minimum, and work on a game continues until it meets it.
 | What the player sees and hears, apart from deliberate switched upgrades | How work is split across threads, compiler settings, 32-bit or 64-bit |
 | The original's quirks and bugs that affect play | Data layout, once the game's code no longer depends on it |
 
-- **Raw C and readable C do not change.** Each function is judged exactly against the original; that proof is what makes
-  the native stage safe.
+- **Raw C (and any readable C that exists) does not change.** Each function is judged exactly against the original; that
+  proof is what makes the nativiser and native stages safe.
 - **Native is proven on the whole game.** Replays and side-by-side runs give the same game state, picture and sound.
   Any difference is deliberate and listed, or it is a bug.
 - **Data layout comes last.** Games treat memory as fixed console addresses, so moving data needs proof that nothing
@@ -261,7 +308,6 @@ A game that names its per-part 3D draw (game.json `part_draw`) gets in-between f
 | Toy Commander | Scene blending, game.json `interp_scene` (`--interp-scene off` selects its own draw function) | `--present interp` | Flying route to blank 14000, 2560x1600, `--interp-frames 2`: 60 tick frames (every 300th) and the 41 MB WAV byte-identical to `--present tick`, and to the draw function route; pictures of the in-between frames compared with the draw function's in menus and in flight, and at 16:9 | Only the user can judge motion: positions blend in screen space, so a fast turn is a little off where the draw function is right. Real clock at 2560x1600, and the user's laptop |
 | Toy Commander, before | Its own draw function | `--interp-scene off` | Replay 20261031-121005 to 20057 with `--interp-scene on --present interp`: 46 files (every 500th frame and refs) and the WAV identical to `--present tick`; scene mode only draws before the game registers its function, in the movie windows nothing is drawn (`gfx_movie_on`) | Scene blending there is not meant to carry the movie windows (still ~31 vblank a second, see the tick design) |
 
-Planted-fault check: `tests/test_pvr_blend.py` works small scenes by hand (blend values, guards, matching, copying) and
-catches four planted mistakes in `pvr_blend.c`.
+Planted-fault check: small scenes worked by hand (blend values, guards, matching, copying) caught four planted mistakes in `pvr_blend.c`.
 
 Dated run notes (measurements and proofs, by game) are in `docs/proofs/runtime/RUNS.md`; older ones (playtests, spikes and timings, 2026-10-31 to 2026-11-05) are in git history, and what they taught is in `docs/LESSONS.md`, "Ports and frame timing".

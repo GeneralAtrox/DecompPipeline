@@ -48,7 +48,7 @@ per-game table before a second game uses the kit. The kernel and XAM host calls 
 ## 3. No caller, no code: the table
 
 Rows are added by a stop, not by plan. Columns: part, what calls it, first log or function that needed it, host call,
-share of the frame budget (6.67 ms p99 to make a frame at 2560x1600).
+share of the frame budget (16.67 ms p99 to make a frame at 2560x1600, the 60 fps bar; 6.67 ms is the later 144 fps aim).
 
 | Part | Caller | First needed by | Host call | Budget share |
 |---|---|---|---|---|
@@ -115,15 +115,37 @@ the callers pass.
 
 Xenos register file, PM4 command stream parser, eDRAM model, shader microcode interpreter at play time, Xenon hardware-thread
 scheduler, XMA hardware model, kernel object emulation where a host object does the job.
-`tests/test_x360_port_forbidden.py` fails if the kit's source holds those names (`xenos`, `pm4`, `edram`, `microcode`
+`tools/merge_check.py` refuses a merge if the kit's source holds those names (`xenos`, `pm4`, `edram`, `microcode`
 interpreter, `xma` hardware names, a guest-thread scheduler, kernel object tables). The GPU window `0x7FC8xxxx` is not mapped
 by the kit: the library that touches it is replaced, so a guest access there is a stop.
 
 ## 5. Budget from day one
 
-6.67 ms p99 to make a frame and 1 late frame per 1,000 at 2560x1600; 4:3, 16:9, 21:9 and Fit window; every controller button assignable; the play summary in the game log
+16.67 ms p99 to make a frame and 1 missed slot of 60 per 1,000 at 2560x1600 (the 60 fps bar; 6.67 ms and slots of 144 the later aim); 4:3, 16:9, 21:9 and Fit window; every controller button assignable; the play summary in the game log
 (reuse `port/runtime/play_stats.c`, `game_log.c`, the overlay, input and launcher path, and the aspect-ratio and
 in-between-frame kit; no parallel copies).
+
+### Planned, not built: XDK library signatures for a second game
+
+The idea was seen working in the public MIT project Xbox360XEXRecomp (per our comparison notes; the copies we read show
+only a per-XDK-build config, not the matcher). Nothing is copied from it. Its use here: find the XDK library functions
+of a new game by signature, so its entry table is written by a tool rather than found stop by stop.
+
+- **A signature** is a function's length in words and a hash of its instructions with everything a relink changes
+  masked: branch and call targets, address halves (`lis`/`addi`, `lis`/`lwz` pairs), TOC and data offsets.
+  `port/tools/library_share.py` already makes this fingerprint; it is reused, not rewritten.
+- **One file per XDK build** (`port/data/xdk/<build>.json`): each library entry's signature, its callees' signatures,
+  its position in the library block and the kit call it maps to. Made once from a game whose entries are known (Mega Man
+  10's `boundary.json` and `xb_d3d.c` table). The build comes from the XEX's import-library version records.
+- **Replaces** `boundary.py`'s per-game search and the stops-driven entry table: the matcher writes the game's
+  `boundary.json` and its entry table (`port/games/<game>/`), and the first run's stops show what it missed.
+- **A false match cannot silently replace game code.** A function is taken only if all of these hold, else it stays
+  game code and is translated: at least 12 words (`MIN_WORDS`; shorter ones match by shape alone and count only through
+  a matched caller's call at the expected offset); exactly one match in the image; its callees match too; the matches
+  form one block in the reference build's order. The tool prints every match and every refusal; a game.json entry can
+  only remove a match, never add one. Each replaced entry is then proven as entries are today: the run's log and a replay.
+- Too Human links another XDK build than Mega Man 10 (above), so a second build file is needed for it; a matcher with
+  one build file proves nothing until a game of that same build is run.
 
 ## 6. Answer key
 

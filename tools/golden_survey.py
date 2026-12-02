@@ -1,4 +1,4 @@
-"""Every golden and expected file, and where it came from (AGENTS.md "Test rules"): the files of DP, of port folders and of
+"""Every golden and expected file, and where it came from: the files of DP, of port folders and of
 decomp workspaces, each against its provenance record.
 
 Nearest existing: tools/dashboard.py - it counts a workspace's verdicts; this is about what those checks compare with.
@@ -7,7 +7,7 @@ Nearest existing: tools/dashboard.py - it counts a workspace's verdicts; this is
     py -3.12 tools/golden_survey.py --label-native --root DIR [--ledger FILE] --why TEXT KEY..
     py -3.12 tools/golden_survey.py --label SOURCE --evidence FILE --root DIR [--ledger FILE] [--why TEXT] KEY
 
-DP's own records are in tests/goldens_provenance.json, read by tests/test_test_rules.py: a new golden there fails until labelled.
+DP's own records are in tests/goldens_provenance.json (the test rules that read it went with the suite, 2026-11-25).
 A workspace's harness/*/expected.txt comes from the oracle, which runs the original machine code; its record is the meta's
 oracle_stamp, only counted here. A port folder's reference recordings (build/reference/*/manifest.json) are emulator captures.
 """

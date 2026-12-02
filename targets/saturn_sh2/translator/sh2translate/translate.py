@@ -102,6 +102,88 @@ class Signature:
 U32 = 0xFFFFFFFF
 STATE = frozenset(f"r{k}" for k in range(8, 15))
 
+# r15 by one instruction: pushes and pops through r15, and add #imm,r15 (None: r15 is written some other way)
+_SP_PUSH = {0x2F04: -1, 0x2F05: -2, 0x2F06: -4}                                   # mov.b/w/l Rm,@-r15 (masked 0xFF0F)
+_SP_POP = {0x60F4: 1, 0x60F5: 2, 0x60F6: 4}                                       # mov.b/w/l @r15+,Rn (masked 0xF0FF)
+_SP_CTRL = {0x4F02: -4, 0x4F12: -4, 0x4F22: -4, 0x4F03: -4, 0x4F13: -4, 0x4F23: -4,  # sts.l/stc.l x,@-r15
+            0x4F06: 4, 0x4F16: 4, 0x4F26: 4, 0x4F07: 4, 0x4F17: 4, 0x4F27: 4}        # lds.l/ldc.l @r15+,x
+_POPS: dict = {}
+
+
+def _sp_step(i: Insn):
+    w = i.word
+    if w & 0xFF0F in _SP_PUSH:
+        return _SP_PUSH[w & 0xFF0F]
+    if w & 0xF0FF in _SP_POP:
+        return None if (w >> 8) & 15 == 15 else _SP_POP[w & 0xF0FF]
+    if w in _SP_CTRL:
+        return _SP_CTRL[w]
+    if w & 0xFF00 == 0x7F00:
+        return (w & 0xFF) - 256 if w & 0x80 else w & 0xFF
+    return None if "r15" in writes(i) else 0
+
+
+def stack_pop(img: Image, entry: int):
+    """The bytes of its caller's stack a function takes off as it returns: r15 at its rts minus r15 at its entry, when
+    every way out of it agrees and r15 moves only by pushes, pops and `add #imm,r15` (else None: not known; 0 for the
+    usual balanced function). Calls are taken as balanced, a bra out of the body runs on into the code it reaches.
+    Dragon Force's FIELD0.BIN 06050b0c ends `add #20,r15; rts`: it takes off the 5 words its callers push for it, and
+    they (0605ac98) never add them back. The judge mocks every callee with r15 kept, so the judged C cannot show this;
+    the port's build marks such calls (call_sites: `/*@pop N*/`) and gen_saturn.py adds N to the caller's r15 after
+    them, as the CPU's r15 is after the call."""
+    key = (id(img), entry)
+    if key in _POPS:
+        return _POPS[key]
+    seen, work, outs, steps, res = {}, [(entry, 0)], set(), 0, None
+    try:
+        while work and res is None:
+            a, d = work.pop()
+            while True:
+                steps += 1
+                if steps > 20000:
+                    raise TranslateError("too long")
+                if a in seen:
+                    if seen[a] != d:
+                        raise TranslateError("two depths")
+                    break
+                seen[a] = d
+                i = img.insn(a)
+                if i.op in ("rte", "illegal", "sleep"):
+                    raise TranslateError(i.op)
+                if not i.delayed:
+                    dd = _sp_step(i)
+                    if dd is None:
+                        raise TranslateError("r15 written")
+                    if i.op in ("bt", "bf"):
+                        work.append((i.ea, d))
+                    a, d = a + 2, d + dd
+                    continue
+                s = img.insn(a + 2)
+                ds = _sp_step(s)
+                if ds is None or s.delayed:
+                    raise TranslateError("slot")
+                d += ds
+                if i.op == "rts":
+                    outs.add(d)
+                    break
+                if i.op in ("jmp", "braf"):   # a computed jump: a table in the body, or a tail jump; known only when level
+                    if d:
+                        raise TranslateError("computed jump with the stack moved")
+                    break
+                if i.op in ("bsr", "jsr", "bsrf"):
+                    a += 4
+                    continue
+                if i.op == "bra":
+                    a = i.ea
+                    continue
+                work.append((i.ea, d))     # bt/s, bf/s
+                a += 4
+        res = outs.pop() if len(outs) == 1 else None
+    except TranslateError:
+        res = None
+    _POPS[key] = res
+    return res
+
 
 def h(v):
     v &= U32
@@ -232,6 +314,23 @@ class FunctionTranslator:
         # its target, which gen_saturn.py turns into the PR the kit hands the callee. Off for the judged C, which is
         # then exactly what it is without this (a comment changes no result either).
         self.call_sites = False
+        # mov.l r15,@-r15 (Rm = Rn): the SH-2 stores the value from before the decrement (the kit's interpreter does too);
+        # Ghidra's superh.sinc, and so the judge's oracle, stores the decremented one. The judged C keeps the oracle's;
+        # the port's build (overlay.py --call-sites) takes the CPU's. Dragon Force's soft-float calls pass the address
+        # of a slot they reserved this way (FIELD0 06019248: add #-8,r15; mov.l r15,@-r15; jsr 06050a14): with the
+        # decremented value 06050a14 wrote its double over the words pushed next and the strategy map's camera was off.
+        self.hw_push = False
+        # The port's build of code the kit's interpreter ran before (overlay.py --count-steps, Dragon Force's overlays): the
+        # SH-2 instructions run, counted as the interpreter counts them (port/saturn/sat_interp.c), so the kit's time model
+        # is the same whichever runs the code. `tc_steps(K, S);` count points (port/saturn/sat.h) stand before every
+        # instruction that reaches the bus, before every transfer and before every label: K instructions run since the last
+        # point, S the 1-based place among them of a branch's delay slot (whose count the interpreter does not check), else
+        # 0. The interpreter counts an instruction after it runs; so a point charges the instructions before it and never
+        # the bus access it precedes, and a branch's own count comes before the transfer (with a slot that reaches the bus,
+        # a point before the slot covers through the branch and `tc_steps(1, 1)` covers the slot). A spin the counter calls
+        # (tc_spin: interrupts, the other CPU, the vertical blank) thus comes after the same bus accesses and before the same
+        # ones as in the interpreter, and register-only instructions between cannot tell the difference. Off for the judged C.
+        self.count_steps = False
         self.emitted: dict[int, list] = {}  # non-branch instruction -> its C lines (before any mutation)
         self.span: dict[int, list] = {}     # node -> [first, end) of its lines in the emitted items
         self.simplify = set()               # sh2translate.simplify.PASSES to apply
@@ -633,6 +732,20 @@ class FunctionTranslator:
         return ([f"if ({cond}) {{", "    " + self.cv("taken", a)] + ["    " + x for x in target_lines] + ["}"] +
                 [self.cv("fallthrough", a)])
 
+    @staticmethod
+    def on_bus(i: Insn):
+        """The instruction reads or writes guest memory or SR/GBR/VBR (count_steps: a point stands before it). A
+        pc-relative constant (mov.l/mov.w @(disp,pc), mova) is read from the code, not the bus, as the interpreter does."""
+        o = i.op
+        if o.startswith("mov.") and (o.endswith("_ld") or o.endswith("_st")):
+            return True
+        return o in ("tas.b", "mac.w", "mac.l", "and.b@gbr", "or.b@gbr", "xor.b@gbr", "tst.b@gbr", "lds.l", "ldc.l",
+                     "sts.l", "stc.l", "ldc")
+
+    @staticmethod
+    def steps(k, s=0):
+        return f"tc_steps({k}, {s});"
+
     def label(self, a):
         self.labels_used.add(a)
         return f"L_{a:08x}"
@@ -695,6 +808,10 @@ class FunctionTranslator:
         cal = self.sig.callees
         a = self.cur
         mark = f" /*@ret {a + 4:08x}*/" if self.call_sites and not tail and not halt else ""  # bsr/bsrf/jsr: PR = a + 4
+        if mark and target_expr.startswith("0x"):
+            pop = stack_pop(self.img, int(target_expr[:-1], 16)) if self.img.has(int(target_expr[:-1], 16), 2) else None
+            if pop and pop > 0:
+                mark += f" /*@pop {pop}*/"  # the callee takes `pop` bytes of this frame's stack off (stack_pop)
         if self.call_helper and not (cal is not None and target_expr.startswith("0x")
                                      and int(target_expr[:-1], 16) in cal):
             self.use("r1", "r2", "r3", "r4", "r5", "r6", "r7", "r15")
@@ -800,7 +917,10 @@ class FunctionTranslator:
             elif mode == "@-_st":
                 cu(m, n)
                 k = None if c(n) is None else (c(n) - s) & U32
-                if i.n == i.m:  # Ghidra (and the judge): decrement first, then store the decremented value
+                if i.n == i.m and self.hw_push:  # the CPU: the value before the decrement (see hw_push)
+                    L.append(self.mem_st(s, f"{n} - {s}u", n, k))
+                    L.append(f"{n} -= {s}u;")
+                elif i.n == i.m:  # Ghidra (and the judge): decrement first, then store the decremented value
                     L.append(f"{n} -= {s}u;")
                     L.append(self.mem_st(s, n, n, k))
                 else:
@@ -1065,6 +1185,12 @@ class FunctionTranslator:
         sw = writes(slot) if slot else set()
         if slot:
             slot_lines = self.emit_insn(slot, consts)
+            if self.count_steps:   # the branch counted (and checked) before its slot runs, the slot unchecked (count_steps)
+                p = self.step_pend
+                if self.on_bus(slot):
+                    slot_lines = [self.steps(p + 1)] + slot_lines + [self.steps(1, 1)]
+                else:
+                    slot_lines = slot_lines + [self.steps(p + 2, p + 2)]
         if o in ("bt", "bf"):
             self.use("t")
             cond = "t" if o == "bt" else "!t"
@@ -1177,7 +1303,11 @@ class FunctionTranslator:
         falls = self.entry  # the code starts at the entry, which need not be the lowest address
         consts = {}
         prev = None
+        pend = 0    # count_steps: instructions run since the last count point, on the way control falls
         for a in sorted(self.primary):
+            if pend and (falls != a or a in self.leaders):
+                items.append(("line", self.steps(pend)))     # before the fall-through's goto or the label
+                pend = 0
             if falls is not None and falls != a:
                 items += self.fall_stmt(prev, falls)
                 if prev is not None:
@@ -1193,6 +1323,16 @@ class FunctionTranslator:
             i = self.insns[a]
             self.cur = a
             cm = f"/* {a:08x}  {disasm(i)} */" if self.comments else None
+            pre = []
+            if self.count_steps:
+                if i.op in ("bt", "bf"):
+                    pre, pend = [self.steps(pend + 1)], 0
+                elif i.op in ("bt/s", "bf/s", "bra", "rts", "bsr", "bsrf", "jsr", "braf", "jmp"):
+                    self.step_pend, pend = pend, 0     # emit_branch puts the points around the delay slot
+                elif self.on_bus(i):
+                    pre, pend = ([self.steps(pend)] if pend else []), 1
+                else:
+                    pend += 1
             if i.op in ("bt", "bf", "bt/s", "bf/s", "bra", "rts", "bsr", "bsrf", "jsr", "braf", "jmp"):
                 slot = self.insns.get(a + 2) if i.delayed else None
                 if cm and slot:
@@ -1212,11 +1352,14 @@ class FunctionTranslator:
                 falls = a + 2
             if cm:
                 items.append(("line", cm))
+            items += [("line", x) for x in pre]     # count_steps: outside the node, so simplify keeps the node's own lines
             self.span[a] = [len(items), 0]
             items += [("line", x) for x in lines]
             self.span[a][1] = len(items)
             prev = a
         if falls is not None and prev in self.fall_out:
+            if pend:
+                items.append(("line", self.steps(pend)))
             items += self.fall_stmt(prev, falls)
             self.span[prev][1] = len(items)
             falls = None
@@ -1495,7 +1638,7 @@ def translate_function(image, entry, sig, facts=None, body=None, entries=None, c
     return fit(make, comments)
 
 
-SITE_MARK = re.compile(r"\s*/\*@ret [0-9a-f]{8}\*/")
+SITE_MARK = re.compile(r"\s*/\*@(?:ret [0-9a-f]{8}|pop \d+)\*/")
 
 
 def size(src):

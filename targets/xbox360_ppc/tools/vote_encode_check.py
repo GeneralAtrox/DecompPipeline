@@ -10,7 +10,7 @@
   literal_anchor(): instruction words written as literals with their assembly in a comment in this repo's tests
     (`0x7CA32014,   # addc r5,r3,r4`), encoded from the comment.
 
-Nearest existing: translator/tests/test_decode.py - checks decode.py against hand-worked words; nothing checked an
+Nearest existing: decode.py - checked against hand-worked words; nothing checked an
 encoder, since none existed.
 """
 import json

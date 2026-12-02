@@ -11,6 +11,7 @@ it: a tail entry that current functions call by its own address is a name, not a
 """
 import datetime
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -46,12 +47,35 @@ def functions(ws):
     return {f["addr"] for f in cat["functions"]}
 
 
+_MIRRORS = {}  # {project.json path: (its size and time, target.json path, its size and time, answer)}
+
+
+def _stamp(p):
+    try:
+        st = os.stat(p)
+    except OSError:
+        return None
+    return st.st_size, st.st_mtime_ns
+
+
 def mirrors(ws):
     """target.json "address_mirrors" ({top byte: canonical top byte}, e.g. a RAM mirror): an address another form of
-    which is a function names that function."""
+    which is a function names that function. Kept while project.json and target.json keep their size and time
+    (readable_check.data_functions asks once per file: 2,720 reads of both, 1.3 s of a 6 s gen_port.py under the
+    profiler). DP_MIRRORS_MEMO=0 reads both every call."""
+    p = pathlib.Path(ws) / "project.json"
+    memo = os.environ.get("DP_MIRRORS_MEMO", "1") == "1"
+    row = _MIRRORS.get(str(p)) if memo else None
+    if row and row[0] == _stamp(p) and row[2] == _stamp(row[1]):
+        return dict(row[3])
+    pst = _stamp(p)
     target = (_read(ws, "project.json", {}) or {}).get("target")
     t = pathlib.Path(__file__).resolve().parents[1] / "targets" / str(target) / "target.json"
-    return (json.loads(t.read_text(encoding="utf-8")).get("address_mirrors") or {}) if target and t.exists() else {}
+    tst = _stamp(t)
+    got = (json.loads(t.read_text(encoding="utf-8")).get("address_mirrors") or {}) if target and t.exists() else {}
+    if memo:
+        _MIRRORS[str(p)] = (pst, t, tst, dict(got))
+    return got
 
 
 def canonical(addr, mirror):

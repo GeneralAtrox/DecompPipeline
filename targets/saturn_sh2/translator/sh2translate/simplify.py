@@ -390,6 +390,13 @@ class Simplifier:
             if not changed:
                 return changed_any
 
+    def across_point(self, j, k, e):
+        """e reads guest memory and a count point (count_steps: `tc_steps(...)`) stands between nodes j and k: moving e
+        to k would move its bus access past the point, where the interpreter's spin comes after it."""
+        if not re.search(r"\b(?:rd\w*|sx8|sx16)\s*\(", e):
+            return False
+        return any("tc_steps(" in x for _, x in self.items[self.ft.span[j][1]:self.ft.span[k][0]])
+
     def fold_flag(self, j, k, live_out):
         """Node j sets T alone (`t = E;`) and node k (bt/bf, no delay slot) branches on it with one line: the
         branch tests E itself, when T is dead after k."""
@@ -402,7 +409,7 @@ class Simplifier:
         if not mj or not mb or mj.group(1) != "t" or (self.node_writes(j) & VARSET) != {"t"}:
             return False
         e = mj.group(2)
-        if re.search(r"\b(?:tx_call|tc_\w+|sh4_\w+|CV)\s*\(|@", e) or len(e) > 100:
+        if re.search(r"\b(?:tx_call|tc_\w+|sh4_\w+|CV)\s*\(|@", e) or len(e) > 100 or self.across_point(j, k, e):
             return False
         if not re.search(r"\b(?!(?:[us](?:8|16|32)|0x[0-9a-f]+u?|\d+u?)\b)[A-Za-z_]\w*", e):
             return False    # a constant test stays on t: a constant if/while condition is warning C4127
@@ -441,6 +448,8 @@ class Simplifier:
                     continue
                 x, e = mj.groups()
                 if re.search(r"\b(?:tx_call|tc_\w+|sh4_\w+|CV)\s*\(|@", e) or "{" in lk[0] or ";" in lk[0][:-1]:
+                    continue
+                if self.across_point(j, k, e):
                     continue
                 if (self.node_writes(j) & VARSET) != {x}:
                     continue

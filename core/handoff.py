@@ -114,18 +114,6 @@ def park_readable(box, _task, addr):
     return f"handoff: no agent program set; readable job folder {box} (readable hand-in not wired yet)"
 
 
-def park_refine(cfg, reg, addr, meta, prev_work, previous, kept, log):
-    """core/refine.refine with no agent program: the readable sandbox as a job folder; the row ends with its note
-    (a redo keeps its old verdict). Returns refine's outcome word."""
-    from . import refine
-    note = park_readable(*refine.build_sandbox(cfg, reg, addr, meta, prev_work, previous), addr)
-    log(note)
-    if kept:
-        return refine.redo_not_passed(addr, kept, "handoff", note)
-    refine.update(addr, status="failed", finished=refine.now(), note=note)
-    return "failed"
-
-
 def import_text(imported):
     """The PASS detail's source words for import/ADDR.c (core/job.investigate)."""
     note = imported.with_suffix(".note")

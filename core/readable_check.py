@@ -426,7 +426,7 @@ def callee_storage(harness, callee, more=()):
 _STARTS = {}
 
 
-def data_functions(reg, addr, meta):
+def data_functions(reg, addr, meta, keep=None):
     """Functions the matched raw C uses as data (a function pointer it stores, passes or calls through), other than its
     callees: readable C names them, so game.h declares them (their prototype: the registry's or their harness's)."""
     f = paths.MATCHED / f"{addr}.c"
@@ -437,9 +437,9 @@ def data_functions(reg, addr, meta):
         cat = paths.read_json(paths.CATALOG)
         _STARTS[key] = {e["addr"] for e in (cat["functions"] if isinstance(cat, dict) else cat)}
     from . import raw_consts, retire
-    found = raw_consts.words(f.read_text(encoding="utf-8", errors="replace"), retire.mirrors(paths.ROOT))
-    return sorted(a for a in (found & _STARTS[key]) - {c["addr"] for c in meta["callees"]} - {addr}
-                  if a in reg.functions or (paths.HARNESS / a / "meta.json").exists())
+    m, st = retire.mirrors(paths.ROOT), _STARTS[key]  # keep: src_keep.RawKeep (DP_GEN_RAWDECL_KEEP)
+    found = keep.words(addr, f, st, m) if keep else raw_consts.words(f.read_text(encoding="utf-8", errors="replace"), m) & st
+    return sorted(a for a in found - {c["addr"] for c in meta["callees"]} - {addr} if a in reg.functions or (paths.HARNESS / a / "meta.json").exists())
 
 
 def check_readable(cfg, addr, src_file, build_dir, sets=("dev", "hidden"), reg=None, harness_dir=None,

@@ -1,6 +1,10 @@
 /* Test runner: executes the decompiled function on every vector and prints its observable effects.
  *
- * usage: runner <image> <code_ranges> <fsca_table> <vectors.txt> <dev|hidden|all> <out.txt>
+ * usage: runner <image> <code_ranges> <fsca_table> <vectors.txt> <dev|hidden|all> <out.txt> [<image2> <out2.txt>]
+ *
+ * With image2 and out2 (core/onestart.py, DP_RUNNER_ONESTART: the junk-RAM pass in the normal pass's start), after the
+ * first pass the runner writes "TCRT PASS 1 DONE" to stdout and reads a line from stdin: "go" runs the same vectors
+ * again from image2 into out2, as a second start would (tcrt_reimage), and anything else ends the run there.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -60,16 +64,19 @@ static FILE *open_file(const char *path, const char *mode)
 
 int main(int argc, char **argv)
 {
-    if (argc != 7) {
-        fprintf(stderr, "usage: runner image code_ranges fsca vectors set out\n");
+    if (argc != 7 && argc != 9) {
+        fprintf(stderr, "usage: runner image code_ranges fsca vectors set out [image2 out2]\n");
         return 2;
     }
     if (!tcrt_init(argv[1], argv[2], argv[3])) {
         fprintf(stderr, "runner: runtime init failed\n");
         return 2;
     }
+    static int pass; /* 1: image2's pass (argc 9) */
+    static char go[16];
+again:;
     FILE *in = open_file(argv[4], "r");
-    FILE *out = open_file(argv[6], "w");
+    FILE *out = open_file(argv[pass ? 8 : 6], "w");
     if (!in || !out) {
         fprintf(stderr, "runner: cannot open vectors or output\n");
         return 2;
@@ -230,5 +237,21 @@ int main(int argc, char **argv)
     }
     fclose(in);
     fclose(out);
-    return 0;
+    int rc = tcrt_done(); /* 0, or the reset check's code (tc_reset.h) */
+    if (argc == 7 || pass) return rc;
+    printf("TCRT PASS 1 DONE\n"); /* core/onestart: image2's pass waits for "go"; its time limit starts there */
+    fflush(stdout);
+    if (!fgets(go, sizeof go, stdin) || strncmp(go, "go", 2) != 0) return rc;
+    if (!tcrt_reimage(argv[7])) {
+        fprintf(stderr, "runner: runtime init failed\n");
+        return 2;
+    }
+    pass = 1; /* what a fresh start's main has: its statics zero, its locals as declared (again) */
+    memset(rflag, 0, sizeof rflag);
+    memset(fh, 0, sizeof fh);
+    memset(low, 0, sizeof low);
+    memset(gs, 0, sizeof gs);
+    memset(fq, 0, sizeof fq);
+    has_fh = has_gs = has_fq = 0;
+    goto again;
 }

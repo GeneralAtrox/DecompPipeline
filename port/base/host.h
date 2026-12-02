@@ -34,6 +34,8 @@ void gfx_lock_report(double secs);  /* present.c's 5 s lines: the game's thread'
 void gfx_batch(int on);             /* 1: a picture's device work under one take (the game's thread); 0: its end, then a pump asked for */
 int gfx_batch_pump_later(void);     /* gfx_pump inside a batch: 1, and it runs at the batch's end */
 void *host_window_hwnd(void);
+void host_app_identity(const char *name); /* host_app_name.cpp: before the window, the game's name for the taskbar */
+void host_audio_name(const char *name);   /* host_app_name.cpp: the audio session's name, for the volume mixer */
 void host_window_frame(void);                                /* a frame was presented (the frame-rate counter) */
 void host_window_title_extra(const char *extra);             /* the title bar's " - extra" (a game's screen, the level editor); any thread */
 const char *host_window_state(void); /* "full screen", "focused", "not focused", "covered" or "minimized" (for the log) */
@@ -133,9 +135,11 @@ void host_text_sync(void *sdl_window);      /* SDL's text input started or stopp
 /* input_kbm.c, input_kbm_mouse.c: the layout's keys while the game's text field is open; the mouse given to the game */
 void input_kbm_text_mode(int on);           /* on: the layout's keys press nothing */
 int input_kbm_game_mouse(PgNativeMouse *out); /* each pad read: taken, the moves cleared; 1 in PG_MOUSE_POINTER or LOOK */
+int input_kbm_game_mouse_on(void);          /* PG_MOUSE_POINTER: the game's pointer is the system's (host_mouse.cpp) */
 int input_kbm_game_look(void);              /* PG_MOUSE_LOOK and captured: the window keeps the pointer */
 int input_kbm_game_captured(void);
-void input_kbm_game_release(void);          /* Alt held, a menu, the focus lost: the player has the mouse */
+void input_kbm_game_release(void);          /* a menu, the focus lost (and Alt held in LOOK): the player has the mouse */
+void input_kbm_game_alt(int held);          /* the window's Alt, at each poll: held lets the look's mouse go (LOOK only) */
 
 /* scene_dump.c: "Copy agent prompt" (the menu bar's icon, Help menu, F9) after the next presented frame */
 void scene_dump_request(void);
@@ -145,6 +149,7 @@ void scene_dump_request(void);
 int port_menu_pick_option(const char *arg, const char *value);
 void port_menu_pick_poll(u32 frame);
 int port_menu_drain(int *tag, int *index);  /* input.c, each pad read: the next pick of a tagged entry (host_menu_extra.cpp) */
+void port_menu_post(int tag, int index);    /* queues a pick for the next pad read (game_options.c: an AT_ONCE option's) */
 
 #ifdef __cplusplus
 }

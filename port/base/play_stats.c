@@ -1,5 +1,5 @@
 /* The play session's summary and verdict: see play_stats.h. Four histograms of 10 us buckets (tick, draw, shown frame,
- * make), the worst of each, the first and last shown frame's time and the missed 144 slots; the percentile is read from the
+ * make), the worst of each, the first and last shown frame's time and the missed slots of 60 and of 144; the percentile is read from the
  * histogram, so a session of any length costs the same few kilobytes. The clock is the QueryPerformanceCounter, not
  * prof_now(): that one can be the thread's cycle count (--prof-clock cycles), and this must be wall time. */
 #include <stdio.h>
@@ -21,7 +21,7 @@ static struct {
 } g_s[SERIES];
 static u64 g_freq, g_frames, g_first, g_last, g_wait_end, g_draw_start, g_draw_acc, g_xdraw_acc;
 static u64 g_idle, g_idle_start; /* clock ticks of sleep inside the current tick (play_stats_idle), and the one going on */
-static u64 g_late, g_late_loading, g_shown_loading, g_disc_start, g_disc_bytes;
+static u64 g_late, g_late60, g_late_loading, g_shown_loading, g_disc_start, g_disc_bytes;
 static u64 g_repeat; /* the frame-rate cap's slots (144 uncapped) that showed no new frame, loading screens left out */
 static volatile LONG g_tick_pending;    /* the last tick's work in us + 1, until a shown frame takes it; 0 none */
 static volatile LONG g_tick_id;         /* that tick's number (perf.h), for --play-frames */
@@ -198,6 +198,24 @@ void play_stats_disc_slow(u32 bytes)
     if (g_disc_bytes >= PS_LOADING_BYTES) InterlockedExchange64(&g_loading_until, (LONG64)(t + g_freq / 2u));
 }
 
+static volatile LONG64 g_load_until; /* play_stats_loading's mark: as g_loading_until, in every run */
+
+void play_stats_load_mark(u32 bytes)
+{
+    static u64 hz, start, got;
+    u64 t = now();
+    if (!hz) {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        hz = (u64)f.QuadPart;
+    }
+    if (t - start > hz / 2u) start = t, got = 0;
+    got += bytes;
+    if (got >= PS_LOADING_BYTES) InterlockedExchange64(&g_load_until, (LONG64)(t + hz / 2u));
+}
+
+int play_stats_loading(void) { return (u64)InterlockedCompareExchange64(&g_load_until, 0, 0) >= now(); }
+
 void play_stats_shown_slow(void)
 {
     u64 t, gap = 0, slots, make;
@@ -213,8 +231,10 @@ void play_stats_shown_slow(void)
     if (g_frames) {
         gap = us_of(t - g_last);
         add(FRAME, gap);
-        slots = (gap * 144u + 500000u) / 1000000u; /* the 144 slots the gap spans, to the nearest: one is on time */
+        slots = (gap * PS_AIM_FPS + 500000u) / 1000000u; /* the 144 slots the gap spans, to the nearest: one is on time */
         if (slots > 1u) *(loading ? &g_late_loading : &g_late) += slots - 1u;
+        u64 slots60 = (gap * PS_BAR_FPS + 500000u) / 1000000u; /* the bar's: slots of 60 */
+        if (slots60 > 1u && !loading) g_late60 += slots60 - 1u;
         u64 cap = extra_fps() ? extra_fps() : 144u, at_cap = (gap * cap + 500000u) / 1000000u;
         if (at_cap > 1u && !loading) g_repeat += at_cap - 1u;
         if (slots > 1u && !loading) { /* which gaps the late slots come from, and whether the tick's work took half of it */
@@ -265,7 +285,7 @@ void play_stats_restart(void)
     memset(g_s, 0, sizeof g_s);
     g_frames = g_first = g_last = g_wait_end = g_draw_acc = g_xdraw_acc = g_idle = g_idle_start = 0;
     g_draw_start = g_depth ? now() : 0; /* a draw open across the restart counts from here, not from 0 (a 3008 s "make") */
-    g_late = g_late_loading = g_shown_loading = g_repeat = 0;
+    g_late = g_late60 = g_late_loading = g_shown_loading = g_repeat = 0;
     memset(g_by_gaps, 0, sizeof g_by_gaps), memset(g_by_late, 0, sizeof g_by_late), memset(g_by_tick, 0, sizeof g_by_tick);
     memset(g_paths, 0, sizeof g_paths);
     InterlockedExchange(&g_tick_pending, 0);
@@ -302,10 +322,15 @@ void play_stats_report(void)
     port_log("%s\n", line);
     make99 = play_stats_percentile(g_s[MAKE].hist, total(g_s[MAKE].hist), 0.99);
     if (!GetComputerNameA(host, &hn) || !host[0]) strcpy_s(host, sizeof host, "unknown"); /* only the user's laptop's counts */
-    port_log("play verdict: %s make_ms p99 %.2f (bar %.2f) late %llu of %llu shown (%.2f per 1000, bar 1) loading %llu shown "
-             "%llu late machine %s\n", !judged ? "none" : make99 <= PS_MAKE_BAR_MS + 1e-9 && g_late * 1000u <= judged ? "pass" : "fail",
-             make99, PS_MAKE_BAR_MS, g_late, judged, judged ? (double)g_late * 1000.0 / (double)judged : 0.0,
-             g_shown_loading, g_late_loading, host);
+    /* the bar (60 fps) decides pass or fail; the 144 aim follows as met or not met (docs/RUNTIME_TARGET.md, 2026-11-24) */
+    int bar = make99 <= PS_MAKE_BAR_MS + 1e-9 && g_late60 * 1000u <= judged;
+    int aim = judged && make99 <= PS_AIM_MAKE_MS + 1e-9 && g_late * 1000u <= judged;
+    port_log("play verdict: %s at %u fps make_ms p99 %.2f (bar %.2f) late %llu of %llu shown (%.2f per 1000 of %u slots, bar 1); "
+             "%u aim %s: make_ms p99 (aim %.2f) late %llu (%.2f per 1000 of %u slots, aim 1); loading %llu shown %llu late "
+             "machine %s\n", !judged ? "none" : bar ? "pass" : "fail", PS_BAR_FPS, make99, PS_MAKE_BAR_MS, g_late60, judged,
+             judged ? (double)g_late60 * 1000.0 / (double)judged : 0.0, PS_BAR_FPS, PS_AIM_FPS, aim ? "met" : "not met",
+             PS_AIM_MAKE_MS, g_late, judged ? (double)g_late * 1000.0 / (double)judged : 0.0, PS_AIM_FPS, g_shown_loading,
+             g_late_loading, host);
     /* at any cap, not only 144: a slot of the cap with no new frame is a repeated one (the user, 2026-11-09: "It should
      * be compatible at any fps") */
     port_log("play smoothness: cap %u, %llu repeated slot(s) in %llu shown (%.2f per 1000, bar 1)\n", extra_fps(), g_repeat,

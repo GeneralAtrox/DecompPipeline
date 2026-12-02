@@ -1487,6 +1487,8 @@ def translate_function(dol, entry, sig, facts, body, comments=False, structured=
     params = {n for n, _, _, _ in sig.params} | ({"sp0", "tcr12", "tcr13"} | {f"tcnv{k}" for k in range(18)} if facts.port else set())
     if land:
         params |= {LAND, SP}
+    if not facts.port and not getattr(facts, "exit_seed", False) and not getattr(facts, "exit_state", False):
+        from .exit_form import vec_out; vec_out(blocks)  # noqa: E702  the judge compares the caller-visible vector registers
     ft.read_first = uncarried(blocks, params)   # before vector_abi: what a scan counts as carried
     if facts.port:   # the vector file through tc_vr, the rest a caller hands on through tc_gr / tc_fr
         ft.read_first += hand_over(blocks, ft.read_first, getattr(facts, "read_first_map", {}), params)

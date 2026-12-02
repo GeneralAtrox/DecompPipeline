@@ -9,6 +9,12 @@
  * thread takes only the newest of 3 slots). A console may make an image's texture ahead, on any thread (D3D11 devices are
  * free-threaded), with cpu_present_prepare: the frame that first shows it then only draws it.
  *
+ * A texture let go (cpu_present_unprepare) on another thread while frames are shown by a thread of their own is not
+ * released there: it waits in a queue, and the showing thread releases a few each frame inside its device lock
+ * (pov_drain). Released on the console's thread, each release waited in the driver for the showing thread: about 4 ms
+ * each on the user's NVIDIA laptop, and leaving Dragon Force's title let go of about 255 at once, a stop of 0.9-1.75 s
+ * with the sound run dry (2026-11-22, the user's U122: "a small delay when i go into Options").
+ *
  * Nearest existing: present_cpu.c's own frame draw (one texture over the screen, point-sampled): an overlay needs its
  * own textures, blending and a linear sampler, so it is kept here and present_cpu.c calls it. */
 #include <string.h>
@@ -87,9 +93,44 @@ void cpu_present_prepare(PresentImage *im)
     if (g_ps && g_gfx.dev && !im->srv && im->w && im->h) im->srv = make_srv(im);
 }
 
+/* textures waiting for the showing thread to release them (g_gone_h..g_gone_t); full, the caller releases its own */
+enum { GONE = 8192 };
+static ID3D11ShaderResourceView *g_gone[GONE];
+static u32 g_gone_h, g_gone_t, g_gone_logged;
+static SRWLOCK g_gone_lock = SRWLOCK_INIT;
+
 void cpu_present_unprepare(PresentImage *im)
 {
-    if (im->srv) ID3D11ShaderResourceView_Release((ID3D11ShaderResourceView *)im->srv), im->srv = NULL;
+    ID3D11ShaderResourceView *v = (ID3D11ShaderResourceView *)im->srv;
+    int queued = 0;
+    if (!v) return;
+    im->srv = NULL;
+    if (cpu_present_threaded() && !gfx_on_present_thread()) {
+        AcquireSRWLockExclusive(&g_gone_lock);
+        if (g_gone_t - g_gone_h < GONE) g_gone[g_gone_t++ % GONE] = v, queued = 1;
+        ReleaseSRWLockExclusive(&g_gone_lock);
+    }
+    if (!queued) ID3D11ShaderResourceView_Release(v);
+}
+
+/* The showing thread, in its device lock after a frame is shown: up to `most` let-go textures released. A drain that
+ * took 2 ms or more is logged (the first 8). */
+void pov_drain(unsigned most)
+{
+    ID3D11ShaderResourceView *v[64];
+    unsigned n = 0;
+    LARGE_INTEGER a, b, f;
+    if (*(volatile u32 *)&g_gone_t == *(volatile u32 *)&g_gone_h) return; /* (a stale look is harmless: the next frame drains it) */
+    if (most > 64u) most = 64u;
+    AcquireSRWLockExclusive(&g_gone_lock);
+    while (n < most && g_gone_h != g_gone_t) v[n++] = g_gone[g_gone_h++ % GONE];
+    ReleaseSRWLockExclusive(&g_gone_lock);
+    QueryPerformanceCounter(&a);
+    for (unsigned i = 0; i < n; i++) ID3D11ShaderResourceView_Release(v[i]);
+    QueryPerformanceCounter(&b), QueryPerformanceFrequency(&f);
+    if ((b.QuadPart - a.QuadPart) * 500 >= f.QuadPart && g_gone_logged < 8u)
+        g_gone_logged++, port_log("video: %u let-go overlay textures released by the showing thread took %.1f ms\n", n,
+                                  (double)(b.QuadPart - a.QuadPart) * 1000.0 / (double)f.QuadPart);
 }
 
 /* the image's texture: made ahead (cpu_present_prepare), else kept by id, made the first time (the oldest entry goes

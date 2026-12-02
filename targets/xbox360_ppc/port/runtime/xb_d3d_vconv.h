@@ -202,13 +202,13 @@ static void vconv_planned(const VxPlan *q, unsigned n, unsigned nat, u32 p, u32 
             if (!s_vu.ix || !s_vu.uv || !s_vu.map) xb_stop("d3d_draw", "no memory for a draw's distinct vertices", n);
             nu = xb_vconv_unique(s_vindex, n, s_lazy.vlo, span, s_vu.map, s_vu.uv, s_vu.ix);
             if (nu < n) {
-                xb_vconv_run(el, nat, nu, s_vu.uv, v, s_vx_half, (const float (*)[256])s_vx_byte, vc_slow);
+                vkeep_run(el, nat, nu, s_vu.uv, v, s_vx_half, (const float (*)[256])s_vx_byte, vc_slow);
                 s_vu.nu = nu, s_vu.at = s_vu.ix;
                 return;
             }
         }
     }
-    xb_vconv_run(el, nat, n, s_vindex, v, s_vx_half, (const float (*)[256])s_vx_byte, vc_slow);
+    vkeep_run(el, nat, n, s_vindex, v, s_vx_half, (const float (*)[256])s_vx_byte, vc_slow);
 }
 
 static int vtx_convert_fast(unsigned n, unsigned nat, u32 p, u32 stride, float *v)
@@ -315,7 +315,7 @@ static unsigned long long vcache_key_fast(const XbDecl *d, unsigned n, unsigned 
     unsigned long long h = 0xcbf29ce484222325ull, ix;
     unsigned k, i, have_span = 0, have_ix = 0, rows = 0;
     u32 lo = ~0u, hi = 0;
-    s_vr_key = 0;
+    s_vr_key = 0, t_vk_pal = t_vk_s = 0;   /* XB_VTX_KEEP: the palettes' bytes and S (xb_d3d_vkeep.h) */
     if (!n || (unsigned long long)n * stride > 0x4000000u || !guest_readable(p, n * stride)) return 0;
     h = vc_mix(vc_mix(vc_mix(h, s_lazy.hash ? s_lazy.hash : vc_bytes(p, n * stride)), (unsigned long long)n << 32 | nat), (unsigned long long)stride << 32 | s_vs_container);
     h = vc_mix(h, d == &s_from_fetch);
@@ -340,7 +340,7 @@ static unsigned long long vcache_key_fast(const XbDecl *d, unsigned n, unsigned 
                 continue;
             }
             if (!reach || (unsigned long long)reach * sz > 0x1000000u || !guest_readable(at, reach * sz + 16u)) return 0;
-            h = vc_mix(vc_mix(h, (unsigned long long)reach << 32 | sz), vc_bytes(at, reach * sz + 16u));
+            h = vk_pal(h, (unsigned long long)reach << 32 | sz, vc_bytes(at, reach * sz + 16u));   /* XB_VTX_KEEP: a palette's bytes go after S */
             continue;
         }
         if (!have_span) {   /* the draw's lowest and highest vertex number, once */
@@ -367,7 +367,7 @@ static unsigned long long vcache_key_fast(const XbDecl *d, unsigned n, unsigned 
         }
     }
     if (rows) s_vr_key = h | 1u;
-    return h | 1u;
+    return vk_end(h);   /* h | 1, or with XB_VTX_KEEP S and then the palettes' bytes */
 }
 
 /* XB_VTX_REUSE: the palette rows a draw read. A draw with an indexed fetch is keyed by vcache_key_fast without the palette (K: the vertex bytes, layout,

@@ -1,0 +1,16 @@
+Raw C benchmark SJOYCEVirtex24-20261128-225916-s6: 60 functions, 6 slots, 8 jobs, kill 300 s
+functions/min 7.44 (prepare 416 s + judge 69 s; set-up 1 s and runner replays not counted)
+prepare: hit limit 4, prepared 56; slot busy share 0.51 1.00 0.96 0.97 0.59 0.99; CPU 70.4% / judge 71.1%
+prepare phases (s, sum): jvm 37, startup 29, open 136, project 46, program 90, script 679, exit 0, post 7, total 2088
+script by pass (s): vectors 1243, set-up (decompile, prototypes, callees) 368, reach 77, outside TcPrepare.run (script load) 42, bound 28, write harness 1, fpu 0
+script by kind (s): emulation 937, script code 671, decompile 101, emulator access 44, emulator construction 4, write files 1, emulator dispose 0, block model 0
+oracle: 21994 runs, 6465749 steps
+judge per function (median s): translate_s 0.742, compile_s 0.627, runner_s 5.992, rest_s 0.345, judge_s 6.995
+runner (median s over 12): new_exe_start 0.025, start 0.0146, init 0.0379, resets 0.4315, parse 0.0109, function 0.014, whole 0.5098, vectors 96.0
+bytes: harness 56.4 MB, judge scratch 61.3 MB, Ghidra copies 522 MB (set-up)
+guards: harness vs project {'compared': 56, 'stamp_equal': 56, 'vectors.txt': 56, 'expected.txt': 56, 'oracle_summary.json': 56, 'meta.json': 56, 'differ': []}; files changed outside the run folder: 0
+  slowest 8c22755a: hit limit 300.609 s; vectors 268, set-up (decompile, prototypes, callees) 1, outside TcPrepare.run (script load) 1
+  slowest 8c2568a8: hit limit 300.532 s; vectors 268, set-up (decompile, prototypes, callees) 2, outside TcPrepare.run (script load) 1
+  slowest 8c220a3c: hit limit 300.531 s; vectors 208, reach 60, set-up (decompile, prototypes, callees) 1, outside TcPrepare.run (script load) 1
+  slowest 8c258718: hit limit 300.438 s; vectors 269, set-up (decompile, prototypes, callees) 1, outside TcPrepare.run (script load) 1, write harness 0
+  slowest 8c26f53c: prepared 127.204 s; vectors 126, outside TcPrepare.run (script load) 1, set-up (decompile, prototypes, callees) 0, write harness 0

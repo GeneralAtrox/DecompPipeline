@@ -19,7 +19,7 @@
 //            and the game's own options, Dragon Force's Quick dialogue)
 //   Online:  a console with online play (host_online.cpp): play alone, host, join; while a match is on, the entries that
 //            would change the game for both players are greyed and refused (Pause when unfocused, Auto-load, Resume)
-//   The Phangrade title bar (host_bar.cpp, the default) draws this menu; menu-bar=native shows the native one again.
+//   The Phangrade title bar (host_bar.cpp, the only title bar) draws this menu.
 //   Help:    copy agent prompt (F9; the bar's copy icon is the same command: host_copy_button.cpp)
 #include <cctype>
 #include <cstring>
@@ -43,7 +43,6 @@ enum : UINT {
     // 110..114, 700..763: Display > Resolution (host_resolution.cpp)
     kFpsCounter = 120,
     kVsync,
-    kSlimBar = 125, // Display > Phangrade title bar: host_bar.cpp marks and applies it (kMenuSlimBar)
     kAspect = 170, // kAspect + N: kAspects[N]
     kBind = 4000,  // kBind + 32 * action + source: Input > Controls
     // 7960..10047: Input > Keyboard and mouse (host_menu_kbm.cpp)
@@ -134,7 +133,6 @@ HMENU display_menu()
     AppendMenuW(m, MF_POPUP | (port_console.flags & PORT_CONSOLE_FPSCAP ? 0u : MF_GRAYED), reinterpret_cast<UINT_PTR>(cap),
                 L"Frame &rate");
     AppendMenuW(m, MF_STRING, kFpsCounter, L"Frame-rate &counter");
-    AppendMenuW(m, MF_STRING, kSlimBar, L"&Phangrade title bar"); // host_bar.cpp; off: the Windows title and menu bar
     append_extras(m, "Display");
     return m;
 }

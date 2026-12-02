@@ -117,7 +117,8 @@ def run_check(cfg, addr, work_file, sets=("dev", "hidden"), build_dir=None, harn
     which = sets[0] if len(sets) == 1 else "all"
     cmd = [str(build_dir / "runner.exe"), str(cfg["binary_path"]), str(paths.CODE_RANGES),
            str(harness / "vectors.txt"), which, str(out)]
-    rc, log, reason = core_check.run_runner(cmd, cfg["check_timeout_s"], out, core_check.output_cap(harness))
+    rc, log, reason = core_check.run_runner(cmd, cfg["check_timeout_s"], out, core_check.output_cap(harness),
+                                            env=paths.runner_env(cfg))  # the reset by list (tc_reset.h)
     if reason:
         result["run_error"] = f"runner {reason} (an infinite loop in your code?)"
     elif rc != 0:

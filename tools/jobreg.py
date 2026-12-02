@@ -1,4 +1,4 @@
-"""Job registry: every heavy job (a Ghidra prepare run, a rejudge, a mutation audit, the full test suite, a re-check, a
+"""Job registry: every heavy job (a Ghidra prepare run, a rejudge, a mutation audit, a re-check, a
 wave, a regress gate) goes through one wrapper that refuses the redundant ones (CLAUDE.md "No redundant work").
 
 Nearest existing: core/verdict_memo.py - it keys one function's judge PASS within a wave; nothing keys a whole job.
@@ -64,6 +64,8 @@ import time
 
 TOOL = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(TOOL))
+sys.path.insert(0, str(TOOL / "tools"))  # ws_fingerprint, also under py -I
+from ws_fingerprint import file_digest as _file_digest, ws_fingerprint as _ws_fingerprint  # noqa: E402
 
 DIR_ENV = "DP_JOBS_DIR"
 DEFAULTS = {"dir": "", "hook_mode": "warn", "hook_exempt": [r"recheck_driver\.py", r"saturn_driver\.sh"]}
@@ -98,26 +100,6 @@ def _few(args):
     return not named or len(named) > 3
 
 
-def _pytest_full(args):
-    """A pytest run with no test file, node or -k named, or the whole of tests/test_tooling.py: the whole suite."""
-    skip_next = {"-p", "-k", "-m", "-o", "-c", "--deselect", "--rootdir", "--basetemp", "--maxfail", "-n", "--tb",
-                 "--timeout", "--ignore", "-W", "--durations", "--junitxml", "--log-file"}
-    i, named, tooling = 0, False, False
-    while i < len(args):
-        a = args[i]
-        if a == "-k" or a.startswith("-k="):
-            return False
-        if a in skip_next:
-            i += 2
-            continue
-        if "::" in a:
-            return False
-        if not a.startswith("-") and (re.search(r"(^|[/\\])test_|\.py$", a) or "$" in a):
-            named = True  # a test file, or a shell variable naming some (unknown: not the suite)
-            tooling = tooling or bool(re.search(r"(^|[/\\])test_tooling(\.py)?$", a))
-        i += 1
-    return (tooling or not named) and _not_dry(args) and "--collect-only" not in args and "--co" not in args
-
 
 HEAVY = {
     "decomp.py": ("prepare", _sub("prepare", "serve", "setup", "catalog", "investigate")),  # divergence (below)
@@ -145,9 +127,6 @@ HEAVY = {
     "wave.py": ("wave", _sub("run")),
     "recheck_driver.py": ("re-check", _not_dry),
     "saturn_driver.sh": ("re-check", lambda a: True),
-    "test_tooling.py": ("test suite", _not_dry),
-    "runsuite.py": ("test suite", lambda a: _not_dry(a) and ("--only" not in a or "test_tooling.py" in " ".join(a))),
-    "pytest_msvc.py": ("test suite", lambda a: _pytest_full(a)),
     "analyzeHeadless": ("ghidra run", lambda a: True),
     "analyzeHeadless.bat": ("ghidra run", lambda a: True),
 }
@@ -325,10 +304,6 @@ def _find(toks, depth, host, cx, stdin=None):
         return
     if b == "cmd" and len(toks) > 2 and toks[1].lower() in ("/c", "/k"):
         return _scan(" ".join(toks[2:]), depth + 1, host, cx)
-    if b == "pytest":
-        if _pytest_full(toks[1:]):
-            found.append(("test suite", host, " ".join(toks)))
-        return
     if b in PYTHONS or re.fullmatch(r"python3?(\.\d+)?", b):
         i = 1
         while i < len(toks) and toks[i].startswith("-") and toks[i] not in ("-m", "-c", "-"):
@@ -342,9 +317,6 @@ def _find(toks, depth, host, cx, stdin=None):
                 while j < len(rest) and rest[j].startswith("-"):
                     j += 2 if rest[j] in ("-o", "-s", "--outfile", "--sort") else 1
                 return _find([toks[0]] + rest[j:], depth, host, cx, stdin)
-            if (mod == "pytest" and _pytest_full(rest)) or (mod == "unittest" and (
-                    "test_tooling" in rest or ("discover" in rest and "-p" not in rest) or not rest)):
-                found.append(("test suite", host, " ".join(toks)))
             return
         script, args = _base(toks[i]), toks[i + 1:]
         if script == "jobreg.py":
@@ -506,35 +478,6 @@ def local_commit(folder):
     for name in sorted(o for o in others if o):
         h.update(f"untracked {name} {_file_digest(pathlib.Path(top) / name)}\n".encode())
     return head + (f"+dirty:{h.hexdigest()[:16]}" if diff or any(others) else "")
-
-
-def _file_digest(p):
-    try:
-        return hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()
-    except OSError:
-        return "-"
-
-
-def _ws_fingerprint(ws):
-    """A local workspace's state as the job finds it: matched/, harness/ (name, size, mtime), ledger, project.json."""
-    h, n = hashlib.sha256(), 0
-    ws = pathlib.Path(ws)
-    for sub in ("matched", "harness"):
-        root = ws / sub
-        if not root.is_dir():
-            continue
-        for dirpath, dirs, files in os.walk(root):
-            dirs.sort()
-            for f in sorted(files):
-                try:
-                    st = os.stat(os.path.join(dirpath, f))
-                except OSError:
-                    continue
-                h.update(f"{os.path.relpath(os.path.join(dirpath, f), ws)} {st.st_size} {st.st_mtime_ns}\n".encode())
-                n += 1
-    for f in ("state/ledger.json", "project.json"):
-        h.update(f"{f} {_file_digest(ws / f)}\n".encode())
-    return f"{h.hexdigest()} ({n} files)"
 
 
 def _remote_dirs(text):

@@ -538,59 +538,7 @@ static XbHostTex *depth_tex(void)
     }
 }
 
-static void bind_targets(void)
-{
-    ID3D11RenderTargetView *rtv[4] = {0, 0, 0, 0};
-    D3D11_VIEWPORT vp;
-    XbHostTex *dt = depth_tex();
-    unsigned i;
-    for (i = 0; i < 4; i++) rtv[i] = s_target[i] ? s_target[i]->rtv : 0;
-    ID3D11DeviceContext_OMSetRenderTargets(s_ctx, 4, rtv, dt ? dt->dsv : 0);
-    {
-        static int said;
-        if (!said++) port_log("d3d viewport %g %g %g %g, scale %g\n", (double)s_vp.x, (double)s_vp.y, (double)s_vp.w, (double)s_vp.h, (double)s_scale);
-    }
-    vp.TopLeftX = s_vp.x * s_scale;
-    vp.TopLeftY = s_vp.y * s_scale;
-    vp.Width = s_vp.w * s_scale;
-    vp.Height = s_vp.h * s_scale;
-    vp.MinDepth = s_vp.zmin;
-    vp.MaxDepth = s_vp.zmax;
-    /* Too Human sets its viewports with the depth range 1..0. The host refuses a viewport whose least depth is above its greatest and keeps the one before it, so
-     * every such draw went into whatever viewport the last frame shown, resolve or depth clear had left: the whole target, 1280x720, until the window was made
-     * larger, and then the frame's 2560x1440, which drew the top-left quarter at twice the size (the maximise zoom, 2026-11-09; read back at the draws
-     * 2026-11-11). The range those left was always 0..1, which the mirrored z comparisons (xb_gpu_draw.h) stand on, so that is the range given here.
-     * XB_VP_VALID=0 is the behaviour before */
-    if (vp.MinDepth > vp.MaxDepth) {
-        static int valid = -1;
-        if (valid < 0) { const char *e = getenv("XB_VP_VALID"); valid = !(e && e[0] == '0'); }
-        if (valid) vp.MinDepth = 0, vp.MaxDepth = 1;
-    }
-    ID3D11DeviceContext_RSSetViewports(s_ctx, 1, &vp);
-    if (s_resize_trace > 0) {   /* XB_RESIZE_AT's trace: each change of what is bound */
-        static unsigned tw, th;
-        static float vw, vh;
-        unsigned w0 = s_target[0] ? s_target[0]->w : 0, h0 = s_target[0] ? s_target[0]->h : 0;
-        if (w0 != tw || h0 != th || vp.Width != vw || vp.Height != vh) {
-            tw = w0, th = h0, vw = vp.Width, vh = vp.Height, s_resize_trace--;
-            port_log("resize trace: target %ux%u, viewport %g %g %gx%g (game %gx%g), scale %g, frame %u\n", w0, h0, (double)vp.TopLeftX, (double)vp.TopLeftY, (double)vw, (double)vh, (double)s_vp.w, (double)s_vp.h, (double)s_scale, s_frames);
-        }
-    }
-    {   /* XB_VP_LOG=n, a diagnostic: after n binds, each change of the host target's size, the viewport or the thread, for 600 lines */
-        static long seen, left = 600;
-        static unsigned lw, lh, lvw, lvh;
-        static DWORD lt;
-        static const char *e;
-        static volatile long e_read;   /* read once: getenv each bind cost 1 ms a gameplay frame */
-        if (!e_read) e = getenv("XB_VP_LOG"), e_read = 1;
-        unsigned tw = s_target[0] ? s_target[0]->w : 0, th = s_target[0] ? s_target[0]->h : 0;
-        if (e && seen++ >= atol(e) && left > 0 && (tw != lw || th != lh || (unsigned)vp.Width != lvw || (unsigned)vp.Height != lvh || GetCurrentThreadId() != lt)) {
-            left--;
-            lw = tw, lh = th, lvw = (unsigned)vp.Width, lvh = (unsigned)vp.Height, lt = GetCurrentThreadId();
-            port_log("vp bind %ld: host target %ux%u, viewport %ux%u (game %gx%g), thread %lu\n", seen, tw, th, lvw, lvh, (double)s_vp.w, (double)s_vp.h, (unsigned long)lt);
-        }
-    }
-}
+#include "xb_gpu_filter.h"   /* XB_SET_FILTER: s_sf, set_filter_on, xb_gpu_filter_reset, bind_targets */
 
 /* XB_EDRAM: a host texture cleared whole to rgba, the value its tiles' newest writer left (xb_d3d_edram.h) */
 void xb_gpu_clear_tex(XbHostTex *t, const float *rgba)
@@ -624,6 +572,7 @@ static void depth_rects(u32 flags, float z, u32 stencil, const D3D11_RECT *hr, u
     D3D11_VIEWPORT vp;
     D3D11_MAPPED_SUBRESOURCE m;
     unsigned k, which = (flags >> 8) & 3;
+    xb_gpu_filter_reset();   /* XB_SET_FILTER: the rectangles bind states of their own */
     if (!d || !s_zq_vs || !which) return;
     if (zlog_frame()) port_log("zrects %u: flags %x z %g, %u rectangles, the first %ld,%ld..%ld,%ld\n", xb_frame_number(), flags, (double)z, n, hr[0].left, hr[0].top, hr[0].right, hr[0].bottom);
     if (!s_zclear[which]) {

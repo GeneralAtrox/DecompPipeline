@@ -52,11 +52,26 @@ public class TcFlow {
 
     // The mask of a parameter storage name: r0..r14, frN, or the pair drN (frN and frN+1); 0 for anything else.
     static int maskOf(String storage) {
+        if (TcMemo.smallOn()) return maskKept(storage);
         if (storage.matches("r[0-3]")) return 1 << (20 + Integer.parseInt(storage.substring(1)));
         if (storage.matches("r[4-7]")) return 1 << (12 + Integer.parseInt(storage.substring(1)));
         if (storage.matches("r([89]|1[0-4])")) return 1 << (16 + Integer.parseInt(storage.substring(1)));
         if (storage.matches("fr([0-9]|1[0-5])")) return 1 << Integer.parseInt(storage.substring(2));
         if (storage.matches("dr([02468]|1[024])")) return 3 << Integer.parseInt(storage.substring(2));
+        return 0;
+    }
+
+    // maskOf with its patterns compiled once (TcMemo's small switch): the same tests, in the same order.
+    static final java.util.regex.Pattern M_LOW = java.util.regex.Pattern.compile("r[0-3]"),
+        M_ARG = java.util.regex.Pattern.compile("r[4-7]"), M_SAVED = java.util.regex.Pattern.compile("r([89]|1[0-4])"),
+        M_FR = java.util.regex.Pattern.compile("fr([0-9]|1[0-5])"), M_DR = java.util.regex.Pattern.compile("dr([02468]|1[024])");
+
+    private static int maskKept(String storage) {
+        if (M_LOW.matcher(storage).matches()) return 1 << (20 + Integer.parseInt(storage.substring(1)));
+        if (M_ARG.matcher(storage).matches()) return 1 << (12 + Integer.parseInt(storage.substring(1)));
+        if (M_SAVED.matcher(storage).matches()) return 1 << (16 + Integer.parseInt(storage.substring(1)));
+        if (M_FR.matcher(storage).matches()) return 1 << Integer.parseInt(storage.substring(2));
+        if (M_DR.matcher(storage).matches()) return 3 << Integer.parseInt(storage.substring(2));
         return 0;
     }
 

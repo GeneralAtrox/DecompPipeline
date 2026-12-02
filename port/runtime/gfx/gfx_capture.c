@@ -3,13 +3,17 @@
  *   --dump-every N             every Nth frame
  *   --dump-dir DIR             where (default: frames, next to the log)
  *   --dump-hashes FILE         no PNGs: a line per dump in FILE, its name and a hash of its pixels (a compare of two
- *                              runs writes and deletes no image files, which a ransomware guard can take for an attack)
+ *                              runs writes and deletes no image files, which a ransomware guard can take for an attack);
+ *                              read-back, copy and hash times are summed; the line that prints them is
+ *                              an atexit hook, which port_exit's ExitProcess skips (not printed yet)
+ *   --dump-hash-v 2            hash version 2 (default 1): hashed straight from the mapped rows, no copy; "2:" tags it
  *   --dump-watch ADDR,..       guest u32 words logged with each dump (e.g. a demo clock, to pair emulator frames)
  *   --dump-ram 1               also frame_NNNNNN.ram, the 16 MB of guest RAM (to diff against an emulator's)
  *   --dump-extra N             also the first N in-between frames (--present interp) after each dumped frame, as
  *                              frame_NNNNNN_eK.png (K from 1)
  * Each dump is frame_NNNNNN.png at the frame's size and, when that is not 640x480, frame_NNNNNN_ref.png scaled to
  * the console's 640x480 (WIC's Fant filter), the size the reference captures are compared at. No alpha. */
+#include <share.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,9 +33,28 @@ static int g_ram;
 static u32 g_extra, g_extra_left, g_extra_of, g_extra_k; /* --dump-extra */
 static const char *g_dir = "frames";
 static FILE *g_hashes; /* --dump-hashes */
+static int g_hash_v = 1; /* --dump-hash-v */
+static u64 g_t_read, g_t_copy, g_t_hash; /* --dump-hashes: QueryPerformanceCounter ticks summed per part */
+static u32 g_t_count;
 static IWICImagingFactory *g_wic;
 static ID3D11Texture2D *g_staging;
 static u32 g_staging_w, g_staging_h;
+
+static u64 ticks(void)
+{
+    LARGE_INTEGER t = {0};
+    if (g_hashes) QueryPerformanceCounter(&t);
+    return (u64)t.QuadPart;
+}
+
+static void hash_times(void)
+{
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    double ms = 1000.0 / (double)f.QuadPart;
+    port_log("gfx: %u frame hashes (v%d): read-back %.0f ms, copy %.0f ms, hash %.0f ms\n", g_t_count, g_hash_v,
+             (double)g_t_read * ms, (double)g_t_copy * ms, (double)g_t_hash * ms);
+}
 
 int gfx_capture_option(const char *arg, const char *value)
 {
@@ -45,8 +68,13 @@ int gfx_capture_option(const char *arg, const char *value)
         return 2;
     }
     if (!strcmp(arg, "--dump-hashes")) {
-        if (fopen_s(&g_hashes, value, "w") != 0) g_hashes = NULL;
+        g_hashes = _fsopen(value, "w", _SH_DENYWR); /* readers allowed: replay_compare --stop-early follows it */
         if (!g_hashes) port_log("gfx: cannot write %s\n", value);
+        if (g_hashes) atexit(hash_times);
+        return 2;
+    }
+    if (!strcmp(arg, "--dump-hash-v")) {
+        g_hash_v = atoi(value) == 2 ? 2 : 1;
         return 2;
     }
     if (!strcmp(arg, "--dump-extra")) {
@@ -126,12 +154,12 @@ static int capture_init(void)
     return 1;
 }
 
-/* Copies the frame target into a CPU-readable staging texture; returns the BGR pixels (malloc'd) or NULL. */
-static u8 *read_frame(void)
+/* Copies the frame target into a CPU-readable staging texture and maps it (Unmap when done); 0 on failure. */
+static int map_frame(D3D11_MAPPED_SUBRESOURCE *m)
 {
     D3D11_TEXTURE2D_DESC d;
-    D3D11_MAPPED_SUBRESOURCE m;
     u32 w = g_gfx.frame_w, h = g_gfx.frame_h;
+    u64 t0 = ticks();
     if (!g_staging || g_staging_w != w || g_staging_h != h) {
         if (g_staging) ID3D11Texture2D_Release(g_staging);
         g_staging = NULL;
@@ -139,12 +167,23 @@ static u8 *read_frame(void)
         d.Usage = D3D11_USAGE_STAGING;
         d.BindFlags = 0;
         d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        if (FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &d, NULL, &g_staging))) return NULL;
+        if (FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &d, NULL, &g_staging))) return 0;
         g_staging_w = w;
         g_staging_h = h;
     }
     ID3D11DeviceContext_CopyResource(g_gfx.ctx, (ID3D11Resource *)g_staging, (ID3D11Resource *)g_gfx.frame);
-    if (FAILED(ID3D11DeviceContext_Map(g_gfx.ctx, (ID3D11Resource *)g_staging, 0, D3D11_MAP_READ, 0, &m))) return NULL;
+    int ok = SUCCEEDED(ID3D11DeviceContext_Map(g_gfx.ctx, (ID3D11Resource *)g_staging, 0, D3D11_MAP_READ, 0, m));
+    g_t_read += ticks() - t0;
+    return ok;
+}
+
+/* The frame target's BGR pixels (malloc'd) or NULL. */
+static u8 *read_frame(void)
+{
+    D3D11_MAPPED_SUBRESOURCE m;
+    u32 w = g_gfx.frame_w, h = g_gfx.frame_h;
+    if (!map_frame(&m)) return NULL;
+    u64 t0 = ticks();
     u8 *bgr = malloc((size_t)w * h * 3u);
     if (bgr) {
         for (u32 y = 0; y < h; y++) {
@@ -158,16 +197,67 @@ static u8 *read_frame(void)
         }
     }
     ID3D11DeviceContext_Unmap(g_gfx.ctx, (ID3D11Resource *)g_staging, 0);
+    g_t_copy += ticks() - t0;
     return bgr;
+}
+
+static u32 rotl32(u32 x, int r) { return (x << r) | (x >> (32 - r)); }
+
+static u32 mix32(u32 x)
+{
+    x ^= x >> 15;
+    x *= 0x85ebca77u;
+    x ^= x >> 13;
+    x *= 0xc2b2ae3du;
+    return x ^ (x >> 16);
+}
+
+/* Version 2: each pixel as a 32-bit word without its unused top byte, w*4 bytes a row (never the pitch padding),
+ * pixel i into lane i%4 (four independent multiply-rotate chains), w and h folded in, a final mix: 128 bits. */
+static int hash_v2(u32 w, u32 h, u32 out[4])
+{
+    static const u32 P1 = 0x9e3779b1u, P2 = 0x85ebca77u;
+    D3D11_MAPPED_SUBRESOURCE m;
+    u32 l[4] = {0x243f6a88u ^ w, 0x85a308d3u ^ h, 0x13198a2eu ^ w, 0x03707344u ^ h};
+    u32 k = 0;
+    if (!map_frame(&m)) return 0;
+    u64 t0 = ticks();
+    for (u32 y = 0; y < h; y++) {
+        const u32 *s = (const u32 *)((const u8 *)m.pData + (size_t)y * m.RowPitch);
+        u32 x = 0;
+        for (; x + 4 <= w; x += 4) {
+            l[0] = rotl32(l[0] + (s[x] & 0xffffffu) * P2, 13) * P1;
+            l[1] = rotl32(l[1] + (s[x + 1] & 0xffffffu) * P2, 13) * P1;
+            l[2] = rotl32(l[2] + (s[x + 2] & 0xffffffu) * P2, 13) * P1;
+            l[3] = rotl32(l[3] + (s[x + 3] & 0xffffffu) * P2, 13) * P1;
+        }
+        for (; x < w; x++, k++) /* a width not a multiple of 4: the rest in lane order, carried across rows */
+            l[k & 3] = rotl32(l[k & 3] + (s[x] & 0xffffffu) * P2, 13) * P1;
+    }
+    ID3D11DeviceContext_Unmap(g_gfx.ctx, (ID3D11Resource *)g_staging, 0);
+    for (u32 i = 0; i < 4; i++)
+        out[i] = mix32(l[i] ^ rotl32(l[(i + 1) & 3], 7 + 6 * (int)i) ^ (w * h + i) * P1);
+    g_t_hash += ticks() - t0;
+    return 1;
 }
 
 /* --dump-hashes: the frame's size and two 64-bit FNV-1a hashes of its pixels (the second over every byte with its
  * offset folded in), one line per dump. */
 static void dump_hash(const char *name)
 {
-    u32 w = g_gfx.frame_w, h = g_gfx.frame_h;
+    u32 w = g_gfx.frame_w, h = g_gfx.frame_h, v2[4];
+    g_t_count++;
+    if (g_hash_v == 2) {
+        if (!hash_v2(w, h, v2)) {
+            port_log("gfx: cannot write %s's hash: the frame could not be read\n", name);
+            return;
+        }
+        fprintf(g_hashes, "%s %ux%u 2:%08x%08x%08x%08x\n", name, w, h, v2[0], v2[1], v2[2], v2[3]);
+        fflush(g_hashes);
+        return;
+    }
     u8 *bgr = read_frame();
-    u64 a = 0xcbf29ce484222325ull, b = 0x84222325cbf29ce4ull;
+    u64 t0 = ticks(), a = 0xcbf29ce484222325ull, b = 0x84222325cbf29ce4ull;
     if (!bgr) { /* replay_compare reads "cannot write" as a failed run, not a frame both sides lack alike */
         port_log("gfx: cannot write %s's hash: the frame could not be read\n", name);
         return;
@@ -177,6 +267,7 @@ static void dump_hash(const char *name)
         b = (b ^ bgr[i] ^ (u64)i) * 0x100000001b3ull;
     }
     free(bgr);
+    g_t_hash += ticks() - t0;
     fprintf(g_hashes, "%s %ux%u %016llx%016llx\n", name, w, h, (unsigned long long)a, (unsigned long long)b);
     fflush(g_hashes);
 }

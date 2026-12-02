@@ -57,6 +57,12 @@ typedef struct SatGameHooks {
                                                                       (the block's tag), shown sharp over the picture as text's.
                                                                       NULL, once a picture: 0 nothing to look at here, else
                                                                       the screen (answers are kept per screen) */
+    int (*pads_wanted)(void);                                      /* sat_vdp.c, at each vertical blank (sat_input.c sat_pad_tick):
+                                                                      1 the pads (and the mouse with them) are read now though the
+                                                                      game reads none this blank: the base's read, recorded, and the
+                                                                      pad hook above, as a read of the game's. A game that reads
+                                                                      its pad seldom (Dragon Force's map: every 6th blank) can so
+                                                                      follow the mouse at each of its frames. Not online */
 } SatGameHooks;
 
 extern const SatGameHooks sat_game_table; /* the game's (or the empty one) */

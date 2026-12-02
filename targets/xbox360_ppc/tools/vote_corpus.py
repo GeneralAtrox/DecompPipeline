@@ -15,7 +15,7 @@ so -0.0 equals 0.0 and a NaN never equals anything, as the corpus's runner does)
 
 Nothing here copies the corpus: it is read from the path given (tools/x360_vote.py --corpus).
 
-Nearest existing: targets/xbox360_ppc/translator/tests/golden_words.json - fixed words with fields, no register
+Nearest existing: the decoder's golden words file - fixed words with fields, no register
 inputs or expected outputs; no reader of this format existed in the repo (git log --all -S REGISTER_IN: none).
 """
 import math

@@ -25,7 +25,7 @@ import subprocess
 import sys
 import time
 
-from . import busylog, paths, verdict_memo
+from . import busylog, paths, tx_child, verdict_memo
 
 NO_TRANSLATION = 3  # the translator's exit status for "this function cannot be translated"
 SOURCES = {"translated": "translated", "import": "import", "previous": "previous"}  # attempt model -> ledger source
@@ -88,7 +88,8 @@ def command(cfg, cmd, repo, addr, out):
 
 
 def translate(cfg, addr, out, stop_flag=None):
-    """Run the translator for addr (bounded: its timeout_s, the whole process tree killed past it), writing out.
+    """Run the translator for addr (bounded: its timeout_s, the whole process tree killed past it), writing out; by a
+    kept child (core/tx_child: environment DP_TX_KEPT or config "translate_kept_child", 0 off) when it applies.
     Returns {"name", "rev", "ok", "why", "translate_s"}; why says what went wrong when ok is False."""
     st, why = settings(cfg)
     if st is None:
@@ -98,7 +99,7 @@ def translate(cfg, addr, out, stop_flag=None):
     out.unlink(missing_ok=True)
     t0 = time.monotonic()
     try:
-        rc, text, reason = paths.run_bounded(command(cfg, cmd, repo, addr, out), timeout, stop_flag=stop_flag)
+        rc, text, reason = tx_child.run(cfg, command(cfg, cmd, repo, addr, out), timeout, stop_flag=stop_flag)
     except OSError as e:
         return dict(info, why=f"could not start: {e}", translate_s=0.0)
     info["translate_s"] = round(time.monotonic() - t0, 3)
@@ -170,11 +171,11 @@ def attempt(o, w, addr, judge):
            "cost_usd": 0.0, "work_file": str(work_file), "run_dir": str(run_dir)}
     if harness() != before:
         att["tamper"] = "harness files changed while translating"
-    key = _fail_key(addr, work_file, info["rev"])  # before the judge reads its inputs
     t0 = time.monotonic()
     att = judge(o, w, addr, 0, att, work_file, run_dir)
     att["judge_s"] = round(time.monotonic() - t0, 2)
     if att["verdict"] != "PASS" and not att.get("tamper"):
+        key = _fail_key(addr, work_file, info["rev"])  # only on a FAIL (36 ms a function): a PASS keeps none
         r["translated_fail"] = {"rev": info["rev"], "key": key, "translator": r["translator"], "att": dict(att)}
     else:
         r.pop("translated_fail", None)

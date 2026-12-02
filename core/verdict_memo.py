@@ -16,24 +16,58 @@ with its detail). The key is a sha256 over every input run_check reads:
 A re-prepare after the PASS (the cascade), an edited matched C or a changed judge gives another key, so it is judged
 again. tools/final_audit.py and tools/fresh_oracle.py never pass a memo: their recount judges every function.
 """
+import atexit
 import hashlib
 import json
+import os
 import pathlib
+import sys
 import threading
 
-from . import callee_drift, paths, ret_reg, toolcfg
+from . import callee_drift, paths, ret_reg, run_consts, toolcfg
 
 _LOCK = threading.Lock()
 
 
+_STATS = {}  # state folder -> its _StatHashes (the key's per-file sha256 kept by size and modified time)
+
+
+def _stat_hashes():
+    """This workspace's size-and-mtime hash cache for key() (port/tools/sha_stat.Cache's rule, racy-mtime rule included),
+    or None when DP_MEMO_STAT=0 (every file read and hashed, as before). Kept in state/memo_stat.json, saved at exit."""
+    if os.environ.get("DP_MEMO_STAT") == "0":
+        return None
+    with _LOCK:
+        c = _STATS.get(paths.STATE)
+        if c is None:
+            tools = str(paths.TOOL / "port" / "tools")
+            if tools not in sys.path:
+                sys.path.append(tools)
+            import sha_stat
+
+            class _StatHashes(sha_stat.Cache):
+                def __init__(self, folder):
+                    super().__init__(folder)
+                    self.file = pathlib.Path(folder) / "memo_stat.json"
+                    self.on = True
+                    try:
+                        self.rows = json.loads(self.file.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        self.rows = {}
+
+            c = _STATS[paths.STATE] = _StatHashes(paths.STATE)
+            atexit.register(c.save)
+        return c
+
+
 def _files(h, label, files):
+    cache = _stat_hashes()
     for p in files:
         try:
-            data = p.read_bytes()
+            digest = cache.sha(p) if cache else hashlib.sha256(p.read_bytes()).hexdigest()
         except OSError:
-            data = None
-        h.update(f"{label} {p.name} ".encode() + (hashlib.sha256(data).hexdigest().encode() if data is not None
-                                                 else b"-") + b"\n")
+            digest = None
+        h.update(f"{label} {p.name} ".encode() + (digest.encode() if digest is not None else b"-") + b"\n")
 
 
 _DIGESTS = {}  # path -> (size, mtime_ns, sha256 hex) of the judge's own files (judge_stamp)
@@ -81,12 +115,20 @@ def _target_files():
 
 
 def judge_stamp():
-    """The hash of the judge and the workspace inputs every function shares."""
+    """The hash of the judge and the workspace inputs every function shares: stamp_now(), or with config
+    "judge_run_consts" held per run and taken again every minute and at the run's end (core/run_consts)."""
+    return run_consts.stamp() if run_consts.on() else stamp_now()
+
+
+def stamp_now():
+    """judge_stamp's value, taken now."""
     h = hashlib.sha256()
     _code(h, "core", sorted((paths.TOOL / "core").glob("*.py")))
     _code(h, "target", _target_files())
     _files(h, "state", [paths.STATE / ret_reg.LIST, paths.CODE_RANGES, paths.MSVC_ENV])
     h.update(json.dumps(paths.config(), sort_keys=True, default=str).encode())
+    h.update(f"env DP_JUNK_FIT_ONLY {os.environ.get('DP_JUNK_FIT_ONLY', '')}\n".encode())  # core/junk_fit
+    h.update(f"env DP_JUNK_XEMU_SKIP {os.environ.get('DP_JUNK_XEMU_SKIP', '')}\n".encode())  # core/junk_fit
     h.update(f"compiler x64 {compiler_identity(paths.MSVC_ENV)} "
              f"x86 {compiler_identity(paths.STATE / 'msvc_env_x86.json')}\n".encode())
     return h.hexdigest()

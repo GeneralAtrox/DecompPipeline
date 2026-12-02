@@ -102,11 +102,11 @@ python -m unittest discover tests
 - `dp_judge.py` runs DP's judge once harnesses exist.
 - `regress.py` translates the recorded list again and shows the C is byte for byte the baseline
   (`regress/toohuman_set.json`, Too Human's 500 translator-set functions, every signature generic).
-- The tests cover:
+- The checks cover:
   - decoder encodings worked from the manuals, plus one golden word per op;
   - every vector helper, compiled with MSVC and run on hand-worked cases, such as the once-rounded `vmaddfp`
     case where rounding through double gives a different answer;
-  - the exit-state form and its planted wrong answers (DP's `tests/test_x360_judge_exit.py`, `_oracle.py`).
+  - the exit-state form and its planted wrong answers.
 
 Every tool takes the workspace as `--ws` (`--workspace`). DP is the checkout this folder is part of; the tools build
 with its `targets/xbox360_ppc/runtime` and its `config.local.json` `vcvars`, and save only the compiler's environment

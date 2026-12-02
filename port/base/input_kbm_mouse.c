@@ -3,7 +3,9 @@
  * window's mouse comes here instead of the layout (input_kbm.c): its mouse sources, the middle-drag look, mouse steer and
  * the menu pointer press nothing. PG_MOUSE_LAYOUT, the default, leaves all of that as it was.
  *   Captured: the game has the mouse. The focus lost, the kit's menu or the title bar open (a modal takes the focus) and
- *   Alt held (host_mouse.cpp) let it go: buttons up, no moves. In LOOK the next click in the picture takes it back, and
+ *   Alt held in LOOK (host_mouse.cpp; the pointer is hidden there) let it go: buttons up, no moves. In POINTER the system's
+ *   pointer is always shown, so Alt lets nothing go (Dragon Force U133, 2026-11-23: Alt reported held while the player
+ *   dragged let the mouse go and took it back at each blank, ending the drag). In LOOK the next click in the picture takes it back, and
  *   that click is swallowed (never the game's) until its button is let go. In POINTER the system's pointer is shown and
  *   aims the click, so the pointer moved over the focused picture takes it back, and a click that takes it back is the
  *   game's: a refocus never loses the click the player aimed.
@@ -35,6 +37,7 @@ void pg_native_mouse_mode(int mode)
 }
 
 int kbm_game_mouse(void) { return g_mode != PG_MOUSE_LAYOUT; }
+int input_kbm_game_mouse_on(void) { return g_mode == PG_MOUSE_POINTER; }
 int input_kbm_game_look(void) { return g_mode == PG_MOUSE_LOOK && g_m.captured; }
 int input_kbm_game_captured(void) { return g_mode != PG_MOUSE_LAYOUT && g_m.captured; }
 
@@ -43,6 +46,11 @@ void input_kbm_game_release(void)
     if (g_mode == PG_MOUSE_LAYOUT || !g_m.captured) return;
     g_m.captured = 0, g_m.buttons = 0, g_swallow = 0;
     port_log("input: the game's mouse let go (vertical blank %u)\n", port_vblank_count());
+}
+
+void input_kbm_game_alt(int held)
+{
+    if (held && g_mode == PG_MOUSE_LOOK) input_kbm_game_release();
 }
 
 void kbm_game_button(int which, int down)

@@ -295,7 +295,7 @@ def main():
         import perf_late
         sys.exit(perf_late.main(sys.argv[2:]))
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("step", choices=("all", "bench", "profile", "report", "template", "check"))
+    ap.add_argument("step", choices=("all", "bench", "profile", "report", "template", "check", "threads"))
     ap.add_argument("--name", default="game")
     ap.add_argument("--a", help="build folder with port.exe and port.map")
     ap.add_argument("--b", help="a second build to compare with A")
@@ -331,11 +331,17 @@ def main():
     ap.add_argument("--quiet-wait", type=int, default=300)
     ap.add_argument("--verdict-machine", default="")
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--run", help="threads: a run's files without their ending (RUN.samples.bin, RUN.frames.csv, RUN.log)")
+    ap.add_argument("--stretch", action="append", default=[], help="threads: NAME:V0:V1, a stretch of vertical blanks; may repeat")
+    ap.add_argument("--verdicts", help="threads: a translator verdict file, to count how many of the hot functions are judged")
     ap.add_argument("game_args", nargs="*", help="after --: the game's own arguments (disc, save folder, ...)")
     a = ap.parse_args()
     pr.LOADING = 0 if a.count_loading else 1
     out = pathlib.Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
+    if a.step == "threads":  # every sampled thread split by part, per stretch, from one run's files (perf_split.py)
+        import perf_split
+        return perf_split.do_threads(a, out)
     state_file = out / "runs.json"
     state = json.loads(state_file.read_text()) if state_file.exists() and a.step != "all" else {}
     if a.step == "template":

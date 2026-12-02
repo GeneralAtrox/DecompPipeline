@@ -64,8 +64,8 @@ def one(a, emit="", sp_input=False):
                                  sz_from_caller=int(a, 16) in _w["sz1"], sp_input=sp_input)
     except Mismatch as e:
         return {"addr": a, "verdict": "MISMATCH", "why": str(e)[:600], "s": round(time.time() - t0, 2)}
-    except TranslateError:
-        return {"addr": a, "verdict": "NOTRANSLATE", "s": round(time.time() - t0, 2)}
+    except TranslateError as e:
+        return {"addr": a, "verdict": "NOTRANSLATE", "why": str(e)[:300], "s": round(time.time() - t0, 2)}
     except Exception as e:  # noqa: BLE001
         return {"addr": a, "verdict": "ERROR", "why": repr(e)[:300], "s": round(time.time() - t0, 2)}
     if emit:
@@ -92,7 +92,8 @@ def main():
         only = args.only
         if only.startswith("@"):
             only = ",".join(pathlib.Path(only[1:]).read_text(encoding="utf-8").split())
-        addrs = [a for a in addrs if a in set(only.split(","))]
+        want = set(only.split(","))  # once, not per function
+        addrs = [a for a in addrs if a in want]
     if args.emit:
         pathlib.Path(args.emit).mkdir(parents=True, exist_ok=True)
     t0 = time.time()

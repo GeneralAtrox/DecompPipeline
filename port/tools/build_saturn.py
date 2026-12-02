@@ -28,6 +28,7 @@ KIT = HERE.parent / "saturn"
 PIPELINE = HERE.parent.parent
 TC_RT = PIPELINE / "targets" / "saturn_sh2" / "runtime"
 sys.path.insert(0, str(HERE))
+import exe_version  # noqa: E402
 import game_config  # noqa: E402
 
 FLAGS = ["/nologo", "/O1", "/fp:strict", "/W4", "/WX", "/MT", "/GS-", "/D_CRT_SECURE_NO_WARNINGS"]
@@ -62,6 +63,8 @@ def run(gen, exe, check, jobs, asan=False, game_src=None, extra_src=(), o1=False
     gsrc = pathlib.Path(game_src).resolve() if game_src else None  # the game's own code in the kit (sat_hooks.h's table)
     hooks = sorted(str(p) for p in gsrc.glob("*.c")) if gsrc else [str(KIT / "none" / "sat_hooks_none.c")]
     hooks += [str(pathlib.Path(p).resolve()) for p in extra_src]  # a game's generated C (its 68000 driver's translated blocks)
+    # base/*.c only: the Core media library (base/media/) joins a kit that fills its PgMediaKit (the Dreamcast's
+    # runtime/media_dc.c); this kit plays its FILM movies itself (sat_movie.c) and fills none yet.
     kit = hooks + sorted(str(p) for p in KIT.glob("*.c")) + sorted(str(p) for p in BASE.glob("*.c")) + [str(gen / "scene_map.c")]
     cxx = sorted(str(p) for p in BASE.glob("*.cpp")) + sorted(str(p) for p in BASE.glob("third_party/*.cpp"))  # imgui_build.cpp
     chunks = [] if check else [str(gen / n) for n in (gen / "sat_chunks.txt").read_text().split()] + [str(gen / "sat_table.c"), str(gen / "txextra.c")]
@@ -80,16 +83,19 @@ def run(gen, exe, check, jobs, asan=False, game_src=None, extra_src=(), o1=False
     if pgo and whole:
         ltcg += ["/GENPROFILE:PGD=" + pgd] if pgo == "gen" else ["/USEPROFILE:PGD=" + pgd]
     cl = ["cl"] + flags + [f"/MP{jobs}"] + inc + ["/Fo" + str(obj) + "\\"]
+    rc, res = obj / "game_version.rc", obj / "game_version.res"  # the exe's name for Windows: the game's (exe_version.py)
+    rc.write_text(exe_version.rc_text(exe_version.game_name(gen, "SAT_GAME_NAME") or "Saturn game", exe.name), encoding="utf-8")
+    rcline = "" if check else subprocess.list2cmdline(["rc", "/nologo", "/fo", str(res), str(rc)]) + "\r\nif errorlevel 1 exit /b 1\r\n"
     cl += CXX_FLAGS  # for the base's C++ files (the C files ignore them)
     if check:
         cl += ["/c"] + kit + cxx
     else:
-        cl += kit + cxx + chunks + ["/Fe" + str(exe), "/link", "/MAP:" + str(exe.with_suffix(".map"))] + ltcg + ["/LIBPATH:" + str(sdl / "lib"), "SDL3.lib"] + KITLIBS + (["/DEBUG", "/INCREMENTAL:NO"] if asan else [])
+        cl += kit + cxx + chunks + ["/Fe" + str(exe), "/link", "/MAP:" + str(exe.with_suffix(".map"))] + ltcg + ["/LIBPATH:" + str(sdl / "lib"), "SDL3.lib"] + KITLIBS + [str(res)] + (["/DEBUG", "/INCREMENTAL:NO"] if asan else [])
     bat = exe.parent / "build_saturn.bat"
     cfg = game_config.toolchain()
     from core import toolcfg  # noqa: E402  (on the path through toolchain)
     pin = "".join(f" {a}" for a in toolcfg.vcvars_args(cfg))  # the judge's toolset: the default 14.38 miscompiles translated C
-    bat.write_text(f'@echo off\r\ncall "{vc}"{pin}\r\nif errorlevel 1 exit /b 1\r\n' + subprocess.list2cmdline(cl) + "\r\n"
+    bat.write_text(f'@echo off\r\ncall "{vc}"{pin}\r\nif errorlevel 1 exit /b 1\r\n' + rcline + subprocess.list2cmdline(cl) + "\r\n"
                    + ("if errorlevel 1 exit /b 1\r\nfor %%f in (clang_rt.asan_dynamic-i386.dll) do copy /y \"%%~$PATH:f\" "
                       f'"{exe.parent}" >nul\r\n' if asan and not check else "")
                    + ("if errorlevel 1 exit /b 1\r\nfor %%f in (pgort140.dll) do copy /y \"%%~$PATH:f\" "

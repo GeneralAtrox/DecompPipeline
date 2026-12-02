@@ -60,6 +60,7 @@ static void wait_vblank(int extra)
     play_stats_wait(0);
     port_extra_land();
     g_vblanks++;
+    dc_state_vblank(g_vblanks); /* before anything this blank reads: a state's recording ends here (dc_state.c) */
     work_count_tick(g_vblanks);
     if (host_fixed_clock() && host_fast_until() && g_vblanks >= host_fast_until()) {
         host_clear_fixed();
@@ -105,7 +106,7 @@ int port_clock_nap(u32 polls)
     const char *v;
     u32 phase;
     u64 left, pt;
-    if (burst < 0) burst = !(v = host_arg("--clock-nap")) ? (long)CLOCK_NAP_POLLS : !strcmp(v, "off") ? 0 : atol(v);
+    if (burst < 0) burst = (v = host_arg("--clock-nap")) == NULL ? (long)CLOCK_NAP_POLLS : !strcmp(v, "off") ? 0 : atol(v);
     if (!burst || polls < (u32)burst || host_fixed_clock()) return 0;
     phase = host_tick_phase(1);
     left = (u64)(65536u - phase) * 1000000u / (65536u * PORT_VBLANK_HZ);

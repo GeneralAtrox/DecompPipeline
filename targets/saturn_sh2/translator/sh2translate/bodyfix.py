@@ -12,7 +12,7 @@ import re
 FIELD_LINE = re.compile(r"^\s*a\.(r|s|rlo)\[(\d)\] = (.*);$")
 FIELD_ORDER = [("r", k) for k in range(4)] + [("s", k) for k in range(8)] + [("rlo", k) for k in range(4)]
 LOOP_HEAD = re.compile(r"^(for|while|do|switch)\b")
-TAIL_OK = re.compile(r"^(/\*.*\*/|return\b.*;|sh4_set_r\(.*|if \(pr == \w+\) goto L_\w+;)$")
+TAIL_OK = re.compile(r"^(/\*.*\*/|return\b.*;|sh4_set_r\(.*|tc_steps\(\d+, \d+\);|if \(pr == \w+\) goto L_\w+;)$")
 
 
 def fill_call_args(body):

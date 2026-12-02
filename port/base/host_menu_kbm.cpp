@@ -15,6 +15,7 @@ enum : UINT {
     kSteerSens = 7960, // kSteerSens + N: Mouse sensitivity N (1..10)
     kSteer = 7980,
     kSteerInvert = 7981,
+    kKeepPointer = 7982, // keep-pointer (host_mouse.cpp)
     kKbmReset = 7999,
     kKbm = 8000, // kKbm + 32 * source + target
     kKbmEnd = kKbm + 32 * 64,
@@ -38,6 +39,7 @@ void *kbm_menu()
     for (UINT level = 1; level <= 10; level++) AppendMenuW(sens, MF_STRING, kSteerSens + level, std::to_wstring(level).c_str());
     AppendMenuW(kbm, MF_POPUP, reinterpret_cast<UINT_PTR>(sens), L"Mouse se&nsitivity");
     AppendMenuW(kbm, MF_STRING, kSteerInvert, L"&Invert mouse Y");
+    AppendMenuW(kbm, MF_STRING, kKeepPointer, L"&Keep the pointer in the picture");
     AppendMenuW(kbm, MF_SEPARATOR, 0, nullptr);
     for (unsigned i = 0; i < input_kbm_count() && i < 64; i++) {
         HMENU one = CreatePopupMenu();
@@ -56,10 +58,16 @@ void kbm_menu_sync(void *bar)
     check(m, kSteer, input_kbm_steer_get(KBM_STEER_ON) != 0);
     for (UINT level = 1; level <= 10; level++) check(m, kSteerSens + level, input_kbm_steer_get(KBM_STEER_SENSITIVITY) == static_cast<int>(level));
     check(m, kSteerInvert, input_kbm_steer_get(KBM_STEER_INVERT) != 0);
+    check(m, kKeepPointer, mouse_keep());
 }
 
 bool kbm_menu_command(unsigned id)
 {
+    if (id == kKeepPointer) {
+        mouse_keep_set(!mouse_keep());
+        settings_set("keep-pointer", mouse_keep() ? "on" : "off");
+        return true;
+    }
     if (id == kSteer || id == kSteerInvert || (id > kSteerSens && id <= kSteerSens + 10)) {
         int which = id == kSteer ? KBM_STEER_ON : id == kSteerInvert ? KBM_STEER_INVERT : KBM_STEER_SENSITIVITY;
         input_kbm_steer_set(which, which == KBM_STEER_SENSITIVITY ? static_cast<int>(id - kSteerSens) : input_kbm_steer_get(which) ? 0 : 1);

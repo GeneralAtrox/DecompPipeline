@@ -1,7 +1,10 @@
 # Haiku attempts: what they get, what they may do, what they cost
 
-Since 2026-11-01 readable attempts run on config `readable_model` (Opus) unless Haiku is proven good at readable C (AGENTS.md,
-"Which model does what"). Raw attempts stay on Haiku. Readable costs below were measured on Haiku, so expect more on Opus.
+Since 2026-11-24 readable C is made on demand, not as a stage every function goes through (the user: "I dont find Readable C
+as a requirement anymore"; docs/NATIVISER.md): only for a function picked for native rewrite, or one someone must debug or
+change. The readable attempts below are that on-demand run; the tooling is unchanged. Since 2026-11-01 readable attempts run
+on config `readable_model` (Opus) unless Haiku is proven good at readable C (AGENTS.md, "Which model does what"). Raw attempts
+stay on Haiku. Readable costs below were measured on Haiku, so expect more on Opus.
 
 This is how the pipeline spends small-model (Haiku) sessions, for any game. Nothing here names a game: a new
 project gets the same sandboxes, the same lockdown and the same knobs. The numbers in "What it costs" were

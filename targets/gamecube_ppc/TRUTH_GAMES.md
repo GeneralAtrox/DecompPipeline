@@ -34,4 +34,3 @@ and the synthetic tests run. For each game:
 3. Catalog and judge as usual, then `python tools/gc_truth.py score --decomp <clone> --version <V> --project
    <workspace> --out <folder outside the repo and the workspace>`.
 
-Tests: `python -W error tests/test_gc_truth.py` (synthetic configs and workspaces only, REL scoring included).

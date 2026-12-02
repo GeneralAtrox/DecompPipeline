@@ -101,7 +101,6 @@ Two picks worth knowing in advance:
 ## Ghidra scripts (written offline; never run yet)
 
 They are modelled on `targets/gamecube_ppc/ghidra_scripts`. All compile against Ghidra 12.1.2's jars, and
-`tests/test_xbox360_scripts.py` tests every part that runs without Ghidra.
 
 | Script | Job |
 |---|---|

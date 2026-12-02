@@ -150,9 +150,10 @@ def fret_callers(state_dir):
     return _fret[key]
 
 
-def fret_arg(state_dir, addr):
-    """TcPrepare's script arg 14 and the stamp's line for addr: its float callees joined by `_`, or "-"."""
-    return "_".join(fret_callers(state_dir).get(addr) or ()) or "-"
+def fret_arg(state_dir, addr, callers=None):
+    """TcPrepare's script arg 14 and the stamp's line for addr: its float callees joined by `_`, or "-". callers:
+    fret_callers(state_dir) taken once by a scan, instead of one stat of the file per function."""
+    return "_".join((fret_callers(state_dir) if callers is None else callers).get(addr) or ()) or "-"
 
 
 def judged(meta, addrs, addr=None):

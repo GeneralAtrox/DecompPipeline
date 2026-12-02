@@ -91,6 +91,7 @@ static inline int tcrt_p4_logged(u32 a, u32 size)
 
 int tcrt_init(const char *image, const char *code_ranges, const char *fsca_table);
 void tcrt_reset(void);
+int tcrt_done(void); /* the runner's exit code at the end of the run (tc_reset.h) */
 void tcrt_set_fpscr(u32 fpscr);          /* FPSCR at entry (vectors.txt line P): its RM sets MXCSR.RC at reset */
 void tcrt_poke(u32 addr, const u8 *data, u32 len);
 void tcrt_set_xf(const u32 bits[16]);

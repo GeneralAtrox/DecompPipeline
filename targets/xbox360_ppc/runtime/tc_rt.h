@@ -148,6 +148,11 @@ void tcx_ctr(u64 value);
 void tcx_lr(u64 value);
 void tcx_fpscr(u32 value);
 void tcx_v(u32 n, const u32 *w);     /* vN's four words, element 0 first */
+/* The judge form (not only the exit-state one): vN's and XER[SO]'s entry values (vectors.txt S and O, else 0), and the
+ * caller-visible vector registers at a return (exit_form.vec_out; the runner prints VR). */
+void tcx_in_v(u32 n, u32 *w);
+u32 tcx_in_so(void);
+void tcx_vout(u32 n, const u32 *w);
 
 /* PowerPC instruction helpers, bit-exact with the reference model (the oracle). Integer helpers take and return
  * whole 64-bit registers. */
@@ -200,11 +205,77 @@ f64 ppc_fmadds(f64 a, f64 c, f64 b); /* fmadds: a * c + b, rounded to single */
 f64 ppc_fmsubs(f64 a, f64 c, f64 b); /* fmsubs */
 f64 ppc_fnmadds(f64 a, f64 c, f64 b); /* fnmadds */
 f64 ppc_fnmsubs(f64 a, f64 c, f64 b); /* fnmsubs */
+f64 ppc_fmadds_slow(f64 a, f64 c, f64 b); /* fmadds by the general route (rounding-mode change; tc_ppc.c) */
+f64 ppc_fmsubs_slow(f64 a, f64 c, f64 b); /* fmsubs by the general route */
 f64 ppc_fsqrt(f64 x);                /* fsqrt */
 f64 ppc_fsqrts(f64 x);               /* fsqrts: rounded to single */
 f64 ppc_fsel(f64 a, f64 c, f64 b);   /* fsel fD,fA,fC,fB: a >= 0.0 ? c : b (NaN a gives b) */
 f64 ppc_fabs(f64 x);                 /* fabs: clears the sign bit */
 f64 ppc_fnabs(f64 x);                /* fnabs: sets the sign bit */
 f64 ppc_fneg(f64 x);                 /* fneg: flips the sign bit */
+
+/* -- single-precision multiply-add, inline fast path ----------------------------------------------------------- *
+ * With TC_FMA_FUSED (the default) fmadds rounds the exact a * c + b once to single. The general route (tc_ppc.c
+ * fma_single) sets the rounding mode toward zero around a C library fma and tests the inexact flag: five library
+ * calls an op. TC_FMA_FAST=1 (the default) computes the same bits inline, with no rounding-mode change, whenever
+ *   a and c are finite singles ((f64)(f32)x == x) and |b| < 2^1000;
+ * otherwise (a NaN or infinite operand, a or c not a single, a huge b) it calls the general route. TC_FMA_FAST=0
+ * keeps every op on the general route: the answer key.
+ * Why it is exact (host rounding to nearest, which is the only mode the runtime runs translated code in: mtfsf keeps
+ * FPSCR but does not model the rounding mode):
+ *   1. a and c have at most 24 significant bits each and exponents in [-149, 127], so p = a * c has at most 48 bits
+ *      and its lowest bit is at least 2^-298: p is exact in double (53 bits, no overflow, no underflow).
+ *   2. |p| < 2^256 and |b| < 2^1000, so s = p + b and the TwoSum steps cannot overflow; TwoSum (Knuth) then gives
+ *      e with s + e == p + b exactly (it holds with gradual underflow too), so the exact result is s + e.
+ *   3. The round-to-odd double of s + e: s itself when e == 0 or s is odd; else the neighbour of s on e's side
+ *      (bits + 1 when e has s's sign, bits - 1 when not), which is the odd one of the two doubles around s + e. s is
+ *      never 0 when e != 0 (p and b are multiples of 2^-1074, so a sum that rounds to 0 is exact).
+ *   4. Rounding that round-to-odd double (53 bits >= 24 + 2) to single gives the single rounding of the exact value,
+ *      as the general route's toward-zero-plus-sticky-bit double does; the zero signs are IEEE's for p + b in both.
+ * The NaN result rules (fma_res) need a NaN or infinite operand, so they stay on the general route. The same
+ * TwoSum idea is the VMX scalar body's (xv_simd.h xv_fma1). Bit-for-bit against the general route: 2026-11-25 proof. */
+#ifndef TC_FMA_FUSED
+#define TC_FMA_FUSED 1
+#endif
+#ifndef TC_FMA_FAST
+#define TC_FMA_FAST 1
+#endif
+#if TC_FMA_FUSED && TC_FMA_FAST
+static __forceinline u64 tc_fma_f2u(f64 x) { union { f64 f; u64 u; } v; v.f = x; return v.u; }
+static __forceinline f64 tc_fma_u2f(u64 x) { union { u64 u; f64 f; } v; v.u = x; return v.f; }
+/* 1 when the fast path holds: a, c finite singles (p = a * c finite and exact), |b| < 2^1000 */
+static __forceinline int tc_fmas_ok(f64 a, f64 c, f64 p, f64 b)
+{
+    return (f64)(f32)a == a && (f64)(f32)c == c && p - p == 0.0 && (tc_fma_f2u(b) << 1) < (0x7e7ull << 53);
+}
+/* the exact p + b rounded once to single (p exact, steps 2-4 above) */
+static __forceinline f64 tc_fmas_rto(f64 p, f64 b)
+{
+    f64 s = p + b, bv = s - p, e = (p - (s - bv)) + (b - bv);
+    u64 sb = tc_fma_f2u(s);
+    if (e != 0.0 && !(sb & 1)) sb += ((tc_fma_f2u(e) ^ sb) >> 63) ? ~0ull : 1ull;
+    return (f64)(f32)tc_fma_u2f(sb);
+}
+static __forceinline f64 tc_fmadds_i(f64 a, f64 c, f64 b)
+{
+    f64 p = a * c;
+    return tc_fmas_ok(a, c, p, b) ? tc_fmas_rto(p, b) : ppc_fmadds_slow(a, c, b);
+}
+static __forceinline f64 tc_fmsubs_i(f64 a, f64 c, f64 b)
+{
+    f64 p = a * c;
+    return tc_fmas_ok(a, c, p, b) ? tc_fmas_rto(p, -b) : ppc_fmsubs_slow(a, c, b);
+}
+/* the fnm forms negate the rounded result; a NaN result keeps its sign (tc_ppc.c fnm) */
+static __forceinline f64 tc_fnm_i(f64 r) { return r == r ? tc_fma_u2f(tc_fma_f2u(r) ^ 0x8000000000000000ull) : r; }
+static __forceinline f64 tc_fnmadds_i(f64 a, f64 c, f64 b) { return tc_fnm_i(tc_fmadds_i(a, c, b)); }
+static __forceinline f64 tc_fnmsubs_i(f64 a, f64 c, f64 b) { return tc_fnm_i(tc_fmsubs_i(a, c, b)); }
+#ifndef TC_PPC_OUTOFLINE /* translated code: the calls compile inline (tc_ppc.c keeps the out-of-line functions) */
+#define ppc_fmadds tc_fmadds_i
+#define ppc_fmsubs tc_fmsubs_i
+#define ppc_fnmadds tc_fnmadds_i
+#define ppc_fnmsubs tc_fnmsubs_i
+#endif
+#endif
 
 #endif

@@ -26,6 +26,7 @@ static inline int tcrt_mmio(u32 a)
 
 int tcrt_init(const char *dol, const char *code_ranges);
 void tcrt_reset(void);
+int tcrt_done(void); /* the runner's exit code at the end of the run (tc_reset.h) */
 void tcrt_poke(u32 addr, const u8 *data, u32 len);
 /* Scripted call results per vector (vectors.txt C and D; TcOracle.RETS): 16 words, then any later call's the oracle's
  * repair or a genretptr hint made a pointer (TcOracle.lateOf). A word a line does not have is 0, and so is a call's

@@ -223,10 +223,12 @@ void sat_vdp_report(void)
 /* the frame boundary: the vertical blank starts */
 void sat_vblank_in(void)
 {
+    sat_time_trace_vb(); /* --time-trace (sat_call.c) */
     g_vblank_flag = 1;
     sat_perf_vblank();
     sat_sample();
     sat_vblank_counted();
+    sat_pad_tick(); /* the pads read for a game that asks this blank (sat_input.c) */
     sat_frame_limit_check();
     sat_present();
     v1_frame_change();

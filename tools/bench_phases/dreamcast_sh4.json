@@ -1,0 +1,27 @@
+{
+  "about": "tools/bench_rawc.py: how this target's TcPrepare stack samples (core/ghidra_serve/TcServe.java Sampler) are named. passes: the method TcPrepare.run was in; kinds: the outermost frame matching inner, by prefix, first match wins.",
+  "inner": "^ghidra\\.app\\.emulator\\.EmulatorHelper\\.|^ghidra\\.app\\.decompiler\\.DecompInterface\\.|^java\\.nio\\.file\\.Files\\.write|^ghidra\\.program\\.model\\.block\\.",
+  "passes": {
+    "TcVectors.makeVectors": "vectors",
+    "TcReach.run": "reach",
+    "TcBoundPass.run": "bound",
+    "TcAlign.replace": "align",
+    "TcAlign.fix": "align",
+    "TcFpu.once": "fpu",
+    "TcBoundPass.edges": "edge",
+    "Files.write": "write harness",
+    "-": "outside TcPrepare.run (script load)"
+  },
+  "other_pass": "set-up (decompile, prototypes, callees)",
+  "kinds": [
+    ["EmulatorHelper.<init>", "emulator construction"],
+    ["EmulatorHelper.step", "emulation"],
+    ["EmulatorHelper.run", "emulation"],
+    ["EmulatorHelper.dispose", "emulator dispose"],
+    ["EmulatorHelper.", "emulator access"],
+    ["DecompInterface.", "decompile"],
+    ["Files.write", "write files"],
+    ["BasicBlockModel.", "block model"]
+  ],
+  "other_kind": "script code"
+}

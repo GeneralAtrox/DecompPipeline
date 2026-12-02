@@ -34,7 +34,7 @@ void cpu_present_report(void);                             /* --present-check: t
  * kept by the poster until no slot can still show it (8 posts). Given before cpu_present_post(_wide); n 0 for none. */
 typedef struct PresentImage { u32 id, w, h; const u32 *px; void *srv; } PresentImage; /* srv: its texture, made ahead (cpu_present_prepare) or NULL */
 void cpu_present_prepare(PresentImage *im);   /* any thread: the image's texture made now, so the frame that first shows it does not pay */
-void cpu_present_unprepare(PresentImage *im); /* that texture let go (the image is no longer posted) */
+void cpu_present_unprepare(PresentImage *im); /* that texture let go (the image is no longer posted); with a showing thread it is released there, a few a frame */
 typedef struct PresentOverlay { float x, y, w, h; const PresentImage *img; } PresentOverlay;
 void cpu_present_overlay(const PresentOverlay *o, unsigned n);
 

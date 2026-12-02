@@ -1,0 +1,16 @@
+Raw C benchmark SJOYCEVirtex24-20261128-224947-s5: 60 functions, 5 slots, 8 jobs, kill 300 s
+functions/min 7.45 (prepare 416 s + judge 67 s; set-up 1 s and runner replays not counted)
+prepare: hit limit 4, prepared 56; slot busy share 1.00 0.96 0.96 0.77 1.00; CPU 66.9% / judge 71.6%
+prepare phases (s, sum): jvm 31, startup 23, open 107, project 36, program 71, script 583, exit 0, post 6, total 1952
+script by pass (s): vectors 1213, set-up (decompile, prototypes, callees) 308, reach 82, outside TcPrepare.run (script load) 39, bound 23, write harness 1, fpu 0
+script by kind (s): emulation 919, script code 615, decompile 86, emulator access 42, emulator construction 3, write files 1, emulator dispose 0, block model 0
+oracle: 21994 runs, 6465749 steps
+judge per function (median s): translate_s 0.79, compile_s 0.641, runner_s 5.633, rest_s 0.344, judge_s 6.575
+runner (median s over 12): new_exe_start 0.0254, start 0.0143, init 0.0383, resets 0.4289, parse 0.0158, function 0.0113, whole 0.508, vectors 96.0
+bytes: harness 56.4 MB, judge scratch 61.3 MB, Ghidra copies 474 MB (set-up)
+guards: harness vs project {'compared': 56, 'stamp_equal': 56, 'vectors.txt': 56, 'expected.txt': 56, 'oracle_summary.json': 56, 'meta.json': 56, 'differ': []}; files changed outside the run folder: 0
+  slowest 8c220a3c: hit limit 300.61 s; vectors 200, reach 69, outside TcPrepare.run (script load) 1, set-up (decompile, prototypes, callees) 1
+  slowest 8c2568a8: hit limit 300.531 s; vectors 268, set-up (decompile, prototypes, callees) 2, outside TcPrepare.run (script load) 0
+  slowest 8c22755a: hit limit 300.5 s; vectors 269, set-up (decompile, prototypes, callees) 1, outside TcPrepare.run (script load) 1, write harness 0
+  slowest 8c258718: hit limit 300.407 s; vectors 270, outside TcPrepare.run (script load) 1, set-up (decompile, prototypes, callees) 1, write harness 0
+  slowest 8c26f53c: prepared 121.938 s; vectors 121, outside TcPrepare.run (script load) 1, set-up (decompile, prototypes, callees) 0, write harness 0

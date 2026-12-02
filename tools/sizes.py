@@ -3,15 +3,14 @@
 The cap counts the kinds an agent reads whole (.py .java .c .h .html .md); data and proof json are exempt, and so is
 vendored code (any path through a third_party/ folder, e.g. port/imgtool's stb headers: not ours to split). DP had 65
 such files over the cap when this landed (the four translators' translate.py the largest), so the cap is a ratchet:
-tests/sizes_over_400.txt lists each file over it with its line count, and tests/test_sizes.py fails when a file not in
-the list goes over the cap or a listed file grows. A split shrinks the list: run --ratchet to record it.
+tools/merge_allow.txt lists each file over it ("size" lines) with its line count, and tools/merge_check.py refuses a
+merge when a file not in the list goes over the cap or a listed file grows. A split shrinks the list: merge_check.py --ratchet.
 
     python tools/sizes.py              the files of this DP checkout over the cap, and any ratchet breach
-    python tools/sizes.py --ratchet    rewrite the list after files shrank or left it (refused on a breach)
 decomp.py sizes runs this without --project; with --project it lists that project's own files with over_cap.
 
 Nearest existing: decomp.py sizes - it listed a project's files over the cap but needed --project, read DP's files only
-through paths.TOOL, and was in no test, so the cap drifted; it now calls over_cap here.
+through paths.TOOL, and was in no check, so the cap drifted; it now calls over_cap here.
 """
 import argparse
 import pathlib
@@ -21,7 +20,7 @@ import sys
 TOOL = pathlib.Path(__file__).resolve().parents[1]
 CAP = 400
 EXTS = {".py", ".java", ".c", ".h", ".html", ".md"}
-BASELINE = TOOL / "tests" / "sizes_over_400.txt"
+BASELINE = TOOL / "tools" / "merge_allow.txt"  # its "size" lines (tools/merge_check.py)
 
 
 def lines(p):
@@ -52,19 +51,13 @@ def current(root=TOOL):
 
 
 def read_baseline(path=BASELINE):
+    """{path: allowed line count} from the allow-list's "size" lines (check, count, path, what; tab-separated)."""
     base = {}
     for ln in path.read_text(encoding="utf-8").splitlines():
-        if ln.strip() and not ln.startswith("#"):
-            n, f = ln.split(None, 1)
-            base[f.strip()] = int(n)
+        f = ln.split("	")
+        if len(f) >= 3 and f[0] == "size":
+            base[f[2]] = int(f[1])
     return base
-
-
-def write_baseline(over, path=BASELINE):
-    head = ("# tools/sizes.py: the files over the 400-line cap and their line counts. A file may only leave this list or\n"
-            "# shrink (tests/test_sizes.py); after a split run  python tools/sizes.py --ratchet\n")
-    body = "".join(f"{n:5d}  {f}\n" for f, n in sorted(over.items(), key=lambda kv: (-kv[1], kv[0])))
-    path.write_text(head + body, encoding="utf-8", newline="\n")
 
 
 def breaches(over, base):
@@ -80,8 +73,7 @@ def breaches(over, base):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--ratchet", action="store_true", help="rewrite tests/sizes_over_400.txt (shrinks only)")
-    a = ap.parse_args(argv)
+    ap.parse_args(argv)
     over = current()
     if over is None:
         print("git not available: the cap is checked over the files git tracks")
@@ -93,9 +85,6 @@ def main(argv=None):
     for b in bad:
         print("RATCHET:", b)
     print(f"{len(over)} file(s) over {CAP} lines, {sum(n - CAP for n in over.values())} lines beyond the cap")
-    if a.ratchet and not bad:
-        write_baseline(over)
-        print(f"wrote {BASELINE.relative_to(TOOL).as_posix()} ({len(base) - len(over)} file(s) fewer)")
     return 1 if bad else 0
 
 

@@ -1,0 +1,14 @@
+Raw C benchmark SJOYCEVirtex24-20261128-224711-s3: 3 functions, 3 slots, 8 jobs, kill 300 s
+functions/min 3.07 (prepare 48 s + judge 10 s; set-up 1 s and runner replays not counted)
+prepare: prepared 3; slot busy share 0.96 0.75 0.95; CPU 59.4% / judge 49.2%
+prepare phases (s, sum): jvm 13, startup 13, open 64, project 19, program 45, script 38, exit 0, post 1, total 129
+script by pass (s): set-up (decompile, prototypes, callees) 17, vectors 14, bound 5, outside TcPrepare.run (script load) 2, write harness 0, reach 0
+script by kind (s): script code 23, emulation 11, decompile 3, emulator access 1, emulator construction 0, emulator dispose 0, write files 0
+oracle: 1069 runs, 235575 steps
+judge per function (median s): translate_s 0.734, compile_s 0.374, runner_s 3.22, rest_s 2.69, judge_s 6.22
+runner (median s over 3): new_exe_start 0.0263, start 0.0146, init 0.0371, resets 0.434, parse 0.0147, function 0.026, whole 0.5197, vectors 97
+bytes: harness 3.5 MB, judge scratch 22.2 MB, Ghidra copies 190 MB (set-up)
+guards: harness vs project {'compared': 3, 'stamp_equal': 3, 'vectors.txt': 3, 'expected.txt': 3, 'oracle_summary.json': 3, 'meta.json': 3, 'differ': []}; files changed outside the run folder: 0
+  slowest 8c013efc: prepared 46.594 s; vectors 7, set-up (decompile, prototypes, callees) 5, bound 4, outside TcPrepare.run (script load) 1
+  slowest 8c016f84: prepared 46.125 s; set-up (decompile, prototypes, callees) 11, vectors 4, outside TcPrepare.run (script load) 1, write harness 0
+  slowest 8c014406: prepared 36.391 s; vectors 3, bound 1, set-up (decompile, prototypes, callees) 1, outside TcPrepare.run (script load) 1

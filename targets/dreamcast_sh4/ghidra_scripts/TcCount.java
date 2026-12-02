@@ -33,7 +33,16 @@ public class TcCount {
     final Map<Long, Map<Integer, long[]>> ops = new TreeMap<>();
     final Set<Long> dts = new TreeSet<>();  // the watched compares that are dt
 
+    // TcMemo's small switch: each instruction's compare parse by offset, for one program (made again for another;
+    // TcServe puts both back to null per request). {1 for dt else 0, the register numbers REG finds}; null: none.
+    private static Program parseProg;
+    private static TcMemo.Table<TcMemo.Entry<int[]>> parsed;
+
     void observe(EmulatorHelper emu, List<Instruction> step) {
+        if (TcMemo.smallOn()) {
+            observeKept(emu, step);
+            return;
+        }
         for (Instruction in : step) {
             Matcher m = CMP.matcher(in.toString().toLowerCase());
             if (!m.matches() || m.group(3).contains("#")) continue;
@@ -48,6 +57,57 @@ public class TcCount {
                 else fl[1] = v;
             }
         }
+    }
+
+    // observe with each instruction's parse kept: the same map updates and register reads, in the same order.
+    private void observeKept(EmulatorHelper emu, List<Instruction> step) {
+        for (Instruction in : step) {
+            int[] c = parse(in);
+            if (c == null) continue;
+            Map<Integer, long[]> at = ops.computeIfAbsent(in.getAddress().getOffset(), k -> new TreeMap<>());
+            if (c[0] == 1) dts.add(in.getAddress().getOffset());
+            for (int i = 1; i < c.length; i++) {
+                int n = c[i];
+                long v = new BigInteger(1, emu.readRegister("r" + n).toByteArray()).longValue() & 0xffffffffL;
+                long[] fl = at.get(n);
+                if (fl == null) at.put(n, new long[] {v, v});
+                else fl[1] = v;
+            }
+        }
+    }
+
+    private static int[] parse(Instruction in) {
+        Program p = in.getProgram();
+        if (p != parseProg || parsed == null) {
+            parseProg = p;
+            parsed = new TcMemo.Table<>();
+        }
+        long k = in.getAddress().getOffset();
+        TcMemo.Entry<int[]> e = parsed.get(k);
+        if (e == null) {
+            TcMemo.miss(TcMemo.COUNT);
+            e = new TcMemo.Entry<>(parseFresh(in));
+            parsed.put(k, e);
+            return e.value;
+        }
+        TcMemo.hit(TcMemo.COUNT);
+        if (e.checked) return e.value;
+        e.checked = true;
+        int[] fresh = parseFresh(in);
+        return TcMemo.same(TcMemo.COUNT, in.getAddress(), Arrays.equals(fresh, e.value)) ? e.value : fresh;
+    }
+
+    // observe's parse of one instruction (CMP, then REG over its operands).
+    private static int[] parseFresh(Instruction in) {
+        Matcher m = CMP.matcher(in.toString().toLowerCase());
+        if (!m.matches() || m.group(3).contains("#")) return null;
+        List<Integer> regs = new ArrayList<>();
+        Matcher r = REG.matcher(m.group(3));
+        while (r.find()) regs.add(Integer.parseInt(r.group(1)));
+        int[] out = new int[regs.size() + 1];
+        out[0] = m.group(1).equals("dt") ? 1 : 0;
+        for (int i = 0; i < regs.size(); i++) out[i + 1] = regs.get(i);
+        return out;
     }
 
     // The loop's compare addresses (for a refusal reason).

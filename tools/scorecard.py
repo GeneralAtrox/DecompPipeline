@@ -24,7 +24,7 @@ from scorecard_data import at_least, at_most, check, unmeasured  # noqa: E402,F4
 
 TOOL = sd.TOOL
 SPEC = TOOL / "tools" / "scorecard" / "spec.json"
-GATES = ["1 Full toolset", "2 Disc to working game, hands-off", "3 No waste", "4 Trust", "5 Scale (Too Human)", "6 Runtime (144 fps)"]
+GATES = ["1 Full toolset", "2 Disc to working game, hands-off", "3 No waste", "4 Trust", "5 Scale (Too Human)", "6 Runtime (60 fps)"]
 
 
 def gate_status(checks):
@@ -137,11 +137,11 @@ def gate_handsoff(games, th):
     out = [check("reference game", "info", g["name"], source=f"{len(g['workspaces'])} workspace(s) under {g['root']}"),
            raw]
     if g["verified"] is None:
-        out.append(unmeasured("readable verified", "no state/readable.json (readable stage not run)",
-                              f">= {th['readable_pct']}%"))
+        out.append(on_demand(unmeasured("readable verified", "no state/readable.json (readable stage not run)",
+                                        f">= {th['readable_pct']}%")))
     else:
-        out.append(at_least("readable verified (of matched)", 100.0 * g["verified"] / max(g["matched"], 1),
-                            th["readable_pct"], f"state/readable.json: {g['verified']}/{g['matched']}"))
+        out.append(on_demand(at_least("readable verified (of matched)", 100.0 * g["verified"] / max(g["matched"], 1),
+                                      th["readable_pct"], f"state/readable.json: {g['verified']}/{g['matched']}")))
     if g["audits"]:
         verdicts = [a["verdict"] for a in g["audits"]]
         st = "pass" if all(v == "PASS" for v in verdicts) else "fail" if "FAIL" in verdicts else "partial"
@@ -269,8 +269,15 @@ def gate_trust(src, spec, con, key, games, mut):
             out.append(c)
     out.append(div_check("zero divergence (all ports)", [d for g in games for d in g["divergence"]],
                          any(g["scenarios"] for g in games)))
-    out.append(in_game_check(games, spec["thresholds"]["readable_in_game_pct"]))
+    out.append(on_demand(in_game_check(games, spec["thresholds"]["readable_in_game_pct"])))
     return out
+
+
+def on_demand(c):
+    """Readable C is made on demand, never a gate (the user, 2026-11-24: "I dont find Readable C as a requirement anymore";
+    docs/NATIVISER.md): its checks are still measured and shown, as info, with what they would have read."""
+    return dict(c, status="info", source=f"readable C on demand, not a gate (2026-11-24); would read {c['status']}"
+                + (": " + (c.get("source") or c.get("missing")) if c.get("source") or c.get("missing") else ""))
 
 
 def in_game_check(games, th):

@@ -2,6 +2,8 @@
  * check's answer is the console's own and never scaled. */
 #include <SDL3/SDL.h>
 #include "audio_out.h"
+#include "console.h"
+#include "host.h"
 #include "perf.h"
 
 enum { MAX_OUTS = 8, GAP_MS = 100 };
@@ -107,6 +109,7 @@ AudioOut *audio_out_open_format(u32 rate, u32 channels, int is_float)
         port_log("audio: no output device (%s)\n", SDL_GetError());
         return NULL;
     }
+    host_audio_name(port_console.game); /* the volume mixer's name for it (host_app_name.cpp) */
     a->frame_bytes = channels * (is_float ? 4u : 2u), a->gain = 1.0f, a->need = NULL, a->need_user = NULL;
     a->rate = rate, a->ratio = 1.0f, a->level = 0, a->trim = 0, a->took = 0, a->acc = 0, a->starving = 0;
     SDL_SetAtomicInt(&a->put, 0), SDL_SetAtomicInt(&a->put_ms, 0), SDL_SetAtomicInt(&a->ppm, 1000000);

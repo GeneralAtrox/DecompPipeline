@@ -11,6 +11,7 @@
 #include <fenv.h>
 #include <math.h>
 #include <string.h>
+#define TC_PPC_OUTOFLINE 1 /* the out-of-line ppc_fmadds family is defined here (tc_rt.h) */
 #include "tc_rt.h"
 
 #ifndef TC_FMA_FUSED
@@ -331,9 +332,19 @@ static f64 fma_single(f64 a, f64 c, f64 b)
 
 f64 ppc_fmadd(f64 a, f64 c, f64 b) { return fma_res(fma(a, c, b), a, c, b, 0); }
 f64 ppc_fmsub(f64 a, f64 c, f64 b) { return fma_res(fma(a, c, -b), a, c, b, 0); }
-f64 ppc_fmadds(f64 a, f64 c, f64 b) { return fma_res(fma_single(a, c, b), a, c, b, 1); }
-f64 ppc_fmsubs(f64 a, f64 c, f64 b) { return fma_res(fma_single(a, c, -b), a, c, b, 1); }
+/* The general route, every operand: the answer key for tc_rt.h's inline fast path (TC_FMA_FAST=0 uses it alone). */
+f64 ppc_fmadds_slow(f64 a, f64 c, f64 b) { return fma_res(fma_single(a, c, b), a, c, b, 1); }
+f64 ppc_fmsubs_slow(f64 a, f64 c, f64 b) { return fma_res(fma_single(a, c, -b), a, c, b, 1); }
+#if TC_FMA_FAST
+f64 ppc_fmadds(f64 a, f64 c, f64 b) { return tc_fmadds_i(a, c, b); }
+f64 ppc_fmsubs(f64 a, f64 c, f64 b) { return tc_fmsubs_i(a, c, b); }
 #else
+f64 ppc_fmadds(f64 a, f64 c, f64 b) { return ppc_fmadds_slow(a, c, b); }
+f64 ppc_fmsubs(f64 a, f64 c, f64 b) { return ppc_fmsubs_slow(a, c, b); }
+#endif
+#else
+f64 ppc_fmadds_slow(f64 a, f64 c, f64 b) { return ppc_fmadds(a, c, b); }
+f64 ppc_fmsubs_slow(f64 a, f64 c, f64 b) { return ppc_fmsubs(a, c, b); }
 f64 ppc_fmadd(f64 a, f64 c, f64 b)
 {
     f64 p = a * c;

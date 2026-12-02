@@ -28,7 +28,7 @@ every function Ghidra found (tools/decode_check.py), through the Ghidra broker l
   console <id> <name> <game> [--dir DIR]
       A new console on the port base (port/base, port/README.md "Adding a console"): copies port/base/template/console_template.c
       to <DIR>/console_<id>.c (default port/<id>/) with every function of base/console.h stubbed and the id, console name
-      and game name filled in. What is left is the machine: the drift test (tests/test_port_base.py) fails until the kit's
+      and game name filled in. What is left is the machine: tools/merge_check.py (drift) refuses a merge until the kit's
       files hold none of the base's parts (a window, pad reads, a log, a menu).
   ghidra <workspace>
       `decomp.py setup` (import, analysis, TcSetup, the catalog fixups, TcCatalog), then `check`.
@@ -246,6 +246,12 @@ def setup(image, ws, target=None, name=None, fields=None, files=(), context=(), 
     else:
         raise SystemExit(f"{target}: not a disc target of this tool")
     cfg.update(extra)
+    if target == "dreamcast_sh4":  # the proven oracle switches, as AutoOnboard/onboard_dc.SWITCHES (--fields may set them)
+        for k in ("ghidra_ctx_cap", "oracle_step_memo", "oracle_tail_memo", "oracle_small_memo",
+                  "oracle_decode_memo"):
+            cfg.setdefault(k, True)
+    elif target == "saturn_sh2":  # the decode memo only (TcDecode decodes SH-2 the same way; the other switches are SH-4 scripts)
+        cfg.setdefault("oracle_decode_memo", True)
     (ws / "project.json").write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8", newline="\n")
     if target == "dreamcast_sh4":
         write_starter_map(ws)
@@ -294,17 +300,28 @@ def timing(ws, step, seconds, **more):
 
 
 def ghidra_step(ws):
+    """decomp.py setup, then the decode check; ghidra_setup "phases" holds the launch's phase seconds (core/setup_phases,
+    DP_SETUP_PHASES=0 off)."""
     ws = pathlib.Path(ws).resolve()
+    phases_f = ws / "state" / "ghidra_setup_phases.json"
+    phases_f.unlink(missing_ok=True)
+    env, dec = dict(os.environ), os.environ.get("DP_SETUP_DECODE", "1") != "0"  # the decode check inside the launch
+    if dec:
+        (ws / "state" / "decode_check.tsv").unlink(missing_ok=True)
+        env["DP_SETUP_DECODE_OUT"] = str(ws / "state" / "decode_check.tsv")
     t = time.perf_counter()
-    rc = subprocess.run([sys.executable, str(TOOL / "decomp.py"), "--project", str(ws), "setup"]).returncode
-    timing(ws, "ghidra_setup", time.perf_counter() - t, rc=rc)
+    rc = subprocess.run([sys.executable, str(TOOL / "decomp.py"), "--project", str(ws), "setup"], env=env).returncode
+    phases = json.loads(phases_f.read_text(encoding="utf-8")) if phases_f.exists() else None
+    timing(ws, "ghidra_setup", time.perf_counter() - t, rc=rc, **({"phases": phases} if phases else {}))
     if rc:
         print(f"decomp.py setup failed (exit {rc}): no decode check")
         return rc
-    return check_step(ws)
+    return check_step(ws, in_setup=(phases or {}) if dec else None)
 
 
-def check_step(ws):
+def check_step(ws, in_setup=None):
+    """in_setup: the setup launch's phases ({} without them): TcDecodeCheck ran in it (core/setup_phases), its log
+    is ghidra_setup.log and its seconds the TcDecodeCheck phase; None: the check's own read-only launch."""
     ws = pathlib.Path(ws).resolve()
     os.environ["DECOMP_PROJECT"] = str(ws)
     sys.path.insert(0, str(TOOL))
@@ -312,10 +329,13 @@ def check_step(ws):
     cfg = paths.config()
     out = paths.STATE / "decode_check.tsv"
     t = time.perf_counter()
-    log = ghidra._headless(cfg, ["-process", cfg["binary_path"].name, "-noanalysis", "-readOnly",
-                                 "-scriptPath", str(TOOL / "tools" / "ghidra_tools"), "-postScript", "TcDecodeCheck.java",
-                                 str(out)], "ghidra_decode_check.log", timeout=ghidra.whole_timeout(cfg))
-    ghidra_s = time.perf_counter() - t
+    if in_setup is not None:
+        log, ghidra_s = (paths.STATE / "ghidra_setup.log").read_text(encoding="utf-8"), in_setup.get("TcDecodeCheck", 0.0)
+    else:
+        log = ghidra._headless(cfg, ["-process", cfg["binary_path"].name, "-noanalysis", "-readOnly",
+                                     "-scriptPath", str(TOOL / "tools" / "ghidra_tools"), "-postScript",
+                                     "TcDecodeCheck.java", str(out)], "ghidra_decode_check.log", timeout=ghidra.whole_timeout(cfg))
+        ghidra_s = time.perf_counter() - t
     counts, bad, empty = decode_check.check(decode_check.read_rows(out), cfg)
     ok = decode_check.report(counts, bad, empty)
     m = re.search(r"TcDecodeCheck: (\d+) functions", log)
@@ -324,7 +344,7 @@ def check_step(ws):
               f"{counts['functions']}: FAILS")
         ok = False
     timing(ws, "decode_check", time.perf_counter() - t, ghidra_s=round(ghidra_s, 1), passes=ok, **counts,
-           no_instruction=empty)
+           no_instruction=empty, **({"in_setup": True} if in_setup is not None else {}))
     return 0 if ok else 1
 
 

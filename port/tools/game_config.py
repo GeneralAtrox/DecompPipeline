@@ -1,8 +1,7 @@
 """The game's port configuration, game.json, in the game's port folder (see port/CONTRACT.md for every key).
 
-Paths in game.json are relative to the folder that holds it. The kit reads it; nothing game-specific lives in the
-kit itself. load() validates and resolves; the write_* functions emit the generated files the kit's runtime and
-CMakeLists.txt read: include/port_config.h, port_entry.c and port_files.cmake.
+Paths in game.json are relative to the folder that holds it; nothing game-specific lives in the kit. load() validates and resolves;
+the write_* functions (and media_table.py) emit the generated files: include/port_config.h, port_entry.c, port_files.cmake, port_media.c.
 """
 import json
 import os
@@ -14,6 +13,7 @@ import time
 import tx_edits  # noqa: E402 (game.json extra_ram, move_tables, tx_edits)
 import part_draw  # noqa: E402 (beside this file, as every importer of game_config has it on the path)
 import play_keys  # noqa: E402 (game.json coop, pads, game_menu)
+import media_table  # noqa: E402 (game.json media: the clip table, port_media.c)
 import pack_builds as _pack_builds  # noqa: E402 (game.json pack_builds, vram_init)
 from contract_doc import GAME_KEYS, SATURN_KEYS  # noqa: E402,F401 (each kit's game.json keys with their meanings)
 
@@ -292,7 +292,7 @@ def load(game_dir):
             "part_draw": part_draw.config(raw.get("part_draw"), wrap, hardware, wide_cull, ConfigError),
             "sq_fast": sq_fast, "game_o2": game_o2, **players, "console": console, "arrows": arrows, "left_stick": left_stick, "widescreen": widescreen, "interp_scene": interp_scene, "present_thread": present_thread, "audio_catchup": audio_catchup, "border_edges": border_edges, "loose_dir": raw.get("loose_dir"), "texture_pack": path("texture_pack"), "pack_builds": pack_builds, "texture_pack_choice": texture_pack_choice, "aica_arm": aica_arm, "aica_arm_fast": aica_arm_fast, "aica_arm_native": native_c, **tx_edits.configs(raw, game_dir, ConfigError), "kamui1": kamui1, "vram_init": vram_init, "sprite_fields": sprite_fields, "sq_queue_only": sq_queue_only,
             "lockstep_sample_pcs": pcs, "lockstep_rtc_pcs": rtc, "lockstep_scene_pcs": scene,
-            "translator_c": tc, "tx_first": first, "spin_words": spin, "not_code": not_code, "contract": contract}
+            "translator_c": tc, "tx_first": first, "spin_words": spin, "not_code": not_code, "contract": contract, "media": media_table.parse(raw.get("media"), ConfigError)}
 
 
 def c_string(s):

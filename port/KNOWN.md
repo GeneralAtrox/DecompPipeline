@@ -25,7 +25,7 @@ memory is coherent. Handled: `runtime/sh4_rt.c`. Shown by: nothing (no observabl
 
 ### Copy loops of size 0
 The SHC block move with a size of 0 copies nothing; the console's `dt` loop would run 2^32 times. Handled:
-`sdk/shc_long.c`. Shown by: `tests/test_port_kit.py` `test_shc_long`.
+`sdk/shc_long.c`.
 
 ## Memory and the store queues
 
@@ -145,5 +145,5 @@ Shown by: the log; `regress.py` baselines; a checked build.
 Code 4 means a missing or unreadable disc image, but the kit also ends with 4 when the display device is lost
 (`runtime/gfx/gfx_present.c`), when the renderer has no memory for a scene (`pvr/ta_batch.c`) and when
 `--verify-assets` is given no `--assets` (`base/host_main.cpp`). A launcher reading 4 as "disc problem" is misled in
-those cases. Handled: CONTRACT.md "Exit codes" lists them. Shown by: `tests/test_port_contract.py` `test_exit_codes`.
+those cases. Handled: CONTRACT.md "Exit codes" lists them.
 `tools/lockstep.py`'s own exit 4 (divergent lists while RAM agrees) is the tool's, not port.exe's.

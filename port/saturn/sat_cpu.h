@@ -19,6 +19,7 @@ typedef struct {
     TcArgs tail_args;
     u32 last_top; /* the entry sp of the call that returned last */
     unsigned char popped[MAXDEPTH + 2]; /* per frame: the function restored pr from its stack, so it returned to its caller's caller */
+    u32 sp_pop[MAXDEPTH + 2];   /* per frame: bytes of its caller's stack arguments the function took off r15 (sat_sp_popped) */
     u32 site[MAXDEPTH + 2];     /* per frame: the return address its caller's call handed it as PR (SAT_PR_NONE: none known) */
     u32 saved[MAXDEPTH + 2][7]; /* per frame: r8..r14 as the caller held them at the call (what the frame gives back) */
     u32 ret_next;               /* sat_ret while the other CPU runs (0: none) */

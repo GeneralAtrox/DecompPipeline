@@ -1,12 +1,12 @@
-/* A movie over the game's picture, as a middleware player draws its decoded frames: runtime/media hands over each
+/* A movie over the game's picture, as a middleware player draws its decoded frames: base/media (the Core) hands over each
  * frame's Y, Cb and Cr planes (gfx_movie_show), which go to three 8-bit textures; at each frame, after the renderer
  * and before the frame is dumped or shown, the frame is drawn over the 640x480 screen (the middle of a wider or
  * taller frame) by a pixel shader that turns YCbCr into RGB (gfx_movie.hlsl). gfx_movie_hide stops drawing it.
  * A game that decodes its own movies (a format the kit has no decoder for) hands each decoded YUV422 picture, the
- * bytes it would load into texture memory, to port_movie_show_yuv422 (platform.h): it is turned into RGBA by the
- * renderer's own conversion (pvr_yuv422_rgba) and drawn the same way, in place of the textured quad the game would
- * draw through the emulated renderer. port_movie_native is the switch: --movie-native on (play runs; the default),
- * off (the emulated renderer), always (any run, a proof); a play recording keeps the choice. */
+ * bytes it would load into texture memory, to port_movie_show_yuv422 (platform.h): it is turned into RGBA with the
+ * renderer's own conversion (on the graphics card, gfx_movie_game.c; pvr_yuv422_rgba under --movie-convert cpu) and
+ * drawn the same way, in place of the textured quad the game would draw through the emulated renderer.
+ * gfx_movie_game.c has the switch (port_movie_open, port_movie_native: --movie-native). */
 #include <stdlib.h>
 #include <string.h>
 #include "gfx.h"
@@ -14,9 +14,8 @@
 #include "gfx_movie_ps.h" /* fxc: g_gfx_movie_ps */
 #include "gfx_movie_rgba_ps.h" /* fxc: g_gfx_movie_rgba_ps */
 #include "media/media.h"
+#include "media/video.h"
 #include "base.h"
-#include "console.h"
-#include "session.h"
 #include "platform.h"
 
 static ID3D11Texture2D *g_tex[3];
@@ -31,8 +30,7 @@ static ID3D11Texture2D *g_rgba_tex;
 static ID3D11ShaderResourceView *g_rgba_srv;
 static ID3D11PixelShader *g_rgba_ps;
 static u32 g_rw, g_rh, *g_rgba, g_rgba_cap;
-static int g_rgba_on; /* the picture drawn is the RGBA one (else the three planes) */
-static int g_native_want = -1; /* --movie-native: 0 off, 1 on (play runs; the default), 2 always */
+static int g_rgba_on; /* the picture drawn is the RGBA one (else the three planes); 2: gfx_movie_game.c's */
 
 /* --movie-check on (a diagnostic; off by default): every frame shown while a movie is on is read back from the frame
  * target and the mean brightness of a 64x48 grid of points inside the 640x480 screen set against the movie picture's
@@ -63,7 +61,7 @@ static u32 grid_mean(const u8 *rows, u32 stride, u32 bpp, u32 x, u32 y, u32 w, u
         const u8 *r = rows + (size_t)(y + (2u * j + 1u) * h / (2u * CHECK_GY)) * stride;
         for (u32 i = 0; i < CHECK_GX; i++) {
             const u8 *p = r + (size_t)(x + (2u * i + 1u) * w / (2u * CHECK_GX)) * bpp;
-            sum += bpp == 1u ? p[0] : ((u32)p[0] + p[1] + p[2]) / 3u;
+            sum += bpp == 1u ? p[0] : bpp == 2u ? p[1] : ((u32)p[0] + p[1] + p[2]) / 3u; /* a plane, YUV422's Y, RGBA */
         }
     }
     return (u32)(sum / (CHECK_GX * CHECK_GY));
@@ -144,6 +142,7 @@ void gfx_movie_release(void)
     g_rgba_ps = NULL;
     g_rw = g_rh = 0;
     g_rgba_on = 0;
+    gfx_movie_yuv_release();
     if (g_ps) ID3D11PixelShader_Release(g_ps);
     if (g_sampler) ID3D11SamplerState_Release(g_sampler);
     if (g_rect) ID3D11Buffer_Release(g_rect);
@@ -210,6 +209,15 @@ static int make_common(void)
     return 1;
 }
 
+/* The shader that lays an RGBA picture, and what both pictures share. */
+static int rgba_shader(void)
+{
+    if (!g_rgba_ps && FAILED(ID3D11Device_CreatePixelShader(g_gfx.dev, g_gfx_movie_rgba_ps, sizeof g_gfx_movie_rgba_ps,
+                                                           NULL, &g_rgba_ps)))
+        return 0;
+    return make_common();
+}
+
 static int make_rgba(u32 w, u32 h)
 {
     ID3D11Device *dev = g_gfx.dev;
@@ -229,10 +237,7 @@ static int make_rgba(u32 w, u32 h)
     if (FAILED(ID3D11Device_CreateTexture2D(dev, &t, NULL, &g_rgba_tex)) ||
         FAILED(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)g_rgba_tex, NULL, &g_rgba_srv)))
         return 0;
-    if (!g_rgba_ps &&
-        FAILED(ID3D11Device_CreatePixelShader(dev, g_gfx_movie_rgba_ps, sizeof g_gfx_movie_rgba_ps, NULL, &g_rgba_ps)))
-        return 0;
-    if (!make_common()) return 0;
+    if (!rgba_shader()) return 0;
     g_rw = w;
     g_rh = h;
     return 1;
@@ -275,13 +280,14 @@ void gfx_movie_lay(void)
 {
     ID3D11DeviceContext *cx = g_gfx.ctx;
     ID3D11VertexShader *vs;
-    ID3D11ShaderResourceView *none[3] = {NULL, NULL, NULL};
+    ID3D11ShaderResourceView *none[3] = {NULL, NULL, NULL}, *pic;
     D3D11_VIEWPORT vp;
     float rect[4];
     u32 scr[4];
     if (!g_on || !g_gfx.frame_rtv) return;
     vs = pvr_full_vs();
     if (!vs) return;
+    pic = g_rgba_on == 2 ? gfx_movie_yuv_picture(vs) : g_rgba_srv; /* converted now if it is new */
     /* the 640x480 screen: 4:3, in the middle of the frame */
     gfx_screen_rect(g_gfx.frame_w, g_gfx.frame_h, g_gfx.wide_k, g_gfx.tall_k, scr);
     for (int i = 0; i < 4; i++) rect[i] = (float)scr[i];
@@ -302,7 +308,7 @@ void gfx_movie_lay(void)
     ID3D11DeviceContext_VSSetShader(cx, vs, NULL, 0);
     if (g_rgba_on) {
         ID3D11DeviceContext_PSSetShader(cx, g_rgba_ps, NULL, 0);
-        ID3D11DeviceContext_PSSetShaderResources(cx, 3, 1, &g_rgba_srv);
+        ID3D11DeviceContext_PSSetShaderResources(cx, 3, 1, &pic);
     } else {
         ID3D11DeviceContext_PSSetShader(cx, g_ps, NULL, 0);
         ID3D11DeviceContext_PSSetShaderResources(cx, 0, 3, g_srv);
@@ -325,7 +331,20 @@ void gfx_movie_show(const u8 *y, const u8 *cb, const u8 *cr, u32 y_stride, u32 c
  * row), drawn over the screen from the next frame until port_movie_hide. Converted outside the lock. */
 void port_movie_show_yuv422(const void *pixels, u32 w, u32 h, u32 stride)
 {
+    int taken = 0;
     if (!pixels || w < 2u || h < 2u || stride < w * 2u) return;
+    pg_video_game_picture(); /* the video interface counts the game's pictures (video.h) */
+    if (gfx_movie_yuv_mode() && !(w & 1u)) { /* converted on the graphics card (gfx_movie_game.c), as the frame is laid */
+        gfx_lock();
+        if (g_gfx.dev && !g_broken && rgba_shader() &&
+            (taken = gfx_movie_yuv_upload((const u8 *)pixels, w, h, stride)) != 0) {
+            check_picture((const u8 *)pixels, stride, 2u, w, h);
+            g_on = 1;
+            g_rgba_on = 2;
+        }
+        gfx_unlock();
+        if (taken) return;
+    }
     if (w * h > g_rgba_cap) {
         u32 *rows = (u32 *)realloc(g_rgba, (size_t)w * h * 4u);
         if (!rows) return;
@@ -350,39 +369,10 @@ void port_movie_show_yuv422(const void *pixels, u32 w, u32 h, u32 stride)
 
 void port_movie_hide(void)
 {
+    pg_video_game_end(PG_VIDEO_FINISHED); /* the game's player has ended its movie */
     gfx_lock();
     check_summary();
     g_on = 0;
     g_rgba_on = 0;
     gfx_unlock();
-}
-
-/* --no-window on the command line: a play run that opens nothing (host_main.cpp), unlike --headless. */
-static int no_window(void)
-{
-    int argc = 0;
-    char *const *argv = host_args(&argc);
-    for (int i = 1; i < argc; i++)
-        if (!strcmp(argv[i], "--no-window")) return 1;
-    return 0;
-}
-
-/* platform.h: whether this movie's picture is drawn natively; a game asks once as each movie starts. A play run
- * (real clock, not a replay, a window or --no-window) follows --movie-native (on unless off); a check run keeps the
- * emulated renderer unless --movie-native always. The choice goes in the recording (port_play_option), so a replay of
- * a play session draws as it was played. */
-int port_movie_native(void)
-{
-    int play_run, live;
-    PortView v;
-    if (g_native_want < 0) {
-        const char *want = host_arg("--movie-native");
-        g_native_want = !want ? 1 : !strcmp(want, "always") ? 2 : strcmp(want, "off") != 0;
-    }
-    console_view(&v);
-    play_run = !host_fixed_clock() && !session_replaying() && (!v.headless || no_window());
-    live = g_native_want == 2 || (g_native_want == 1 && play_run);
-    live = port_play_option("movie-native", live) != 0;
-    port_log("movie: picture by %s\n", live ? "the kit (native)" : "the emulated renderer");
-    return live;
 }

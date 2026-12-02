@@ -18,7 +18,9 @@ with one fixed expression; this replaces any text at a listed instruction with t
 import json
 import re
 
+import gen_gate
 import move_tables
+import nativiser
 import tx_sqfast
 from overlay_slots import COMMENT
 from move_tables import INSN
@@ -30,7 +32,16 @@ ADDR = re.compile(r"[0-9a-f]{8}")
 def configs(raw, game_dir, err):
     """game_config.load's keys for the passes below and the room they move data to, each checked by its owner."""
     return {"extra_ram": move_tables.extra_ram(raw, err), "move_tables": move_tables.config(raw.get("move_tables"), err),
-            "tx_edits": config(raw.get("tx_edits"), game_dir, err)}
+            "tx_edits": config(raw.get("tx_edits"), game_dir, err), "native": native_config(raw.get("native"), err)}
+
+
+def native_config(raw, err):
+    """game.json native: the nativiser's transforms the build takes (port/tools/nativiser.py), [] when off."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or any(t not in nativiser.TRANSFORMS for t in raw) or len(set(raw)) != len(raw):
+        raise err(f"game.json native: a list of the nativiser's transforms ({', '.join(nativiser.TRANSFORMS)})")
+    return sorted(raw)
 
 
 def config(raw, game_dir, err):
@@ -105,14 +116,28 @@ def apply(tx_texts, out, write_if_changed, spec):
 
 
 def passes(cfg, tx_texts, out, write_if_changed, sq_fast=False):
-    """gen_port's rewrites of the translated C's wrappers {addr: text}, in their order, each printing its counts."""
+    """gen_port's rewrites of the translated C's wrappers {addr: text}, in their order, each printing its counts.
+    Returns the functions over tx_sqfast's size bar (DP_TX_HUGE_FN; [] when off)."""
+    huge = [] if tx_sqfast.huge_on() else None
     if sq_fast or cfg.get("sq_fast"):
-        print(f"sq_fast: {tx_sqfast.apply(tx_texts, out, write_if_changed)} translated functions with store queues")
+        keep = gen_gate.keep(out, "sq_fast", None)
+        print(f"sq_fast: {tx_sqfast.apply(tx_texts, out, write_if_changed, keep, huge)} translated functions with store queues")
+        if huge is not None:
+            print(f"{tx_sqfast.HUGE_ENV}: {tx_sqfast.HUGE_FLAG} on {', '.join(huge) or 'none'}")
     if cfg.get("tx_edits"):  # before move_tables: an edit is written with the original addresses
         print("tx_edits: %d translated functions, %d edits" % apply(tx_texts, out, write_if_changed, cfg["tx_edits"]))
     if cfg.get("move_tables"):  # after sq_fast: a wrapper may already include its rewritten copy
-        n, ends = move_tables.apply(tx_texts, out, write_if_changed, cfg["move_tables"])
+        n, ends = move_tables.apply(tx_texts, out, write_if_changed, cfg["move_tables"],
+                                    gen_gate.keep(out, "move_tables", cfg["move_tables"]))
         print(f"move_tables: {n} translated functions with moved addresses, {ends} table ends")
+    # Last, the nativised copies (nativiser.select): only a wrapper no pass above rewrote, so the text compiled is the
+    # text judged; a function a pass rewrites builds from that pass's copy of its judged file, as without "native".
+    used, why = nativiser.select(cfg.get("native"), tx_texts, out, write_if_changed, cfg.get("decomp") or out,
+                                 bool(cfg.get("game_o2")))
+    if cfg.get("native"):
+        print(f"native {','.join(cfg['native'])}: {len(used)} nativised translated functions; not taken: "
+              + (", ".join(f"{a} ({w})" for a, w in sorted(why.items())) or "none"))
+    return huge or []
 
 
 def global_address(a, moves):

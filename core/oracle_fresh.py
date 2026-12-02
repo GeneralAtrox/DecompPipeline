@@ -12,11 +12,12 @@ Re-preparing the harnesses scan() lists: tools/reprepare_stale.py --stamps (serv
 --max, resumable: a re-prepared harness carries today's stamp, so the next run skips it).
 """
 import concurrent.futures
+import os
 import pathlib
 import shutil
 import tempfile
 
-from . import callee_drift, check, ghidra, oracle_stamp, paths
+from . import callee_drift, check, ghidra, oracle_stamp, paths, ret_reg
 
 KINDS = {
     "no harness": "no harness/ADDR/meta.json",
@@ -39,22 +40,33 @@ class Stamper:
     """today(addr): the oracle stamp a prepare of addr would record now (the scripts, facts and catalog as they were
     when this Stamper was made: one per scan)."""
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, scan=False):
+        """scan=True: this Stamper lives for one scan, so the files every function's stamp reads (state/vectors.json,
+        state/fret_callers.txt, the hints folder's names) are read once with the scripts, not once per function."""
         self.cfg = cfg
         self.scripts = paths.target_scripts()
         self.scripts["TcInputs.java"] = paths.INPUTS
         self.facts = oracle_stamp.facts_hashed(ghidra.facts_body(cfg))
-        self.shared = oracle_stamp.common(self.scripts, self.facts)  # the scripts and catalog as of this Stamper
+        self.hashes = oracle_stamp.FileHashes()  # each script's hash taken once, dropped with this Stamper
+        self.shared = oracle_stamp.common(self.scripts, self.facts, fh=self.hashes)  # scripts, catalog as of now
+        self.memo = {}  # SZ facts and scoped common() of this scan (oracle_stamp.stamp_of), dropped with this Stamper
+        self.over = self.hinted = None
+        if scan:
+            self.over = paths.read_json(paths.STATE / "vectors.json") or {}
+            self.hinted = {n.lower() for n in os.listdir(paths.HINTS)} if paths.HINTS.is_dir() else set()
+            self.memo["fret"] = ret_reg.fret_callers(paths.STATE)
 
     def today(self, addr):
-        hints = paths.HINTS / f"{addr}.txt"
-        return oracle_stamp.stamp_of(self.cfg, addr, self.scripts, self.facts, hints if hints.exists() else None,
-                                     ghidra.dev_vectors(self.cfg, addr), self.cfg["vectors_hidden"], self.shared)
+        name = f"{addr}.txt"
+        hints = paths.HINTS / name
+        return oracle_stamp.stamp_of(self.cfg, addr, self.scripts, self.facts, hints if (name.lower() in self.hinted if self.hinted is not None else hints.exists()) else None,
+                                     ghidra.dev_vectors(self.cfg, addr, self.over), self.cfg["vectors_hidden"], self.shared,
+                                     self.hashes, self.memo)
 
 
 def scan(cfg, addrs):
     """{addr: (kind, detail)} of the harnesses of addrs that are not current (KINDS); current ones are left out."""
-    st, sig_of, out = Stamper(cfg), callee_drift.Signatures(paths.HARNESS), {}
+    st, sig_of, out = Stamper(cfg, scan=True), callee_drift.Signatures(paths.HARNESS), {}
     for a in addrs:
         meta = paths.read_json(paths.HARNESS / a / "meta.json")
         if not meta:
@@ -67,6 +79,7 @@ def scan(cfg, addrs):
             bad = callee_drift.drift(dict(meta, addr=meta.get("addr", a)), sig_of)
             if bad:
                 out[a] = ("callee records", ", ".join(c for c, _, _ in bad))
+    st.hashes.verify()
     return out
 
 

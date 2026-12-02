@@ -266,6 +266,7 @@ final class TcStrict {
 
     // After setEntry: null with every flag off, and outside replay().
     static TcStrict of(TcOracle o, EmulatorHelper emu) {
+        TcDecode.on(emu);  // off unless oracle_decode_memo (core/ghidra_shared/decode)
         if (o.facts.strict == 0 || !replaying) return null;
         TcStrict s = new TcStrict(o, o.facts.strict, o.workRuns);
         if ((s.flags & SNAPS) != 0) {

@@ -180,5 +180,5 @@ int main(int argc, char **argv)
     }
     fclose(in);
     fclose(out);
-    return 0;
+    return tcrt_done(); /* 0, or the reset check's code (tc_reset.h) */
 }

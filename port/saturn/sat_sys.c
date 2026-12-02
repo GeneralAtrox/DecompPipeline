@@ -127,7 +127,8 @@ int sat_sys_virtual(void) { return g_virtual; }
  * free-running timer's reads (2) and the raster's (3), each against the stream's last value. A replay of such a recording
  * delivers each blank at its count instead of by its own clock, and gives the reads the recorded values, so a frame that
  * did not wait for its blank (boot, a loading screen) gets it at the same place. Nothing is kept on the fixed clock or
- * --det: those repeat by themselves, and their recordings stay as they were. */
+ * --det: those repeat by themselves, and their recordings stay as they were. On the real clock the replay's blank then waits
+ * for its time at that safe point (replay_pace). */
 enum { CK_BLANK = 1, CK_FRT = 2, CK_RASTER = 3 };
 static u32 g_polls, g_kept_last[SESSION_CLOCK_KINDS];
 static int clock_kept(int kind) { return session_clock_replay(kind) || (!g_virtual && !g_det && !g_fast); }
@@ -154,6 +155,34 @@ void sat_sys_set(u32 hz, int fast)
     g_hz = hz ? hz : 50u;
     g_period_us = 1000000u / g_hz;
     g_fast = fast;
+}
+
+/* A real-clock replay delivers each blank at its recorded count (sat_irq_poll), which a faster run reaches early: without a
+ * wait it ran ahead of real time, and its sound (the recorded samples a blank, sat_scsp.c) filled the device's queue and was
+ * dropped (Dragon Force, 2026-11-22: replays at about 1.4 times real time lost 17-20 % of their sound and crackled; an
+ * in-between frame due and never drawn left sat_spin nothing to wait for). So the blank waits here, at the same safe point,
+ * until its time: the period after the last blank (g_next), and the sound queued past its margin played out
+ * (sat_audio_ahead: a recorded late frame's longer sound is the time it took), at most a second. In-between frames are drawn
+ * in the wait. The machine sees none of it: the count, the timer and raster reads and the sound are the recording's. A black
+ * screen running fast, --fast and as fast as it goes came without waiting and still do; the fixed clock never comes here. */
+static LONGLONG replay_pace(LONGLONG now)
+{
+    LONGLONG until = g_next.QuadPart, most = now + g_freq.QuadPart;
+    u32 ahead;
+    if (g_fast || g_black_fast || g_speed == PORT_SPEED_FREE) return now;
+    if ((ahead = sat_audio_ahead()) != 0u && now + (LONGLONG)ahead * g_freq.QuadPart / SAT_SCSP_RATE > until)
+        until = now + (LONGLONG)ahead * g_freq.QuadPart / SAT_SCSP_RATE;
+    if (until > most) until = most;
+    if (now >= until) return now;
+    sat_perf_wait_begin();
+    while (now < until) {
+        LONGLONG due = sat_inb_due(), to = due && due < until ? due : until;
+        if (now < to) pace_wait_us((u64)((to - now) * 1000000 / g_freq.QuadPart / (g_speed ? g_speed : 1u)));
+        now = clock_now();
+        if (now < until) sat_inb_poll(now, until); /* an in-between frame that is due */
+    }
+    sat_perf_wait_end();
+    return now;
 }
 
 /* delivers pending SCU interrupts the mask allows; the highest-level one first */
@@ -184,6 +213,7 @@ void sat_irq_poll(void)
         if (due) {
             if (clock_kept(CK_BLANK)) session_clock(CK_BLANK, g_polls, 0);
             g_polls = 0;
+            if (counted && !g_virtual) now = replay_pace(now); /* a real-clock replay: the blank waits for its time */
             if (counted && now < g_next.QuadPart) { /* the recording's blank comes first: the clock goes to it */
                 if (g_virtual) g_vnow = g_next.QuadPart;
                 now = g_next.QuadPart;
@@ -292,10 +322,16 @@ void sat_spin(void)
 
 /* the game waits on a flag (sat_call.c's sat_poll_hint and sat_busy_poll): at fast forward's as fast as it goes the blank
  * it waits for is due at once (the clock jumps to it, as sat_spin's wait does), else it would wait at 1x; at any other
- * speed this is sat_irq_poll */
+ * speed this is sat_irq_poll. A wait on the sound CPU's mailbox (the last read was sound RAM) on a black, silent screen
+ * running fast (g_black_fast) with a game's fast-loading-screens on (sat_cd_instant) is the same: Dragon Force's NOW
+ * LOADING back to the map (the user, 2026-11-25, "not 1 second") is black to the kit (Clearer text draws the words) and
+ * its game waits there on the 68K in a loop of reads, not in sat_spin, so its blanks "without waiting" still came on the
+ * real clock. Only that wait: a poll in the game's own work keeps the real clock (all of them jumping put 8 times the
+ * blanks into the load). Off, as before. */
+static int on_sound(void) { return (sat_rd_ring[(sat_rd_n - 1u) & 7u] & 0x0fffffffu) - 0x05a00000u < 0x00100000u; }
 void sat_wait_poll(void)
 {
-    if (!g_det && !g_virtual && port_speed() == PORT_SPEED_FREE) {
+    if (!g_det && !g_virtual && (port_speed() == PORT_SPEED_FREE || (g_black_fast && on_sound() && sat_cd_instant()))) {
         LONGLONG now = clock_now();
         if (now < g_next.QuadPart) g_clk.ahead += g_next.QuadPart - now;
     }

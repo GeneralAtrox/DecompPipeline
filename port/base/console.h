@@ -39,6 +39,8 @@ enum {
     PORT_CONSOLE_FCAP = 8,   /* a scene dump also records the next frame draw by draw (base/frame_capture.h; the kit writes the
                                 records). Without it nothing is armed, allocated or written: one test a frame */
     PORT_CONSOLE_SPEED = 16, /* fast forward (base/speed.c): the console runs its clock port_speed() times as fast (Game > Fast forward) */
+    PORT_CONSOLE_STATE_REPLAY = 32, /* a save state is the session recording from boot, replayed on load (a Dreamcast's,
+                                       runtime/dc_state.c): a scene dump's state command takes the replay's time and says so */
 };
 
 extern const PortConsole port_console;
@@ -140,7 +142,12 @@ typedef struct PortOptions {
     unsigned n;
 } PortOptions;
 enum { PORT_OPTION_NOTE = 1 };
+/* With PORT_OPTION_NOTE: a menu change applies at the game's next pad read, not the next start, and is recorded there as a
+ * menu event (session_events.c) so a replay changes it at the same read. For an option a feature reads each time (not once
+ * at start). A define, so a game can ask #ifdef on an older kit. */
+#define PORT_OPTION_AT_ONCE 2u
 extern const PortOptions port_game_options, port_console_options; /* the game's and the console's (empty if none) */
+int port_options_pick(int tag, int index); /* session_events.c, each pad read's menu picks: 1 if an AT_ONCE option's (applied) */
 int port_option(const char *id);       /* this run's value (a check 0/1, a choice its index); -1 if no such option */
 int port_option_find(const char *id);  /* its index for port_option_at, or -1 */
 int port_option_at(int index);
@@ -157,6 +164,22 @@ typedef struct PgNativeMouse {
     s32 wheel;
     u8 captured;
 } PgNativeMouse;
+/* The pointer's picture while the game has the mouse (PG_MOUSE_POINTER; host_mouse.cpp). Any thread may call these; the
+ * window takes them at its next poll. pg_native_cursor_image: the game's own pointer art (copied), w x h dots of
+ * 0xAARRGGBB (A 0 clear, else opaque), the hotspot (hx, hy) a dot of it, dot: one art dot's width in the 640x480 screen
+ * (2 for a 320-dot picture). The window draws it nearest neighbour, a whole number of its pixels a dot (the nearest to the
+ * picture's scale, at least 1), again when the window's size or shape changes. pg_native_cursor: what shows while the game
+ * has the mouse: PG_CURSOR_SYSTEM (the system's arrow, the default), PG_CURSOR_HAND (its pointing hand), PG_CURSOR_IMAGE
+ * (the game's art; the hand until it has given one), PG_CURSOR_HIDDEN. While the player has the mouse (focus lost, a menu
+ * or the title bar open) the system's arrow shows. Headless: nothing. */
+enum { PG_CURSOR_SYSTEM, PG_CURSOR_HAND, PG_CURSOR_IMAGE, PG_CURSOR_HIDDEN };
+void pg_native_cursor_image(const u32 *argb, int w, int h, int hx, int hy, f32 dot);
+void pg_native_cursor(int which);
+/* Where the output (the window, or --size headless) lies in the 640x480 screen: r[0], r[1] its left and top edges, r[2],
+ * r[3] its right and bottom (past 640x480 beside a wide frame, below 0 and past it in the bars), r[4] one output pixel in
+ * those units: a game's "at the window's edge" (Dragon Force's edge scroll, U134). 0 before the first frame. Not
+ * recorded: a replay gives the replaying window's (the scene dump's replay command passes the player's --size). */
+int pg_native_view_rect(f32 r[5]);
 /* The base reads the host's keyboard and controllers (input.c) into HostPad (base.h), the Dreamcast controller's
  * layout, which the other consoles' pads fit. A console whose game reads another layout maps from HostPad where it
  * hands the pad to the game. */

@@ -13,6 +13,11 @@
 #include "host.h"              /* host_data_folder: where made shaders with no converted copy are kept (xb_d3d_th.h) */
 #include "xb_xenos_gamma.h"    /* gamma textures and the display's gamma ramp (xb_d3d_tex.h, xb_d3d_draw.h Swap) */
 #include "xb_xenos_colour.h"   /* a render target's own exponent bias (xb_d3d_th.h th_target_bias) */
+#ifdef XB_PROF_NOINLINE   /* gen_xbox.py with XB_PROF_NOINLINE=1, a profile build only: no function of this file is inlined by the compiler's choice, so a
+                           * profile splits entry_draw into its helpers (the __forceinline readers, rd32 and the like, still are). Build it into a fresh --out:
+                           * gen_xbox compiles a file again for its sources' times, not for a flag */
+#pragma auto_inline(off)
+#endif
 #include "frame_capture.h"     /* g_fcap_on: the frame capture records stream 0 and the fetch constants (xb_d3d_th.h stream0_at) */
 
 /* What the game asked the device to be (the D3DPRESENT_PARAMETERS it passed). The D3D11 device and swap chain are made from the
@@ -67,23 +72,7 @@ static void view_apply(u32 dev)
 
 /* The host texture standing for a guest header the game made (xb_gpu.c makes it on first use). 10 is the host's 16-bit float RGBA: the console's
  * targets hold colours over 1 (Too Human draws its scene bright and scales it down by the resolve's exponent bias), which 8-bit RGBA clipped to white */
-/* A header no create of the kit's made: Too Human builds its device's own back buffer and depth surface (device +0x5fa0 on) and its front
- * buffer texture itself. The type is the low four bits of the first word (GetType, 827447d0): a texture (3) has its size in its fetch
- * constant's +0x24, width - 1 in bits 0..12 and height - 1 in 13..25, as Resolve (8275e9e0) reads it; a surface (4) at +0x24 too, width - 1
- * from bit 18 and height - 1 from bit 3, as Clear's 82765bc0 reads it */
-static u32 header_decode(u32 guest, u32 *w, u32 *h)
-{
-    u32 type = rd32(guest) & 15, v = rd32(guest + 0x24);
-    if (type == 3) { *w = (v & 0x1FFF) + 1; *h = ((v >> 13) & 0x1FFF) + 1; }
-    else if (type == 4) { *w = ((v >> 18) & 0x3FFF) + 1; *h = ((v >> 3) & 0x7FFF) + 1; }
-    else {   /* the header as it stands, for the fault seen in 3 of 20 runs (type 9, 2026-11-09) */
-        port_log("d3d_resource: header %08x holds %08x %08x %08x %08x %08x %08x %08x %08x, +20 %08x %08x %08x %08x; %u resources made, targets %08x %08x depth %08x\n", guest, rd32(guest), rd32(guest + 4),
-                 rd32(guest + 8), rd32(guest + 12), rd32(guest + 16), rd32(guest + 20), rd32(guest + 24), rd32(guest + 28), rd32(guest + 32), v, rd32(guest + 40), rd32(guest + 44), s_res_n, s_target[0],
-                 s_target[1], s_depth);
-        xb_stop("d3d_resource", "a header the kit did not make, of a type it has no case for", type);
-    }
-    return type;
-}
+#include "xb_d3d_hdr.h"   /* header_decode */
 
 /* The host texture for a game-made header as it was described when a command buffer recorded the call naming it (type and size from
  * header_decode then): see cb_record, SetRenderTarget */
@@ -393,6 +382,7 @@ done:
 
 #include "xb_d3d_time.h"   /* XB_SAMPLE: the time of each entry and draw step */
 #include "xb_d3d_vtx.h"    /* a draw's vertex layout, and its converted vertices kept */
+#include "xb_d3d_vkeep.h"   /* XB_VTX_KEEP: a palette draw converts only its palette inputs when the rest is unchanged */
 #include "xb_d3d_vconv.h"  /* the vertex conversion: the old loop (XB_VTX_OLD=1), the per-draw one, and the byte check (XB_VTX_CHECK=1) */
 
 /* The vertices at p go to the host: the game's vertex element k feeds the shader's fetch k (the library patches the fetch constant from the
@@ -502,7 +492,7 @@ static void draw_vertices(unsigned prim, unsigned n, u32 p, u32 stride)
     if (key && vtx_unique_on() && (prim == 4 || prim == 6)) key = vc_mix(key, 0x756e6971ull << 32 | prim) | 1u;   /* XB_VTX_UNIQUE: kept apart from a quad list's or fan's */
     s_vu.nu = 0, s_vu.at = 0;   /* one row an entry, unless vconv_planned or the cache says it has distinct rows */
     if ((kept = key && (v = vcache_find(key, n, nat, &vb, &ib, &s_vu.nu, &s_vu.at)) != 0)) { hit = 1; goto converted; }   /* made from the same before */
-    v = vtx_out(n, nat, key != 0);   /* every byte is written by the conversion (xb_d3d_vconv.h vtx_out) */
+    v = vtx_out(n, nat, key != 0), vkeep_begin(key, n, nat);   /* every byte is written by the conversion (xb_d3d_vconv.h vtx_out) */
     if (s_vr_key) vrows_begin(nat);
     if (vtx_old() || d != &s_from_fetch || !vtx_convert_fast(n, nat, p, stride, v)) {   /* the per-draw plan (xb_d3d_vconv.h), else the old loop */
         if (s_lazy.n) lazy_gather();   /* an indexed draw's vertices, read only now that they must be converted */
@@ -539,7 +529,7 @@ converted:
     PART_END(PART_CONVERT, t0), t0 = PART_START(PART_TEXTURES);
     textures_for_draw();
     PART_END(PART_TEXTURES, t0), t0 = PART_START(PART_CONSTANTS);
-    if (s_fetch_dev) constants_from_device();
+    if (s_fetch_dev) constants_for_draw(vs);   /* XB_CONST_USE: the registers the draw's shaders read (xb_d3d_cuse.h) */
     PART_END(PART_CONSTANTS, t0), t0 = PART_START(PART_HOST);
     edram_diag_draw();
     mark_draw();

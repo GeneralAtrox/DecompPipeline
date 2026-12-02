@@ -28,6 +28,7 @@ import struct
 import sys
 
 import onboard_dc as DC
+import onboard_dc_boot as DCB
 import onboard_stages as S
 
 GC = "targets/gamecube_ppc"
@@ -353,7 +354,7 @@ class Boot(S.Built):
         need.append((f"the translator's C judged in port form", f"py -3.12 {GC}/translator/tools/dp_judge.py over every "
                      "function (heavy: a build box); its port form is defined by the kit"))
         gaps = ctx.project / S.STATE_DIR / "GAPS.md"
-        lab = [DC.label(w) for w, _ in need]
+        lab = [DCB.label(w) for w, _ in need]
         raise S.StageError("no build tried: no GameCube port kit. " + f"{len(need)} input(s) missing: " + ", ".join(lab)
                            + (f"; what a kit must supply for this game: {gaps} section 4" if gaps.is_file() else ""),
                            [w for w, _ in need], " | ".join(f"{x}: {s}" for x, (_, s) in zip(lab, need)))

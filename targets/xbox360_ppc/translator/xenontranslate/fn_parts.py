@@ -134,7 +134,7 @@ GR_HELPERS = {   # the port form's general and floating register files (runtime/
 
 def unhanded(blocks, need_of):
     """hand_over's check, apart from it: each register a constant call should hand on (need_of) that no tc_stg / tc_stf
-    before the call in its block stores, named "r11>82000000". A dropped hand-over (tests/test_registers.py) shows here."""
+    before the call in its block stores, named "r11>82000000". A dropped hand-over shows here."""
     from .expr import Const
     from .ir import Store
     out = []

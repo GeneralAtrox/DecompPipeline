@@ -8,7 +8,7 @@ another project's code: there is no Flycast or other emulator code, and no struc
 - **The ARM7 core (arm7.c, arm7_ls.c, arm7.h):** the ARM Architecture Reference Manual. This covers ARMv4 in ARM state
   only (no Thumb): instruction encodings, the condition codes, the barrel shifter including RRX and register-shift
   amounts, the flags, the PSR banking, the exception vectors and return addresses, the LDM/STM rules, and rotated
-  unaligned loads. The tests (tests/test_port_arm7.py) build their instructions from the manual's encoding formats.
+  unaligned loads.
 - **The AICA's behaviour (aica_arm.c, aica_chan.c):** facts about the chip, read in Flycast's source as a reference only
   (core/hw/aica: aica.cpp, sgc_if.cpp; core/hw/arm7: arm7.cpp, arm_mem.cpp). Only these facts were taken:
   - the register map: the voice fields and the common registers 0x2800..0x28bc, 0x2c00, 0x2d00 and 0x2d04;

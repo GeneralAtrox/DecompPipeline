@@ -50,5 +50,6 @@ int sat_cd_boot_dir(const char *path);           /* the boot folder's file id (g
 void sat_cd_played(u32 start, u32 at, u32 end); /* sat_movie.c: a movie the host played leaves the drive paused at `at` */
 extern int sat_cd_fast_loads; /* sat_cd.c: 1 a load fills the buffer at once, 0 the drive's rate, -1 not set */
 int sat_cd_reading(void);     /* sat_cd.c: a quick data play is going or a big one's sectors still coming (sat_video.c, --vdp2 gpu) */
+int sat_cd_instant(void);     /* sat_cd.c: the game's option fast-loading-screens is on now (the instant drive; sat_sys.c's waits) */
 
 #endif

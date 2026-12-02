@@ -100,6 +100,7 @@ int main(int argc, char **argv)
                 memset(nv, 0, sizeof nv);
                 memset(fnv, 0, sizeof fnv);
                 cr = acr = r12 = 0;
+                tcx_seed_clear();
                 fprintf(out, "V %d %s\n", id, set);
             }
         } else if (!active) {
@@ -123,6 +124,13 @@ int main(int argc, char **argv)
             dwords(line + 1, a, 2);
             r12 = a[0];
             acr = a[1];
+        } else if (line[0] == 'S') { /* S n w0 w1 w2 w3: vN's entry value (TcVSeed) */
+            char *p = line + 1;
+            u32 n = (u32)strtoul(p, &p, 10), w[4];
+            for (int i = 0; i < 4; i++) w[i] = (u32)strtoul(p, &p, 16);
+            tcx_seed_v(n, w);
+        } else if (line[0] == 'O') { /* O so: XER[SO] at entry (TcVSeed) */
+            tcx_seed_so((u32)strtoul(line + 1, NULL, 16));
         } else if (line[0] == 'K') {
             dwords(line + 1, &cr, 1);
         } else if (line[0] == 'M') {
@@ -147,6 +155,7 @@ int main(int argc, char **argv)
             u64 b;
             memcpy(&b, &f1, 8);
             tcrt_report(out, r3, b);
+            tcx_vreport(out);
             if (tcx_on) tcx_report(out);
             fprintf(out, "E\n");
             fflush(out);

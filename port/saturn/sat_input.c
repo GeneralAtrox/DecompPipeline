@@ -111,6 +111,22 @@ u32 sat_pad_data(u32 data[2])
     return there;
 }
 
+/* each vertical blank (sat_vdp.c sat_vblank_in, before the game's interrupt): a game whose hook asks (sat_hooks.h pads_wanted)
+ * has the pads read now, though it reads none this blank: the base's read (host_pads_read: recorded, or the replay's, the mouse
+ * taken with it) and the game's pad hook, exactly as a read of the game's; what the SMPC hands the game at its next read is
+ * read again then. The hook's answer comes from the game's state, so a replay makes the same reads. Online play's pads are the
+ * frame's (sat_net.c): none here. Dragon Force's map reads its pad every 6th blank and draws every 2nd: with this its mouse
+ * drag moves the camera at each of its frames (its U128). */
+static u32 g_ticks;
+void sat_pad_tick(void)
+{
+    u32 data[2];
+    if (!SAT_G(pads_wanted) || sat_net_on() || !SAT_G(pads_wanted)()) return;
+    g_ticks++;
+    sat_pad_data(data);
+}
+u32 sat_pad_ticks(void) { return g_ticks; }
+
 /* all four pads as the last SMPC read took them, in sat_pad_data's form, for a team fight's seats (sat_team.c); bit p: pad p + 1 */
 u32 sat_pad_seats(u32 data[4])
 {

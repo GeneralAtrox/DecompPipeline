@@ -24,7 +24,7 @@ typedef struct Inject {
     float dx, dy;
     int state; /* 0 not started, 1 running, 2 done */
 } Inject;
-#define MAX_INJECT 64
+#define MAX_INJECT 1024 /* a mouse-only walk through a game's opening events clicks some hundreds of times */
 static Inject g_inj[MAX_INJECT];
 static unsigned g_inj_n;
 

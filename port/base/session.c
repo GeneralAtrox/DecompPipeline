@@ -46,7 +46,7 @@ static int g_record = 1, g_full, g_out_of_step, g_ended;
 static u32 g_reads, g_bytes, g_until;
 u32 session_play_reads; /* session_priv.h */
 static HostPad g_last, g_play_pad;
-static s32 g_timer_last, g_play_timer, g_timer_shift;
+static s32 g_timer_last, g_play_timer, g_timer_shift, g_timer_live; /* g_timer_live: the live timer at the replay's last read */
 static int g_timer_shifted;
 
 int session_option(const char *arg, const char *value)
@@ -153,9 +153,9 @@ s32 session_timer(s32 live)
             if (!(*c & 0x80)) break;
         }
         g_play_timer += (s32)((z >> 1) ^ (0u - (z & 1u)));
-        v = g_play_timer;
-    } else if (g_until && g_ended) { /* resumed: the live timer goes on from the replay's, never back */
-        if (!g_timer_shifted) g_timer_shifted = 1, g_timer_shift = g_play_timer - v;
+        g_timer_live = v, v = g_play_timer;
+    } else if (g_until && g_ended) { /* resumed: the live timer goes on from the replay's by its own steps, never back */
+        if (!g_timer_shifted) g_timer_shifted = 1, g_timer_shift = g_play_timer - g_timer_live;
         v += g_timer_shift;
     }
     if (!port_extra_drawing()) {

@@ -136,7 +136,7 @@ after the one-arena editor lands.
   These move to the provider.
 - port_start_again (host_online.cpp), autoload.c and session.c's notes: how Play and replay work.
 - scene_dump.c/scene_json.c are the Copy agent prompt, not geometry. Only the JSON writer is reusable.
-- KitIsGameFree (tests/test_port_kit.py) checks only Dreamcast addresses and a few words. It misses Saturn 0x06
+- The game scan of `tools/merge_check.py` checks only Dreamcast addresses and a few words. It misses Saturn 0x06
   addresses and Robo Pit words, so it must be extended.
 
 ### Layer 2: per-console hook

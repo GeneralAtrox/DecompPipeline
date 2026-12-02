@@ -50,6 +50,10 @@ reads T after a call before writing it (a scan of the packet asm, core/tflag_sca
 cycles and deep chains included; tflag+outside also lists callees of functions without a packet) and the callees it
 calls there can differ. --change zeroread is the area-5 and video memory listing (project.json hw_ops "read area5",
 "read vram"; TcHw): only the functions it lists can differ; the baselines' stamps are taken without those ops.
+--change sysarea is the system-area change (TcBase.MEM_LO: 0x8c000000..0x8c00ffff is memory, not a fault): a vector
+that touched it was invalid before ("write outside RAM", or a "fault: read ..." from TcOracle's read check), so only
+a harness whose oracle_summary.json counts such an invalid vector, and whose packet asm or summary examples
+name a system-area word, can differ (sysarea_candidates).
 Only harnesses current under the scripts before the change (--old-scripts: that commit's ghidra_scripts folder) are
 refreshable; any other is stale for its own reasons and left to tools/reprepare_stale.py --stamps. --old-scripts can
 be given more than once when the harnesses were stamped at different times (TC: the 2026-10-16 full re-stamp, then
@@ -71,7 +75,7 @@ Phases (each resumable; run under tools/bounded.py, servers stopped):
   --phase must    re-prepare the refreshable candidates (at most --max per run) and judge each one's matched raw C
 usage: python tools/selective_restamp.py --project DIR --old-scripts DIR [--old-scripts DIR ...]
        --phase sample|refresh|must [--sample 100] [--seed 14] [--max 100] [--slots N] [--every-harness]
-       [--change r14|fret|fargs|late|spin|dslot|fnrmw|lrep|retfn|reghint|fipr|runflag|runset|mockwrite|sz|regout|sz+regout|tflag|zeroread|fret+fargs|tflag+outside|dsflow|junkout|dsflow+junkout|fslot|fret+lrep+fslot|none] [--list FILE] [--dry]
+       [--change r14|fret|fargs|late|spin|dslot|fnrmw|lrep|retfn|reghint|fipr|runflag|runset|mockwrite|sz|regout|sz+regout|tflag|zeroread|sysarea|fret+fargs|tflag+outside|dsflow|junkout|dsflow+junkout|fslot|fret+lrep+fslot|none] [--list FILE] [--dry]
 --every-harness: every catalog function with a harness, not only the matched ones (a translator-only workspace such
 as Spawn's fe has no matched function; its translator C is judged against the harness); must then re-prepares a
 candidate with no matched raw C without judging it (its translator C is judged apart: dp_judge).
@@ -188,6 +192,36 @@ def rescued(harness):
         p = d / "oracle_summary.json"
         if p.is_file() and json.loads(p.read_text(encoding="utf-8") or "{}").get("rescued"):
             out.add(d.name)
+    return out
+
+
+SYSAREA_WORD = re.compile(r"\b(?:0x)?[08]c00[0-9a-f]{4}\b", re.I)  # 0x8c000000..0x8c00ffff, or its P0 view 0x0c00....
+
+
+def sysarea_candidates(harness, packets=None):
+    """The functions whose harness the system-area change (TcBase.MEM_LO) can alter. A vector that read or wrote
+    0x8c000000..0x8c00ffff was invalid with "write outside RAM" or a "fault: read ..." (not a machine-code read, R8),
+    so a harness whose oracle_summary.json counts neither made every vector without it. With packets, of those only
+    the ones whose address there came from the code: a system-area word in the packet's asm.txt (a literal-pool value,
+    an address it names) or in the summary's examples. Inputs never point there (TcBase.RAM_LO), so a random input
+    lands there about once in 65,536 tries: the sample phase is the check of the rest (PenPen: 1,644 harnesses with
+    such an invalid vector, most of them null pointers)."""
+    out = set()
+    for d in pathlib.Path(harness).iterdir():
+        p = d / "oracle_summary.json"
+        if not p.is_file():
+            continue
+        s = json.loads(p.read_text(encoding="utf-8") or "{}")
+        inv = s.get("invalid") or {}
+        if not any(k == "write outside RAM" or (k.startswith("fault: read") and "machine code" not in k) for k in inv):
+            continue
+        if packets is not None:
+            asm = pathlib.Path(packets) / d.name / "asm.txt"
+            text = (asm.read_text(encoding="utf-8", errors="replace") if asm.is_file() else "") + " ".join(
+                s.get("examples") or [])
+            if asm.is_file() and not SYSAREA_WORD.search(text):
+                continue
+        out.add(d.name)
     return out
 
 
@@ -545,7 +579,7 @@ def main():
     ap.add_argument("--slots", type=int)
     ap.add_argument("--change", choices=("r14", "fret", "fargs", "late", "spin", "dslot", "fnrmw", "lrep", "retfn", "reghint", "junkout",
                                          "fipr", "runflag", "runset", "mockwrite", "runflag+mockwrite", "sz", "regout", "sz+regout",
-                                         "fret+fargs", "none", "tflag", "tflag+outside", "zeroread", "tflag+zeroread", "dsflow", "dsflow+junkout", "fslot", "fret+lrep+fslot"),
+                                         "fret+fargs", "none", "tflag", "tflag+outside", "zeroread", "tflag+zeroread", "sysarea", "dsflow", "dsflow+junkout", "fslot", "fret+lrep+fslot"),
                     default="r14", help="which oracle change (docstring)")
     ap.add_argument("--list", action="append", default=[], help="a file of more candidate addresses")
     ap.add_argument("--dry", action="store_true")
@@ -593,7 +627,8 @@ def main():
             | (sz_candidates(cfg, a.every_harness) if "sz" in a.change else set())
             | (regout_candidates(ws) if "regout" in a.change else set())
             | (tflag_candidates(paths.PACKETS, "outside" in a.change) if "tflag" in a.change else set())
-            | (zeroread_candidates(cfg) if "zeroread" in a.change else set()) | (dsflow_scan.dsflow_candidates(paths.PACKETS) if "dsflow" in a.change else set())
+            | (zeroread_candidates(cfg) if "zeroread" in a.change else set())
+            | (sysarea_candidates(paths.HARNESS, paths.PACKETS) if "sysarea" in a.change else set()) | (dsflow_scan.dsflow_candidates(paths.PACKETS) if "dsflow" in a.change else set())
             | (fslot_scan.fslot_candidates(paths.PACKETS) if "fslot" in a.change else set()))
     for f in a.list:
         cand |= listed(f)

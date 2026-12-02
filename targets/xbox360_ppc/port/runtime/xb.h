@@ -124,13 +124,14 @@ int xb_mem_readable(u32 a, u32 n);   /* every byte of a..a+n-1 is committed gues
 /* One vertex input of a draw, planned once a draw (xb_d3d_vconv.h) and converted by xb_vconv_run (xb_vconv.c, built /O2) */
 typedef struct {
     u32 kind, nc, t;            /* kind 0: nc 32-bit floats as written (formats 36 37 38 57), 1: nc half floats, 2: nc 16-bit integers (t: signed, integer), 3: four bytes */
-    u32 mode;                   /* 0: at base + i * step, 1: at base + vindex[i] * step, 2: an indexed fetch */
+    u32 mode;                   /* 0: at base + i * step, 1: at base + vindex[i] * step, 2: an indexed fetch, 3: copied from from (XB_VTX_KEEP) */
     u32 base, step;             /* modes 0 and 1, the element's offset and the first vertex already in base */
     u32 isrc, icomp, round;     /* mode 2: the index is input isrc's component icomp of this vertex (isrc >= the input's own number: ix), rounded or floored */
     float ix;
     u32 reach, ibase, isz, k;   /* an index under reach is at ibase + index * isz; else slow(k, index) */
     u8 mask[16];                /* the selects as one byte shuffle of the decoded (kind 0: as written) components */
     u32 one[4], absent[4];      /* the lanes a select sets to 1.0; the four floats an absent element gives */
+    const float *from;          /* mode 3: the input's rows as an earlier conversion made them, row i at from + i * nat * 4 */
 } XbVcEl;
 void xb_vconv_run(const XbVcEl *el, unsigned nat, unsigned n, const u32 *vindex, float *v, const float *half, const float (*byte)[256], u32 (*slow)(unsigned k, u32 index));
 unsigned xb_vconv_unique(const u32 *vindex, unsigned n, u32 lo, u32 span, u32 *map, u32 *uv, u32 *remap);   /* xb_vconv.c: a draw's distinct vertex numbers (all in lo..lo+span-1) in first-use order into uv, each entry's row into remap; how many */
@@ -168,6 +169,8 @@ unsigned xb_thread_ids(unsigned long *out, unsigned max);   /* runtime/xb_call.c
 u32 xb_watch_resolve(const char *chain);                    /* runtime/xb_d3d.c: an XB_WATCH address, pointers followed */
 void xb_databp_frame(unsigned frame);                       /* runtime/xb_mem.c: arms an XB_DATABP given as a pointer chain, at its frame */
 void xb_databp_thread(void);   /* runtime/xb_mem.c: this thread's hardware breakpoint on XB_DATABP's word, when it is set */
+void xb_prof_call(u32 caller, u32 target);   /* runtime/xb_prof.c: XB_PROF_CALLS, a sampled call by caller and target */
+void xb_prof_calls_report(void);   /* runtime/xb_prof.c: writes XB_PROF_CALLS's file at exit */
 void xb_import_counts_start(void);   /* runtime/xb_call.c: count each import's calls from now, for XB_SAMPLE */
 void xb_import_counts_since(void);   /* runtime/xb_call.c: the imports called since the last sample, how often, and their last result */
 void xb_file_reads_since(void);   /* runtime/xb_file.c: the reads since the last call, for XB_SAMPLE */
@@ -183,7 +186,8 @@ void xb_d3d_times_since(void);    /* runtime/xb_d3d.c: the host time each graphi
 #define XB_MADE_SHADER 0xF0000000u
 /* code_off/code_len, gs_off/gs_len: the shader and its rectangle-list geometry shader compiled at build time (gen_xbox.py, shader_convert.py
  * Bytecode), their place in xb_shader_dxbc; a length of 0 has the host compile the HLSL itself */
-typedef struct { u32 addr; u32 is_ps, n_inputs, n_interp_in; const char *hlsl, *gs_rect; u32 fetch[32]; const char *why; u32 code_off, code_len, gs_off, gs_len; } XbShader;   /* why: the converter's reason when hlsl is NULL */
+typedef struct { u32 addr; u32 is_ps, n_inputs, n_interp_in; const char *hlsl, *gs_rect; u32 fetch[32]; const char *why; u32 code_off, code_len, gs_off, gs_len; u64 cgrp; u32 cgrp_ok; } XbShader;   /* why: the converter's reason when hlsl is NULL;
+                                                                                * cgrp: the groups of four constant registers the HLSL reads, when cgrp_ok (XB_CONST_USE) */
 extern const XbShader xb_shader_table[];
 extern const unsigned xb_shader_count;
 const XbShader *xb_shader_find(u32 container);
@@ -217,6 +221,8 @@ void xb_gpu_game_size(unsigned w, unsigned h);
 void xb_gpu_clear(u32 flags, const float *rgba, float z, u32 stencil);
 void xb_gpu_clear_rects(u32 flags, const float *rgba, float z, u32 stencil, u32 rects, unsigned n);
 void xb_gpu_set_constants(int pixel, unsigned first, unsigned count, const float *v);
+long xb_gpu_const_epoch(int pixel);   /* XB_CONST_DIRTY: writes of the host's constants so far, so a thread sees another's (xb_d3d_tex.h) */
+void xb_gpu_filter_reset(void);       /* XB_SET_FILTER: every draw state is set again at the next draw (xb_gpu.c) */
 const float *xb_gpu_constants(int pixel);   /* the host's registers as the next draw sends them (XB_CONST_CHECK) */
 void xb_gpu_draw(unsigned prim, unsigned nverts, unsigned nattr, const float *vdata);
 void xb_gpu_draw_kept(unsigned prim, unsigned nverts, unsigned nattr, const float *vdata, void **keep);   /* keep: where the host's buffer of these vertices stays between draws (made when 0 there), or 0 */

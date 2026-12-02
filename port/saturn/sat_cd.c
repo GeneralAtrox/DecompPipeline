@@ -7,9 +7,9 @@
  * Fast loads (Display > Fast disc loads; sat_main.c decides). At the drive's 2x a game's loads take seconds of black
  * screen; with fast loads a data play fills the buffer as fast as the game empties it, unless its first sector starts
  * a Sega FILM movie, whose frames are paced on the drive's rate.
- * The instant drive (a game's option "fast-loading-screens", Dragon Force's; fixed at start and kept in the recording,
- * so a replay has the drive it was made with). Dragon Force's loader moves one sector, then waits for the drive's
- * periodic report, which this drive gives once a frame: 256 sectors took 256 blanks (4.3 s). While a quick data play
+ * The instant drive (a game's option "fast-loading-screens", Dragon Force's; at start, and a menu change at the next pad
+ * read, both recorded). Dragon Force's loader moves one sector, then waits for the drive's periodic report, which this
+ * drive gives once a frame: 256 sectors took 256 blanks (4.3 s). While a quick data play
  * is going or its sectors are still in the buffer, the instant drive fills the buffer as each command comes, gives the
  * periodic report again as soon as a command's answer has been read, and does not end the frame on a status ask. A
  * read of HOLD_SECTORS or more is paced only on a loading screen: a picture that is not black and holds still for two
@@ -22,8 +22,7 @@
  * comes at once from then on. One loading screen at most every SCREEN_GAP blanks, so the battle's own reads after
  * NOW LOADING are never a second one (they were, 2026-11-22: 2.8 s against 2.5 s off). When the screen's reads are
  * done, sat_sys_hold keeps it up until a second after it began, on the real clock when blanks ran fast. Paced by
- * blanks, so a replay repeats it.
- * Off, the drive is the one every check and older recording has.
+ * blanks, so a replay repeats it. Off, the drive is the one every check and older recording has.
  * Nearest existing: none for the Saturn; the Dreamcast kit's GD-ROM command set (port/dc) is a different device. */
 #include <stddef.h>
 #include <stdlib.h>
@@ -46,25 +45,26 @@ static u32 g_state = ST_PAUSE, g_pos = 150, g_play_start, g_play_end, g_actual, 
 static SatFile g_dir[SAT_MAX_FILES];
 static int instant_now(void);
 static void instant_feed(void);
-static int g_instant = -1;  /* the instant drive: 1 on, 0 off, -1 not read yet (the option is fixed at start) */
+static int g_instant = -1, g_instant_at = -2; /* the instant drive: 1 on, 0 off, -1 not read yet; the option's index */
 static u32 g_play_vb;       /* the blank a play began */
 static long long g_play_t0; /* and the computer's clock then (sat_sys_qpc) */
 enum { HOLD_SECTORS = 64, HOLD_MS = 1000 }; /* a read this big is a loading screen's: its picture stays up a second */
-
-static int instant_on(void)
-{
-    if (g_instant < 0) {
-        int at = port_option_find("fast-loading-screens");
-        g_instant = at >= 0 && port_option_at(at) == 1;
-        if (g_instant) port_log("cd: the instant drive (fast-loading-screens): a quick read's sectors and reports come as the game asks\n");
-    }
-    return g_instant;
-}
-
 enum { PACE_BLANKS = 60, SCREEN_GAP = 600, DECIDE_BLANKS = 6 }; /* a loading screen's reads end PACE_BLANKS after it began */
 static int g_big;      /* a quick read of HOLD_SECTORS or more on the instant drive, its sectors still coming or in the buffer */
 static int g_paced;    /* it is a loading screen's */
 static int g_slow;     /* this blank it goes a share at a time (a loading screen's, or one not yet seen to be) */
+int sat_cd_instant(void) /* read each time: a menu change (game_options.c PORT_OPTION_AT_ONCE) comes at a pad read */
+{
+    int on;
+    if (g_instant_at == -2) g_instant_at = port_option_find("fast-loading-screens");
+    on = g_instant_at >= 0 && port_option_at(g_instant_at) == 1;
+    if (on != g_instant) {
+        if (on || g_instant > 0) port_log("cd: the instant drive (fast-loading-screens) %s from vertical blank %u\n", on ? "on" : "off", sat_vblank_count());
+        if (!on) g_big = 0, g_paced = 0, g_slow = 0; /* a read it was pacing goes on at the drive's rate */
+        g_instant = on;
+    }
+    return on;
+}
 static u32 g_pace, g_pace_used, g_asks; /* the share this blank, the sectors put in the buffer and the asks answered at once in it */
 static u32 g_screen_vb; static int g_screen; /* the blank the last loading screen began (g_screen: one has) */
 static long long g_screen_t0;                 /* and the computer's clock then */
@@ -152,7 +152,7 @@ static void play(u32 start, u32 at, u32 end, int repeat)
     g_quick = quick(start);
     g_play_vb = sat_vblank_count(), g_play_t0 = sat_sys_qpc();
     g_paced = 0, g_slow = 0;
-    g_big = g_quick && end - at >= HOLD_SECTORS && instant_on(); /* a loading screen's if its picture is one (pace_blank) */
+    g_big = g_quick && end - at >= HOLD_SECTORS && sat_cd_instant(); /* a loading screen's if its picture is one (pace_blank) */
     if (g_big && (!g_screen || sat_vblank_count() - g_screen_vb >= SCREEN_GAP)) g_slow = 1, g_pace = (end - at + PACE_BLANKS - 1u) / PACE_BLANKS, g_pace_used = 0, g_asks = 0; /* until it is seen */
     g_play_start = start;
     g_pos = at;
@@ -486,7 +486,7 @@ static u32 deliver(u32 n, int data)
 }
 
 /* the instant drive is answering now: a quick data play is going or its sectors wait in the buffer */
-static int instant_now(void) { return g_quick && instant_on() && (cdb_free() < CD_BLOCKS || (g_playing && pace_left())); }
+static int instant_now(void) { return g_quick && sat_cd_instant() && (cdb_free() < CD_BLOCKS || (g_playing && pace_left())); }
 
 static void instant_feed(void)
 {
@@ -501,7 +501,7 @@ void sat_cd_frame(void)
     int live = !sat_sys_det() && !sat_sys_virtual() && !sat_sys_fast();
     u64 audio_now = live ? sat_clock_ticks(75u) : 0, audio_due = audio_now - audio_at;
     audio_at = audio_now;
-    if (instant_on()) pace_blank();
+    if (sat_cd_instant()) pace_blank();
     if (g_playing) {
         const SatTrack *t = track_at(g_pos, NULL);
         int data = t && (t->ctrl & 0x40);

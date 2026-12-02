@@ -56,7 +56,7 @@ public abstract class TcOracle extends TcInputs {
 
         // What the checker compares: equal results give equal expected.txt lines.
         String observable() {
-            return hex64(r3) + " " + hex64(f1) + " " + writes + " " + calls;
+            return hex64(r3) + " " + hex64(f1) + " " + writes + " " + calls + exit;
         }
     }
 
@@ -71,13 +71,14 @@ public abstract class TcOracle extends TcInputs {
     TcRun.StepBudget budget = new TcRun.StepBudget(STEP_LIMIT);
     TcDirs dirs;                           // null unless branch_coverage or targeted_vectors (TcDirs)
     TcExit.Seed seed;                      // the exit-state run's entry values (TcExit.seeded), else null
-    boolean seedR12;                       // the entry seeds (findEntrySeeds)
+    boolean seedR12; TcVSeed vseed;        // the entry seeds (findEntrySeeds; TcVSeed: the vector registers, SO)
     long seedCrMask;                       // the 32-bit CR's bits of the CR fields seeded
     final Map<Vec, long[]> entryVals = new IdentityHashMap<>();  // per vector: {r12, CR, repairs} (TcVectors.drawEntry)
 
     void findEntrySeeds() {
         Set<String> in = new TcFlow(currentProgram, monitor, true).entryReads(fn);
         seedR12 = in.contains("r12");
+        vseed = TcVSeed.of(this);
         seedCrMask = 0;
         for (int k = 0; k < 8; k++) if (in.contains("cr" + k)) seedCrMask |= 15L << (28 - 4 * k);
     }
@@ -210,10 +211,9 @@ public abstract class TcOracle extends TcInputs {
         long[] e = entryVals.get(v);
         if (e != null) {
             if (seedR12) emu.writeRegister("r12", u64(e[0]));
-            for (int k = 0; k < 8; k++) {
-                if ((seedCrMask >>> (28 - 4 * k) & 15) != 0) emu.writeRegister("cr" + k, BigInteger.valueOf(TcExit.crField(e[1], k)));
-            }
+            for (int k = 0; k < 8; k++) if ((seedCrMask >>> (28 - 4 * k) & 15) != 0) emu.writeRegister("cr" + k, BigInteger.valueOf(TcExit.crField(e[1], k)));
         }
+        TcVSeed.so(this, emu, e);
         if (seed != null) seed.apply(emu);
         emu.writeRegister(emu.getPCRegister(), u64(fn.getEntryPoint().getOffset()));
     }
@@ -258,7 +258,7 @@ public abstract class TcOracle extends TcInputs {
             setEntry(emu, v);
             bank.track = true;
             res.strict = TcStrict.of(this, bank);
-            TcVmx vm = new TcVmx();
+            TcVmx vm = TcVSeed.vm(this, entryVals.get(v));
             vecError = null;
             int steps = 0, calls = 0;
             long prev = -1;
@@ -394,7 +394,7 @@ public abstract class TcOracle extends TcInputs {
                 if (p[0] < p[1]) res.writes.add(hex(p[0]) + " " + bytesHex(emu.readMemory(toAddr(p[0]), (int) (p[1] - p[0]))));
             }
         }
-        if (seed != null) res.exit = TcExit.of(this, emu, vm, ws);
+        res.exit = (seed != null ? TcExit.of(this, emu, vm, ws) : "") + TcVSeed.vr(this, vm);  // VR: TcVSeed
         res.ok = true;
     }
 }

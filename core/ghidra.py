@@ -5,8 +5,8 @@ import shutil
 import contextlib
 import threading
 
-from . import (callee_drift, compare, fsca, ghidra_broker, ghidra_server, hw_ops, oracle_limits, oracle_stamp, paths,
-               prepare_timing, ret_reg, sig_override, stack_uninit, strict_judge, sz_entry, target_hooks, toolcfg)
+from . import (callee_drift, compare, fsca, ghidra_broker, ghidra_server, ghidra_slotcopy, hw_ops,
+               oracle_limits, oracle_stamp, paths, prepare_timing, ret_reg, setup_phases, sig_override, stack_uninit, strict_judge, sz_entry, target_hooks, toolcfg)
 from .packet_split import MAX_LINES, packet_files, split_packet, strip_status  # noqa: F401 (re-exported)
 
 # Ghidra locks a project while any process has it open, even with -readOnly. So parallel preparation uses
@@ -23,7 +23,7 @@ def _env(cfg):
     env = dict(os.environ)
     env["JAVA_HOME"] = toolcfg.need(cfg, "java_home")
     env["PATH"] = os.path.join(env["JAVA_HOME"], "bin") + os.pathsep + env["PATH"]
-    return env
+    return ghidra_server.jvm_env(cfg, env)
 
 
 def whole_timeout(cfg):
@@ -34,7 +34,7 @@ def whole_timeout(cfg):
 
 def _headless(cfg, args, log_name, on_line=None, stop_flag=None, project=None, timeout=None, clock=None):
     exe = os.path.join(toolcfg.need(cfg, "ghidra_home"), "support", "analyzeHeadless.bat" if os.name == "nt" else "analyzeHeadless")
-    cmd = [exe, str(project or paths.GHIDRA_PROJECT), paths.GHIDRA_NAME] + args
+    cmd = setup_phases.command([exe, str(project or paths.GHIDRA_PROJECT), paths.GHIDRA_NAME] + args)  # ";" lists quoted
     # a machine-wide token, unless held (slot); on a served slot (no token) in the slot's prio, e.g. a staged prepare
     with ghidra_broker.ensure(cfg, ghidra_broker.current_prio(), log_name, stop_flag):
         rc, out, reason = paths.run_bounded(cmd, timeout or ghidra_server.kill_timeout(cfg), env=_env(cfg), on_line=on_line, stop_flag=stop_flag)
@@ -149,7 +149,7 @@ def setup(cfg, force=False):
     ghidra_server.stop_all()
     if cfg.get("fsca_table"):
         write_fsca_table()
-    _headless(cfg, [
+    setup_phases.run(_headless, cfg, [  # the decode check and phase seconds of this one launch (core/setup_phases)
         "-import", str(binary), *import_args(cfg), "-scriptPath", str(paths.sync_scripts()),
         "-preScript", "TcSetup.java", *setup_script_args(cfg), *(["-postScript", "TcSeed.java"] if cfg.get("seed_functions") else []),
         *fixups(cfg), "-postScript", "TcCatalog.java", str(paths.CATALOG), str(paths.CODE_RANGES), str(paths.FUNCTION_BODIES),
@@ -221,15 +221,15 @@ def _copy_is_fresh(i):
     return stamp.exists() and stamp.read_text(encoding="utf-8") == _stamp()
 
 
-def _refresh_copy(i):
-    """Make slot i an up-to-date copy of the master. Caller holds slot 0 (so the master is not being written)."""
+def _refresh_copy(i, cfg=None):
+    """Slot i made an up-to-date copy of the master (core/ghidra_slotcopy). Caller holds slot 0 (master not written)."""
     dst = paths.GHIDRA_SLOTS / f"slot{i}"
     if _copy_is_fresh(i):
         return
     stamp = dst / "copied_from.txt"
     ghidra_server.stop(i)  # its server holds the old copy open
     shutil.rmtree(dst, ignore_errors=True)
-    shutil.copytree(paths.GHIDRA_PROJECT, dst, ignore=shutil.ignore_patterns("*.lock", "*.lock~"))
+    ghidra_slotcopy.copy(paths.GHIDRA_PROJECT, dst, cfg)
     stamp.write_text(_stamp(), encoding="utf-8")
 
 
@@ -279,7 +279,7 @@ def slot(cfg, stop_flag=None, prio="tool", first=0):
             # own thread may be waiting in the queue for a token, and the tokens this process holds can fill the cap
             if i and not _copy_is_fresh(i):
                 with slot_master(stop_flag):
-                    _refresh_copy(i)
+                    _refresh_copy(i, cfg)
             if ghidra_server.serves(cfg, i, None):  # no token: the server's Lease stands for its JVM
                 with ghidra_broker.prio_of(prio):
                     yield i
@@ -293,7 +293,7 @@ def slot(cfg, stop_flag=None, prio="tool", first=0):
                     if not took:
                         continue  # the master is busy: give the token back and wait for it without one
                     try:
-                        _refresh_copy(i)
+                        _refresh_copy(i, cfg)
                     finally:
                         with _SLOT_COND:
                             _slots_busy.discard(0)
@@ -455,10 +455,10 @@ def facts_body(cfg):
     return "\n".join(lines) + "\n"
 
 
-def dev_vectors(cfg, addr):
-    """The dev vector count for addr: state/vectors.json {addr: count} overrides config "vectors_dev" (a function
-    whose edge case only the hidden set showed gets more dev vectors; the hidden set is unchanged)."""
-    over = paths.read_json(paths.STATE / "vectors.json") or {}
+def dev_vectors(cfg, addr, over=None):
+    """The dev vector count for addr: config "vectors_dev", or state/vectors.json {addr: count} (a function whose edge case
+    only the hidden set showed gets more). over: that file read once by a scan (oracle_fresh.Stamper), not per function."""
+    over = paths.read_json(paths.STATE / "vectors.json") or {} if over is None else over
     return int(over.get(addr, cfg["vectors_dev"]))
 
 

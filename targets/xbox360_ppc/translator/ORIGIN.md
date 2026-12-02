@@ -21,8 +21,7 @@ Changes on import, with the same output:
 - New: `tools/regress.py` and `regress/toohuman_set.json`, the identical-C baseline (below).
 
 The translator stage runs it through target.json `translator` and the adapter `targets/xbox360_ppc/translate.py`.
-`tests/test_own_translators.py` runs it inside DP's test suite: a two-function workspace through the adapter, and
-the regress check. The baseline holds Too Human's 500 translator-set functions (the workspace's
+`regress.py` checks it: The baseline holds Too Human's 500 translator-set functions (the workspace's
 `translator_set.json`), each translated with a generic signature so the C depends on the translator and the
 executable only. All 500 build with DP's lint and MSVC flags. The baseline was recorded after the import, and is the
 same C as commit `66b6b4a` gives.

@@ -30,7 +30,7 @@ public class TcSaves {
     }
 
     static String text(Instruction in) {
-        return in.toString().toLowerCase().replaceFirst("^_", "");
+        return TcMemo.smallOn() ? TcKeep.text(in) : in.toString().toLowerCase().replaceFirst("^_", "");
     }
 
     static final Pattern FPUL_IN = Pattern.compile("^lds\\s+r(\\d+),fpul$");
@@ -38,6 +38,8 @@ public class TcSaves {
     static final Pattern STORE_R15 = Pattern.compile("^mov\\.l\\s+r15,@(?!-r15$).*");
     static final Pattern STORE_PR = Pattern.compile("^sts\\s+pr,r\\d+$|^sts\\.l\\s+pr,@-r([0-9]|1[0-4])$");
     static final Pattern STORE = Pattern.compile("^(?:mov\\.[bwl]|fmov\\.s|fmov)\\s+(f?r\\d+),@(.*)$");
+    static final Pattern SAVE = Pattern.compile("(fmov\\.s|fmov|mov\\.l)\\s+(fr|r)\\d+,@-r15");  // isSave's, compiled once
+    static final Pattern RESTORE = Pattern.compile("(fmov\\.s|fmov|mov\\.l)\\s+@r15\\+,(fr|r)\\d+");  // isRestore's
 
     // A prologue save of a callee-saved register (`fmov.s fr12,@-r15`, `mov.l r14,@-r15`): the value is only stored
     // to be restored, so it is not a read of an input. Without this every function using them reads them. So is the
@@ -46,7 +48,8 @@ public class TcSaves {
     // (fpulSlot: Toy Commander 8c04c928 keeps r8 there, `sts FPUL,r8` in each return's delay slot).
     boolean isSave(Instruction in) {
         String t = text(in);
-        if (t.matches("(fmov\\.s|fmov|mov\\.l)\\s+(fr|r)\\d+,@-r15")) return true;
+        if (TcMemo.smallOn() ? SAVE.matcher(t).matches()
+            : t.matches("(fmov\\.s|fmov|mov\\.l)\\s+(fr|r)\\d+,@-r15")) return true;
         Matcher m = FPUL_IN.matcher(t);
         return fpulSlot != 0 && m.matches() && TcFlow.maskOf("r" + m.group(1)) == fpulSlot;
     }
@@ -55,7 +58,8 @@ public class TcSaves {
     // the saved entry value back, so it is not a change.
     boolean isRestore(Instruction in) {
         String t = text(in);
-        if (t.matches("(fmov\\.s|fmov|mov\\.l)\\s+@r15\\+,(fr|r)\\d+")) return true;
+        if (TcMemo.smallOn() ? RESTORE.matcher(t).matches()
+            : t.matches("(fmov\\.s|fmov|mov\\.l)\\s+@r15\\+,(fr|r)\\d+")) return true;
         Matcher m = FPUL_OUT.matcher(t);
         return fpulSlot != 0 && m.matches() && TcFlow.maskOf("r" + m.group(1)) == fpulSlot;
     }

@@ -1,4 +1,4 @@
-"""Every kit landing that changes host C carries an AddressSanitizer result (AGENTS.md "Test rules", rule 3; the user,
+"""Every kit landing that changes host C carries an AddressSanitizer result (the user,
 2026-11-09: "Yes, every landing").
 
 Nearest existing: tools/fails_before.py - it checks the Fails-before trailer of bug-fix commits; this checks another trailer, on
@@ -7,6 +7,7 @@ the commits that change the port kit's host C, and turns a run's results into it
     py -3.12 tools/asan_landing.py trailer --console dreamcast RESULTS [--tree REV]
     py -3.12 tools/asan_landing.py trailer --console dreamcast --game spawn --on REV RESULTS
     py -3.12 tools/asan_landing.py check A..B
+    py -3.12 tools/asan_landing.py run [--machine laptop2] [--games ...]   (builds and runs the gate here: tools/asan_run.py)
 
 A change to the kit's host C (port/runtime, pvr, sdk, base, saturn: .c .cpp .h .hpp .inc) gets, before it lands, one ASan
 build per console it touches (pvr and sdk: Dreamcast; saturn: Saturn; runtime and base: both), each of which first reports the
@@ -160,6 +161,10 @@ def problems(rng, cwd=ROOT):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["run"]:  # builds and runs the gate on this machine and prints the lines (tools/asan_run.py)
+        import asan_run
+        return asan_run.main(argv[1:])
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="what", required=True)
     t = sub.add_parser("trailer")

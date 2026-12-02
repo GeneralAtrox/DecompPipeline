@@ -1,7 +1,7 @@
 # The register hand-over check
 
 `core/handover.py` (console-free) and `targets/xbox360_ppc/port/tools/handover.py` (the Xbox 360 exporter and command
-line). Tests: `tests/test_handover.py`. The first run, on Too Human, is at the end.
+line). The first run, on Too Human, is at the end.
 
 ## The fault class
 

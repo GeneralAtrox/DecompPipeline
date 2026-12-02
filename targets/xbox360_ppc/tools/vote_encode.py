@@ -14,7 +14,7 @@ clrldi, cmpw..., mtctr..., beq..., tw<cond>...). Assembler operand order where i
 "vD,vA,vB,vD", vmaddcfp128 "vD,vA,vD,vB" (the repeated vD must match), vupkd3d128 "vD,vB,UIMM" (the whole 5-bit field),
 vpkd3d128 "vD,vB,type,mask,z", vrlimi128 "vD,vB,IMM,z", vpermwi128 "vD,vB,PERM".
 
-Nearest existing: translator/tests/test_decode.py MANUAL (hand-worked words, no encoder) and decode.py (words to fields
+Nearest existing: decode.py (hand-worked words, no encoder; words to fields
 only); no encoder existed in the repo (git grep "def encode": none for PowerPC).
 """
 import re

@@ -79,6 +79,26 @@ It ignores the 8-byte operands of the PR=1/SZ=1 path that the patched SLEIGH lis
 call (after its delay slot) as clobbering r0..r7 and fr0..fr11, and takes `fipr`/`ftrv`/`fsca` operands from the
 instruction text.
 
+## Console behaviour: the user's decisions (2026-11-23)
+
+The user chose, for every point where exact maths and the Dreamcast differ, to match the console: native code must
+match the game's behaviour (docs/RUNTIME_TARGET.md). Where the console's result comes from is named per point. Three
+kinds of source exist: the SH-4 software manual (Renesas), Flycast's source (upstream `flyinghead/flycast` master,
+read 2026-11-23: `core/hw/sh4/interpr/sh4_fpu.cpp`, `sh4_opcodes.cpp`, `sh4_core.h`, `dyna/shil_canonical.h`; read
+only, none of its code is here) and a measurement on a real Dreamcast. The project has no Dreamcast hardware and
+no hardware measurement of any point below.
+
+| Point | The console, and the source | DP today | State |
+|---|---|---|---|
+| `fsrra` (about 179 functions) | The manual defines it as an approximation of 1/sqrt within an error bound; it does not give the bits. Flycast computes `1.f / sqrtf(x)` (interpreter and dynarec, no NaN fix-up). **No source settles the bits**: only a hardware measurement can. | 1/sqrtf rounded once (TcRound, `sh4_fsrra`, xemu), as Flycast | Kept. Flycast's result is the best known model; to be replaced if a measurement is made. |
+| `fipr`/`ftrv` (about 587) | The manual: one inner product per result, no rounded intermediate values; it does not give the bits. Flycast (`innerProduct`): each product and the sum in double, element order 0..3, one conversion to single, then the NaN fix-up. **No hardware measurement**; Flycast is the only bit-level model. | Identical to Flycast (TcRound.fipr, `sh4_fipr`/`sh4_ftrv` in tc_fpu.c, xemu) | Already matches the best source; no change. |
+| NaN made by an operation | The manual: the SH-4's qNaN has the top fraction bit 0 (the reverse of x86), and an invalid operation gives 0x7fbfffff. Flycast's `fixNaN`/`fixNaN64` (STRICT_MODE) give 0x7fbfffff and 0x7ff7ffffffffffff ("The SH4 sets the signaling bit to 0 for qNaN"). **Settled** by both. | The reference (Ghidra) makes 0x7fc00000; `f_bits` and `nan_stores` copy it; aligned float words compare any NaN as equal | To change: the oracle (TcFpu), the translator's `f_bits` and the functions using it re-prepared and judged together. |
+| `fcnvsd` and FPSCR.PR=1 | Flycast: `fcnvsd` is the exact widening `(double)f`, `fcnvds` a rounding `(float)d`; its interpreter leaves `fsrra`, `fipr`, `ftrv` with PR=1 unimplemented (the manual: undefined). NaN of a double result: 0x7ff7ffffffffffff as above. | TcRound: the same conversions; the translator refuses PR=1 code (DP's raw C is f32 only) | No harnessed function takes the PR=1 path (0 refused today). The double NaN pattern goes with the NaN change. |
+| Judge compares MACH, MACL, FPUL; NaN and infinity inputs | Not a console fact: a judge decision. | Not compared at exit or at calls; inputs are ordinary floats | To change: oracle lines, runtime report, `core/compare.py`, and the translator keeping them as state; every DC harness re-prepared. |
+| `mov.x Rm,@-Rn` with m == n (1 TC function) | The manual's description computes the address into a temporary, writes Rm, then sets Rn: the value **before** the decrement is stored. Flycast's `mov.b/w/l Rm,@-Rn`: `addr = r[n] - s; Write(addr, r[m]); r[n] = addr` (the same). **Settled**. | Ghidra's SLEIGH, the translator and xemu store the decremented value (they agree) | To change: the patched SLEIGH (install_lang.py), the translator, xemu, and that function re-prepared. |
+
+"About" counts are from the 2026-11-23 gap list (`.work/dc-finish/GAPS.md`, card dc-finish).
+
 ## Known limits
 
 - Sampled testing: a difference only at an exact boundary (`>` vs `>=` on random floats) can pass.
@@ -97,14 +117,14 @@ instruction text.
 - `fmac` rounds once, as the SH-4 software manual says (6.4; 9.36 normal_fmac: the exact product, one conversion).
   The p-code rounds twice: TcFpu checks it with two roundings, then replaces the result with TcRound.fma's in the
   live FPSCR.RM, for every game. The C uses `sh4_fmac` (tc_rt.c, rd_sh4.c, the port's sh4_rt.c; xemu calls it):
-  SSE2 only, exact in both rounding modes (tests/test_fmac.py). The manual's pseudo-code gives 0 + 0 the sign
+  SSE2 only, exact in both rounding modes. The manual's pseudo-code gives 0 + 0 the sign
   s0^sm^sn; its special-case table and IEEE (which both sides follow) do not. An exact value in
   [2^-126 - 2^-150, 2^-126) rejects the vector: the manual rounds it onto the denormal grid before the DN flush
   (2^-126 stays), SSE's FTZ judges it after rounding to 24 bits.
 - Paired 64-bit FPU moves (`fschg` + `fmov` on DRn) in little-endian mode are not yet verified against hardware.
 - The oracle assumes FPSCR PR=0, SZ=0 at entry (true for all game code; only the SDK changes FPSCR).
-- `fsca` takes its sine and cosine from the hardware's table (`core/fsca.py`); `fsrra` uses exact maths (1/sqrtf), not
-  the hardware's approximation.
+- `fsca` takes its sine and cosine from the hardware's table (`core/fsca.py`); `fsrra` uses exact maths (1/sqrtf), as
+  Flycast does, not the hardware's approximation, whose bits no source gives (see Console behaviour above).
 - Ghidra's float encoder turns results with 2^-150 < |x| < 2^-149 into ±0 where IEEE (every C build) gives
   ±2^-149. TcOracle checks each fmul/fdiv/fmac/fipr/ftrv exactly and rejects such runs as test vectors.
   (Real hardware runs with FPSCR.DN=1 and flushes all subnormals; neither the oracle nor C models that.)
@@ -125,7 +145,8 @@ the SH-4 layout:
 - Globals: `#define g_name (*(T *)0x8c...)` from the registry.
 - Writes: memory diff against a snapshot taken just before the run (final contents, as `check.py` compares).
 - R8: pages holding machine code are inaccessible during the run; data accesses there are single-stepped and a
-  read of an instruction byte is reported. Pages below 0x8c010000 and past RAM fault.
+  read of an instruction byte is reported. Pages past RAM fault; the system area below the image (0x8c000000..
+  0x8c00ffff) is memory, as in the oracle and the raw runtime (TcBase.MEM_LO, TCRT_MEM_LO).
 - Stack arguments: locals live on the host stack, so an argument the original points into its own frame
   (0x8cff0000..0x8d000000) matches a host-stack pointer, as long as the pairing is one-to-one within the vector.
   The mocked callees never read or write through those pointers, so which slot is passed is only tested through

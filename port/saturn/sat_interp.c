@@ -17,7 +17,8 @@
  * with what the translated C did (sat_call.c check_call); the translated result is what the game keeps.
  * Off (the default for play runs) nothing here runs and a missing function is a STUB, as before. Timing: about 480,000
  * instructions are one frame of a 28.6 MHz SH-2, so every 2^19 instructions the master waits for the next vertical blank
- * (tc_spin), and the bus's own read count still gives interrupts and the other CPU their turns. */
+ * (tc_spin), and the bus's own read count still gives interrupts and the other CPU their turns. The count is sat_steps
+ * (sat.h, the time model): translated overlay code counts into it the same way (tc_steps, sat_steps_slow below). */
 #include <stdlib.h>
 #include <string.h>
 #include "sat.h"
@@ -33,7 +34,7 @@ void sat_fallback_option(const char *v) { sat_fallback_on = !v ? 0 : !strcmp(v, 
 SatCpu *sat_cpu_cur(void);           /* sat_call.c */
 const SatFn *sat_find_fn(u32 addr);  /* sat_call.c */
 
-enum { FB_MAX = 4096, SPIN_STEPS = 1 << 19 };
+enum { FB_MAX = 4096, SPIN_STEPS = SAT_STEP_Q };
 #define SENT 0xfffffff0u
 typedef struct {
     u32 addr, entries, nested, chain[4];
@@ -41,7 +42,9 @@ typedef struct {
 } FbRow;
 static FbRow *g_fb;
 static int g_nfb, g_faults;
-static fb_u64 g_steps;
+fb_u64 sat_steps; /* the SH-2 instructions run, interpreted or by tc_steps (sat.h); both CPUs; saved in states */
+int sat_time_calls; /* --time-model calls: translated code's time by its calls only (tc_steps does nothing) */
+void sat_time_model_option(const char *v) { sat_time_calls = v && !strcmp(v, "calls"); }
 static u32 g_vbr = 0x06000000u;
 static u32 g_past;       /* interpreted code that returned past its caller (its pr came off the stack) */
 static int g_entry_tail; /* the next sat_interp is a jump from an open frame (tc_tail_sp): its return is the jumper's */
@@ -50,10 +53,13 @@ void sat_interp_tail_next(void) { g_entry_tail = 1; }
 /* --fallback check's pure mode: work RAM only, straight from the arrays, no bus, no interrupts, no calls out; anything
  * else (a hardware register, a BIOS service, a sleep, a fault, a runaway) makes the run not comparable */
 static int g_pure, g_pure_bad;
+/* Work RAM is RAM only through the SH-2's cached (a >> 29 == 0) and cache-through (1) regions: an address in another
+ * region is not RAM, masked or not (Dragon Force's cache purge at 0021a190 writes 0 to (a & 0x1ffffff0) | 0x40000000
+ * every 16 bytes: the associative purge, a no-op on the bus; folded onto 002c8000 it zeroed work RAM low in the check). */
 static u8 *pure_at(u32 a, u32 size)
 {
     u32 p = a & 0x1fffffffu;
-    if (!(a & (size - 1u))) {
+    if (a >> 29 <= 1u && !(a & (size - 1u))) {
         if (p >> 24 == 6u || p >> 24 == 7u) return sat_ram_h() + (p & (SAT_WRAM_SIZE - 1u));
         if (p - SAT_WRAM_L_BASE < SAT_WRAM_SIZE) return sat_ram_l() + (p - SAT_WRAM_L_BASE);
     }
@@ -82,18 +88,21 @@ static void i_wr32(u32 a, u32 v)
 {
     u8 *q;
     if (!g_pure) { wr32(a, v); return; }
+    if (a >> 29 == 2u) return; /* the associative purge region: no memory changes (the bus's region 2 is a no-op) */
     if ((q = pure_at(a, 4u))) q[0] = (u8)(v >> 24), q[1] = (u8)(v >> 16), q[2] = (u8)(v >> 8), q[3] = (u8)v;
 }
 static void i_wr16(u32 a, u16 v)
 {
     u8 *q;
     if (!g_pure) { wr16(a, v); return; }
+    if (a >> 29 == 2u) return; /* the associative purge region: no memory changes (the bus's region 2 is a no-op) */
     if ((q = pure_at(a, 2u))) q[0] = (u8)(v >> 8), q[1] = (u8)v;
 }
 static void i_wr8(u32 a, u8 v)
 {
     u8 *q;
     if (!g_pure) { wr8(a, v); return; }
+    if (a >> 29 == 2u) return; /* the associative purge region: no memory changes (the bus's region 2 is a no-op) */
     if ((q = pure_at(a, 1u))) q[0] = v;
 }
 /* code and pc-relative constants straight from RAM: translated code fetches neither, so these reads must not reach the
@@ -465,6 +474,8 @@ static int call_out(Ctx *x, u32 target)
     int id = sat_cpu_id() & 1;
     g_decline_at[id] = t, g_decline_depth[id] = c->depth + 1, g_declined[id] = 0;
     sat_ret = x->pr == SENT ? SAT_PR_NONE : x->pr; /* the PR the SH-2 hands the callee (a call: the address after it) */
+    int d = c->depth + 1;
+    if (d <= MAXDEPTH) c->sp_pop[d] = 0;
     u32 r = tc_call_sp(target, &a, x->R[15]);
     int declined = g_declined[id];
     g_decline_at[id] = 0, g_declined[id] = 0;
@@ -476,6 +487,7 @@ static int call_out(Ctx *x, u32 target)
     c = sat_cpu_cur();
     for (int i = 1; i < 15; i++) x->R[i] = c->r[i];
     x->R[0] = r;
+    if (d <= MAXDEPTH) x->R[15] += c->sp_pop[d], c->sp_pop[d] = 0; /* a translated callee that took the caller's stack arguments */
     return 1;
 }
 
@@ -486,7 +498,9 @@ static int translated(u32 t)
         return 0;
     }
     const SatFn *f = sat_find_fn(t & 0xdfffffffu);
-    if (f) return sat_fn_resident(f); /* an overlay's translation whose code is not in memory now: the interpreter runs what is */
+    /* an overlay row is code the live build interpreted: in the interp time model interpreted code runs it in place, as
+     * there (its translation counts the same steps when translated code calls it) */
+    if (f && !(f->ovl && !sat_time_calls)) return sat_fn_resident(f); /* an overlay's translation whose code is not in memory now: the interpreter runs what is */
     return sat_bios_native(t & 0xdfffffffu) != 0;
 }
 
@@ -497,9 +511,12 @@ u32 sat_interp(u32 entry, u32 top, const TcArgs *a, int stack_args)
     SatCpu *c = sat_cpu_cur();
     Ctx x;
     FbRow *row = fb_note(entry, 0);
-    fb_u64 n0 = g_steps;
+    fb_u64 n0 = sat_steps;
     int depth = 0, tail = g_entry_tail; /* depth: calls made inside the interpreted code that are still open */
     u32 *ftop = !g_pure && c->depth >= 0 && c->depth <= MAXDEPTH + 1 ? &c->ftop[c->depth] : NULL, had = ftop ? *ftop & 2u : 0u;
+    int pid = sat_cpu_id() & 1, pbase = sat_ist_base[pid], pn = sat_ist_n[pid], pon = !g_pure; /* sat.h sat_ist: kept always (an interpreted
+                                                 * main loop entered before the sampler starts never comes back) */
+    if (pon) sat_ist_base[pid] = pn;
     g_entry_tail = 0;
     if (ftop) *ftop |= 2u; /* this frame runs interpreted: a save state resumes it so (sat_interp_resume) */
     memset(&x, 0, sizeof x);
@@ -519,11 +536,11 @@ u32 sat_interp(u32 entry, u32 top, const TcArgs *a, int stack_args)
         u32 op = fetch(pc);
         int k = step(&x, op, pc);
         if (g_pure) {
-            if (g_pure_bad || k == K_SLEEP || ++g_steps - n0 > 4000000u) {
+            if (g_pure_bad || k == K_SLEEP || ++sat_steps - n0 > 4000000u) {
                 g_pure_bad = 1;
                 break;
             }
-        } else if ((++g_steps & (SPIN_STEPS - 1)) == 0)
+        } else if ((++sat_steps & (SPIN_STEPS - 1)) == 0)
             tc_spin(); /* a frame of SH-2 time has passed */
         if (k == K_NONE) {
             pc = x.next;
@@ -555,11 +572,12 @@ u32 sat_interp(u32 entry, u32 top, const TcArgs *a, int stack_args)
             fault(pc + 2u, slot, "a branch in a delay slot");
             break;
         }
-        g_steps++;
+        sat_steps++;
         if (k == K_RET) {
             if (tgt == SENT) break;
             if (depth > 0) {
                 depth--;
+                if (pon && sat_ist_n[pid] > sat_ist_base[pid]) sat_ist_n[pid]--;
                 pc = tgt;
                 continue;
             }
@@ -591,30 +609,63 @@ u32 sat_interp(u32 entry, u32 top, const TcArgs *a, int stack_args)
         }
         if (k == K_CALL) {
             fb_note(tgt, 1);
+            if (!g_pure) sat_trace_icall(tgt, x.R[15]);
             depth++;
+            if (pon) {
+                if (sat_ist_n[pid] >= 0 && sat_ist_n[pid] < SAT_IST_MAX) sat_ist[pid][sat_ist_n[pid]] = tgt;
+                sat_ist_n[pid]++;
+            }
         }
         pc = tgt;
     }
+    if (pon) sat_ist_n[pid] = pn, sat_ist_base[pid] = pbase;
     c = sat_cpu_cur();
     for (int i = 1; i < 15; i++) c->r[i] = x.R[i]; /* r1..r3 handed on as exit registers, r8..r14 as shared state */
-    if (row) row->steps += g_steps - n0;
+    if (row) row->steps += sat_steps - n0;
     if (ftop) *ftop = (*ftop & ~2u) | had;
     return x.R[0];
 }
 
 int sat_fallback_count(void) { return g_nfb; }
 
+/* tc_steps (sat.h) when the k steps reach a quantum's end: as the interpreter counts them one by one, a spin at each
+ * multiple of SAT_STEP_Q reached, except at the slot-th step (a branch's delay slot, counted unchecked: sat_interp's
+ * `sat_steps++` after the slot). After a spin the count is read again: the other CPU may have counted during it. */
+void sat_steps_slow(u32 k, u32 slot)
+{
+    while (k) {
+        u32 lo = (u32)sat_steps & (SAT_STEP_Q - 1u), j = SAT_STEP_Q - lo;
+        if (j > k) {
+            sat_steps += k;
+            return;
+        }
+        sat_steps += j;
+        if (j != slot) tc_spin(); /* a frame of SH-2 time has passed */
+        k -= j;
+        slot = slot > j ? slot - j : 0u;
+    }
+}
+
+void sat_steps_advance(fb_u64 n)
+{
+    while (n) {
+        u32 k = n > SAT_STEP_Q ? SAT_STEP_Q : (u32)n;
+        sat_steps_slow(k, 0u);
+        n -= k;
+    }
+}
+
 /* --fallback check: runs translated code's guest copy from the state the caller set up (sat_call.c has saved and restored
  * everything around it); *ok is 0 when the run left work RAM or could not finish here, so there is nothing to compare */
 u32 sat_interp_pure(u32 entry, u32 top, const TcArgs *a, int *ok)
 {
-    fb_u64 s0 = g_steps;
+    fb_u64 s0 = sat_steps;
     int f0 = g_faults;
     u32 r, vbr = g_vbr;
     g_pure = 1, g_pure_bad = 0;
     r = sat_interp(entry, top, a, 1);
     *ok = !g_pure_bad;
-    g_pure = 0, g_steps = s0, g_faults = f0, g_vbr = vbr;
+    g_pure = 0, sat_steps = s0, g_faults = f0, g_vbr = vbr;
     return r;
 }
 
@@ -623,7 +674,7 @@ void sat_fallback_report(void)
     u32 entries = 0;
     for (int i = 0; i < g_nfb; i++) entries += g_fb[i].entries;
     port_log("fallbacks: %d address(es), %u entries, %llu instructions interpreted, %d fault(s), %u return(s) past the caller%s\n", g_nfb,
-             entries, g_steps, g_faults, g_past, sat_fallback_on ? "" : " (--fallback off)");
+             entries, sat_steps, g_faults, g_past, sat_fallback_on ? "" : " (--fallback off)");
     if (sat_fallback_on == 2) sat_check_report();
     for (int i = 0; i < g_nfb; i++)
         port_log("fallback: %08x entries %u instructions %llu%s from %08x < %08x < %08x < %08x\n", g_fb[i].addr, g_fb[i].entries,
@@ -632,6 +683,13 @@ void sat_fallback_report(void)
 /* ---- save states: the frames open at the safe point, resumed (sat_state.c) */
 u32 sat_fn_frame(u32 addr); /* sat_call.c */
 static u32 g_resume_odd;
+/* frame k ran in the interpreter, or (the interp time model) is an overlay row's: the live build interpreted it */
+static int frame_interp(SatCpu *c, int k)
+{
+    const SatFn *f;
+    if (c->ftop[k] & 2u) return 1;
+    return !sat_time_calls && k >= 1 && k - 1 < 512 && (f = sat_find_fn(c->stack[k - 1] & 0xdfffffffu)) != NULL && f->ovl;
+}
 static void resume_stop(u32 pc, u32 op, const char *why)
 {
     port_log("state: the resumed frames stopped: %s at %08x (op %04x)\n", why, pc, op);
@@ -685,7 +743,7 @@ u32 sat_interp_resume(u32 r0, u32 pc, u32 csp)
 {
     SatCpu *c = sat_cpu_cur();
     Ctx x;
-    int k = c->depth, interp = (c->ftop[k] & 2u) != 0;
+    int k = c->depth, interp = frame_interp(c, k);
     memset(&x, 0, sizeof x);
     x.R[0] = r0;
     for (int i = 1; i < 15; i++) x.R[i] = c->r[i];
@@ -698,7 +756,7 @@ u32 sat_interp_resume(u32 r0, u32 pc, u32 csp)
         if ((sat_interp_depth[(c - g_cpu) & 1] = interp ? (u32)k : 0u) != 0u) sat_cpu_cur()->sp = x.R[15]; /* and the sampler's mark */
         u32 op = fetch(pc), tgt;
         int kd = step(&x, op, pc);
-        if (interp && (++g_steps & (SPIN_STEPS - 1)) == 0) tc_spin(); /* as sat_interp counts */
+        if (interp && (++sat_steps & (SPIN_STEPS - 1)) == 0) tc_spin(); /* as sat_interp counts */
         if (kd == K_NONE) {
             pc = x.next;
             continue;
@@ -719,7 +777,7 @@ u32 sat_interp_resume(u32 r0, u32 pc, u32 csp)
         }
         tgt = x.tgt;
         if (step(&x, fetch(pc + 2u), pc + 2u) != K_NONE) resume_stop(pc + 2u, fetch(pc + 2u), "a branch in a delay slot");
-        if (interp) g_steps++;
+        if (interp) sat_steps++;
         if (interp && kd != K_RET) { /* sat_interp's way: translated code is called out to, the rest runs in place */
             if (translated(tgt)) {
                 resume_call(&x, tgt, k, 1);
@@ -766,7 +824,7 @@ u32 sat_interp_resume(u32 r0, u32 pc, u32 csp)
         k = j - 1;
         c->depth = k;
         if (k > 0) resume_frame(c, k);
-        interp = k > 0 && (c->ftop[k] & 2u) != 0;
+        interp = k > 0 && frame_interp(c, k);
         pc = tgt;
     }
     for (int i = 1; i < 15; i++) c->r[i] = x.R[i];
@@ -779,7 +837,7 @@ void sat_interp_loaded(void)
     g_decline_at[0] = g_decline_at[1] = 0, g_declined[0] = g_declined[1] = 0;
 }
 
-void sat_interp_state(SatSt *io) { sat_st(io, &g_vbr, 4), sat_st(io, &g_steps, sizeof g_steps); }
+void sat_interp_state(SatSt *io) { sat_st(io, &g_vbr, 4), sat_st(io, &sat_steps, sizeof sat_steps); }
 #undef rd32
 #undef rd16
 #undef rd8

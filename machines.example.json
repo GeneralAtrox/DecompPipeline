@@ -1,0 +1,31 @@
+{
+ "_about": "Copy this file to machines.local.json beside it (git-ignored) and put this computer's folders in it. Placeholders only here.",
+ "target_machine": "<the user's laptop name, as the scorecard records it>",
+ "machines": [
+  "Main laptop",
+  "laptop2",
+  "MAGNUS"
+ ],
+ "onboard_remote_dp": {
+  "laptop2": "<drive>:/<folder>/DecompPipeline/.work/gm",
+  "magnus": "<drive>:/<folder>/DecompPipeline/gm"
+ },
+ "game_monitor": {
+  "phangrade": "<drive>:/<folder>/Phangrade",
+  "integrations": "<drive>:/<folder>/Phangrade/Integrations",
+  "publish_script": "<drive>:/<folder>/Phangrade/Base/scripts/publish-release.ps1",
+  "bw1": "<drive>:/<folder>/bw1-decomp",
+  "machines": {
+   "Main laptop": {
+    "projects": "<drive>:/<projects folder>"
+   },
+   "laptop2": {
+    "projects": "<drive>:/<projects folder>"
+   },
+   "MAGNUS": {
+    "projects": "<drive>:/<projects folder>",
+    "dpx": "<drive>:/<build folder>"
+   }
+  }
+ }
+}

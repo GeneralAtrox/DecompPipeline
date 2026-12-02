@@ -6,7 +6,8 @@
  * the exception once dispatch.c has put its jump thunks there. The P4 control registers at 0xff000000 (port.h
  * GUEST_P4_CCN) are one more read/write block of their own. The console's area 3 repeats the 16 MB four times (phys
  * 0x0c..0x0f), so a pointer a game derives with an other-copy bit (a game's 0x8e070d3e, a hook stored in the 0x0e copy)
- * is mapped too, in P0, P1 and P2 form: best effort, a view that cannot be mapped is logged and left out. */
+ * is mapped too, in P0, P1 and P2 form, and so is each copy's P0 and P3 alias with other top three bits (the MMU is off:
+ * 0x2c.., 0x4c.., 0x6c.., 0xcc..): best effort, a view that cannot be mapped is logged and left out. */
 #include <string.h>
 #include <windows.h>
 #include "port.h"
@@ -16,7 +17,12 @@ static const u32 g_mirrors[] = {GUEST_MIRROR_BASE, GUEST_UNCACHED_BASE, GUEST_SQ
                                  GUEST_SQ_BASE + 3u * GUEST_RAM_SIZE,
                                  /* area 3's other three copies: P1, P0, P2 (best effort, after the required six) */
                                  0x8d000000u, 0x8e000000u, 0x8f000000u, 0x0d000000u, 0x0e000000u, 0x0f000000u,
-                                 0xad000000u, 0xae000000u, 0xaf000000u};
+                                 0xad000000u, 0xae000000u, 0xaf000000u,
+                                 /* P0 and P3 ignore the top three address bits while the MMU is off, so these are area 3
+                                  * as well (best effort): PenPen's start-up reads a byte at 0x2d2d2d0a, RAM at 8c2d2d0a */
+                                 0x2c000000u, 0x2d000000u, 0x2e000000u, 0x2f000000u, 0x4c000000u, 0x4d000000u,
+                                 0x4e000000u, 0x4f000000u, 0x6c000000u, 0x6d000000u, 0x6e000000u, 0x6f000000u,
+                                 0xcc000000u, 0xcd000000u, 0xce000000u, 0xcf000000u};
 #define MIRROR_COUNT (sizeof g_mirrors / sizeof g_mirrors[0])
 #define MIRROR_REQUIRED 6u
 #define OC_ADDR_ARRAY 0xf4000000u /* SH-4 operand cache address array: 512 entries 0x20 apart, plus the A bit */
@@ -89,8 +95,14 @@ int guest_mem_init(void)
         return 0;
     }
     if (!map_view(sec, GUEST_RAM_BASE)) return 0;
-    for (u32 i = 0; i < MIRROR_COUNT; i++)
-        if (!map_view(sec, g_mirrors[i]) && i < MIRROR_REQUIRED) return 0;
+    for (u32 i = 0; i < MIRROR_REQUIRED; i++)
+        if (!map_view(sec, g_mirrors[i])) return 0;
+    /* the best-effort views: one the host already uses is left out, in words that are no error line (the boot stage's
+     * gap report took "cannot map" for a run's first error and hid the real fault behind it) */
+    for (u32 i = MIRROR_REQUIRED; i < MIRROR_COUNT; i++)
+        if (MapViewOfFileEx(sec, FILE_MAP_ALL_ACCESS, 0, 0, GUEST_RAM_SIZE, (void *)(uintptr_t)g_mirrors[i])
+            != (void *)(uintptr_t)g_mirrors[i])
+            port_log("guest RAM: view at %08x left out (%lu)\n", g_mirrors[i], GetLastError());
     guard_view(GUEST_RAM_BASE);
     for (u32 i = 0; i < MIRROR_COUNT; i++)
         if (g_mirrors[i] < GUEST_SQ_BASE || g_mirrors[i] == GUEST_SQ_BASE + (GUEST_SQ_VIEWS - 1u) * GUEST_RAM_SIZE)

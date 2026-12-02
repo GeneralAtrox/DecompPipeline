@@ -7,12 +7,7 @@
 #include <string.h>
 #include "xb.h"
 #include "xb_game.h"
-#if __has_include("perf.h")   /* the Core's sampler (perf_thread_stack, perf_thread): not in the Core yet (the perf toolkit's round); */
-#include "perf.h"              /* Too Human's own kit line carries it, and this kit's hook below is built only where it is there */
-#ifdef PERF_ANY            /* only the perf.h that has the multi-thread sampler (Too Human's kit line); master's has PERF_GAME/PERF_SHOW only */
-#define XB_PERF 1
-#endif
-#endif
+#include "perf.h"   /* the Core's sampler: every guest thread is sampled with its own call stack (perf_thread_stack, PERF_ANY) */
 
 __declspec(thread) u32 tc_sp;
 __declspec(thread) u32 tc_r13 = 0x7FFF0000u;   /* the guest thread's processor block; the main thread's is set up by xb_mem_init */
@@ -28,6 +23,12 @@ static __declspec(thread) const TcArgs *s_frame[256];   /* each live call's TcAr
 static __declspec(thread) u32 s_stack_arg[256][3];   /* r3..r5 of each call on the stack, for a stop's report */
 static __declspec(thread) unsigned s_depth;
 static __declspec(thread) int s_listed;
+/* With --perf-sample, while the sampler samples (g_perf_live): this thread's calls through the lookup, by what answered them
+ * (a translated function, an import, a library entry). Written at exit per thread (perf_kit_report), so the call count and the
+ * samples cover the same stretch. Off, the cost is one test of g_perf_live per call */
+enum { CALL_FN, CALL_IMP, CALL_LIB, CALL_KINDS };
+static __declspec(thread) u64 s_calls[CALL_KINDS];
+static volatile LONG64 s_calls_gone[CALL_KINDS];   /* threads that ended */
 static unsigned char *s_touched;
 static unsigned s_touched_n;
 static u32 s_first[48];   /* the first functions called, in order: where a run began to go wrong */
@@ -114,7 +115,7 @@ u32 xb_touched_addr(unsigned i) { return s_touched && s_touched[i] ? xb_fn_table
  * holds while it reads, so a dump never reads a thread that has gone (it crashed in xb_threads_dump with an access violation). A critical
  * section, not an SRW lock: during process exit Windows hands over one a killed thread held. Entries stay in place (a profiler numbers threads by
  * their slot); an ended thread's id reads 0 */
-static struct { const u32 *stack; const u32 (*arg)[3]; const unsigned *depth; unsigned long id; } s_threads[64];
+static struct { const u32 *stack; const u32 (*arg)[3]; const unsigned *depth; unsigned long id; const u64 *calls; } s_threads[64];
 static volatile long s_thread_n;
 static CRITICAL_SECTION s_threads_cs;
 static INIT_ONCE s_threads_once = INIT_ONCE_STATIC_INIT;
@@ -124,7 +125,10 @@ static void WINAPI thread_gone(void *slot)
 {
     long k = (long)(UINT_PTR)slot - 1;
     EnterCriticalSection(&s_threads_cs);
-    if (k >= 0 && k < 64) s_threads[k].stack = NULL, s_threads[k].arg = NULL, s_threads[k].depth = NULL;
+    if (k >= 0 && k < 64) {
+        for (int c = 0; s_threads[k].calls && c < CALL_KINDS; c++) s_calls_gone[c] += (LONG64)s_threads[k].calls[c];
+        s_threads[k].stack = NULL, s_threads[k].arg = NULL, s_threads[k].depth = NULL, s_threads[k].calls = NULL;
+    }
     LeaveCriticalSection(&s_threads_cs);
 }
 
@@ -136,6 +140,8 @@ static BOOL CALLBACK threads_init(PINIT_ONCE once, void *unused, void **ctx)
     return TRUE;
 }
 
+static void calls_report(void);
+
 /* This thread joins the list (its first guest call) */
 static void thread_listed(void)
 {
@@ -146,13 +152,31 @@ static void thread_listed(void)
     s_thread_n = k + 1;
     if (k < 64) {
         s_threads[k].stack = s_stack, s_threads[k].arg = s_stack_arg, s_threads[k].depth = &s_depth, s_threads[k].id = GetCurrentThreadId();
+        s_threads[k].calls = s_calls;
         if (s_threads_fls != FLS_OUT_OF_INDEXES) FlsSetValue(s_threads_fls, (void *)(UINT_PTR)(k + 1));
     }
     LeaveCriticalSection(&s_threads_cs);
     s_listed = 1;
-#ifdef XB_PERF
-    if (g_perf_on) perf_thread_stack(s_stack, &s_depth, 255u), perf_thread(PERF_ANY); /* the Core's sampler (base/perf.h) reads this stack */
-#endif
+    if (g_perf_on) { /* the Core's sampler (base/perf.h) reads this stack */
+        perf_kit_report(calls_report);
+        perf_thread_stack(s_stack, &s_depth, 255u), perf_thread(PERF_ANY);
+    }
+}
+
+/* At exit with --perf-sample: each guest thread's calls through tc_call while sampled (perf.py's thread split divides them by
+ * the frames of that stretch). The entry names the thread: the guest function at the bottom of its stack */
+static void calls_report(void)
+{
+    long k, n = s_thread_n < 64 ? s_thread_n : 64;
+    EnterCriticalSection(&s_threads_cs);
+    for (k = 0; k < n; k++)
+        if (s_threads[k].calls && s_threads[k].stack)
+            port_log("perf: calls host thread %lu entry %08x: %llu translated, %llu imports, %llu library entries\n", s_threads[k].id,
+                     *s_threads[k].depth ? s_threads[k].stack[0] : 0u, s_threads[k].calls[CALL_FN], s_threads[k].calls[CALL_IMP],
+                     s_threads[k].calls[CALL_LIB]);
+    port_log("perf: calls ended threads: %lld translated, %lld imports, %lld library entries\n", s_calls_gone[CALL_FN],
+             s_calls_gone[CALL_IMP], s_calls_gone[CALL_LIB]);
+    LeaveCriticalSection(&s_threads_cs), xb_prof_calls_report();
 }
 
 void xb_threads_dump(void)
@@ -512,6 +536,7 @@ static u64 tc_call_inner(u32 target, const TcArgs *args)
     for (i = 0; i < xb_boundary_count; i++)
         if (target >= xb_boundary[i].lo && target < xb_boundary[i].hi) break;
     fn = i < xb_boundary_count ? NULL : find_fn(target);
+    if (g_perf_live) s_calls[i < xb_boundary_count ? CALL_LIB : fn ? CALL_FN : CALL_IMP]++, xb_prof_call(s_depth > 1 ? s_stack[(s_depth - 2) & 255] : 0u, target);
     if (i < xb_boundary_count) {
         if (!xb_lib_entry(target, args, &r3, &f1)) {
             char d[160];

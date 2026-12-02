@@ -4,7 +4,7 @@ The game workspace is only read: its judge inputs (project.json, the binary, sta
 and fsca table caches, and each function's harness/ and packets/) are copied into a mirror workspace under
 --out, and DP runs there (its builds and caches write into the mirror, never into the game folder).
 
-usage: python tools/dp_judge.py --ws <workspace> --out <dir> [--baseline] [--only a,b] [--jobs N]
+usage: python tools/dp_judge.py --ws <workspace> --out <dir> [--baseline] [--only a,b] [--jobs N (default: sized to the machine)]
 """
 import argparse
 import concurrent.futures as cf
@@ -58,7 +58,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--baseline", action="store_true", help="judge the workspace's matched (agent) C instead")
     ap.add_argument("--only", default="")
-    ap.add_argument("--jobs", type=int, default=6)
+    ap.add_argument("--jobs", type=int, default=0, help="judge jobs (default: sized to the machine)")
     ap.add_argument("--nocomments", action="store_true")
     ap.add_argument("--discover", action="store_true",
                     help="no Ghidra body: find the extent from the entry (other functions' entries end it)")
@@ -68,6 +68,12 @@ def main():
                     help="judge the compact form (what functions near DP's 60 KB cap get) of every function")
     ap.add_argument("--all", action="store_true", help="every function with a harness, not only the matched ones")
     args = ap.parse_args()
+    if not args.jobs:  # sized to this machine (tools/machine_size: cores and free RAM, headroom kept)
+        sys.path.insert(0, str(DP / "tools"))
+        import machine_size
+        p = machine_size.plan(ghidra=False)
+        args.jobs = max(1, p["jobs"])  # no room even for one: one all the same, said in why
+        machine_size.say("dp_judge", p, jobs=(args.jobs, False))
     ws, out = pathlib.Path(args.ws), pathlib.Path(args.out).resolve()
     addrs = sorted(p.stem for p in (ws / "matched").glob("*.c"))
     if args.all:
@@ -130,6 +136,8 @@ def main():
     t0 = time.time()
     rows = []
     warm_runtime(check, cfg)
+    from core import judge_selfcheck  # a deliberately wrong function first: a PASS stops the run
+    judge_selfcheck.before_run(one, addrs, check)
     with cf.ThreadPoolExecutor(args.jobs) as ex:
         for r in ex.map(one, addrs):
             rows.append(r)

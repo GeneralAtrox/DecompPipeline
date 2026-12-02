@@ -3,7 +3,7 @@
 Baseline title: **Too Human** (Silicon Knights, 2008). Status on branch `xbox360-ppc`:
 
 - **Built, offline:** the disc and XEX reader, the catalog inputs, the C runtime, the judge glue (check, compare,
-  agent text) and the tests.
+  agent text).
 - **Written, never run in Ghidra:** the Ghidra side (setup, fixups, flow, oracle, prepare, catalog scripts). They
   compile, and their pure parts are tested (§5, "The scripts"). The first run is the proof (PROOF_PLAN.md).
 
@@ -29,7 +29,7 @@ A retail game is an XDVDFS disc image holding `default.xex`, an XEX2 container a
 | resolve | `xex.py` | Plays the loader: each **function** import's slot gets its thunk's address, and each **variable** import's slot gets a 0x100-byte block in the kernel region (0x7FFF8000 + 0x100·k). |
 | out | `catalog_inputs.py` | Writes `image.bin` (the loaded image, imports resolved), `image.json` (facts, `image_sha1`, `loaded_sha1`), `catalog_inputs.json` and `code_ranges.txt`. |
 
-Too Human facts (verified; repeated by the tests when the disc is present):
+Too Human facts (verified):
 
 | Fact | Value |
 |---|---|
@@ -162,7 +162,7 @@ Anything else is a fault: the vector stops, and the fault is part of the result.
 - **Reset between vectors.** The runtime keeps a list of written and poked bytes and restores only those. The full
   20 MB image is copied once, not once per vector.
 
-The numbers live in three places: `target.json`, `runtime/tc_rt_internal.h` and `x360_compare.py`. A test keeps the
+The numbers live in three places: `target.json`, `runtime/tc_rt_internal.h` and `x360_compare.py`. Keep the
 three equal.
 
 ## 5. Ghidra and VMX128
@@ -283,7 +283,7 @@ stores, VRSAVE), never Ghidra's mnemonic. Phase 1 refused every function that co
 - **Float helpers:** `ppc_fctiw*`, `fctid*`, `fcfid`, `single_bits`, `frsp`, the eight multiply-adds, `fsqrt*`,
   `fsel`, `fabs`, `fnabs`, `fneg`.
 
-Every helper is written from the architecture. The tests check about 17,900 cases per fma mode against an
+Every helper is written from the architecture. About 17,900 cases per fma mode were checked against an
 independent Python model built on exact fractions.
 
 **Imports.** A call to an import thunk is an ordinary mocked call: the agent never implements the kernel, and its
@@ -336,7 +336,7 @@ non-volatile, XER, CTR, LR, FPSCR (0 on both sides: the oracle refuses FPSCR mov
 The seeds never reach the normal lines: taking r14..r31 as 0 is sound except a save slot that is also a call's
 s0..s7. Turning it on moves every function's stamp, so every function re-prepares (the `exit_state` stamp scope that
 kept the stamps with it off ended with the entry seeds below). On MAGNUS:
-`py -3.12 -W error tests/test_x360_judge_exit_oracle.py` (needs Ghidra), then re-prepare and
+re-prepare and
 `tools/dp_judge.py --ws <ws> --out <dir> --only <list>`; the row gains `exit: {verdict, failing, classes, first}`.
 
 **Entry seeds** (always on). A function that reads r12 or a CR field before setting it (TcFlow.entryReads: a
@@ -361,14 +361,14 @@ in the function and whose table lies within its extent. TcBank reads one whole, 
 every other code read stays R8, and a function Ghidra resolved no table for is judged as before. The emulator still
 reads the image's own bytes, so a kept vector's expected results are the original's: a wrong or extra range can only
 keep a vector, never change an answer. The runner's R8 is unchanged, so C that reads the table still fails; the
-translator's in-body switches (xenontranslate/jtab.py) do not read it. Plant: tests/test_x360_judge_jtplant.py, and on
-real functions `dp_judge.py --plant` with {addr: [PLANT]} from that test (case 1 stores to a word the original never
+translator's in-body switches (xenontranslate/jtab.py) do not read it. Plant: on
+real functions `dp_judge.py --plant` with {addr: [PLANT]} (case 1 stores to a word the original never
 writes): PASS on a harness prepared before, FAIL after. 188 of the 88,193 catalogued functions have a table in their
 code (the translator's resolver over the catalog, 2026-11-14), all re-prepared with every function after this locked-script change.
 **Branches into data (7a9bcec7): a known limit.** A vector on which the original branches to an address below the
 image (heap, scratch, stack, kernel; typically a return through a saved LR its own stack overrun overwrote) is an
 invalid input and is dropped, like any other invalid vector; a branch to code inside the image still refuses the
-function. A function left with no valid vector ends NO_VECTORS, never PASS (tests/test_x360_seedoffset.py). **A fault
+function. A function left with no valid vector ends NO_VECTORS, never PASS. **A fault
 that only an input the rule drops can reach is not judged.** Plant (2026-11-15, Too Human 82e40388): a stack store
 above the entry SP moved by one quadword, reachable only when the copy count overruns the frame, judged PASS 0/112 -
 not covered; a wrong vaddfp operand on a kept input FAILs on 85 of 112 vectors. On the 68 functions re-judged with the
@@ -380,7 +380,7 @@ of the vectors tried are where this limit matters; the whole-game run counts the
 1. **fma rounding. Decided 2026-10-24: `fused`.** The IBM books define fmadd and the rest with a single rounding (a
    fused multiply-add); Ghidra models two roundings. The user chose `fused`, as for the SH-4 fmac on 2026-10-21:
    `target.json` `"fma"`, `TcFixups.FMA_FUSED` and the runtime's `TC_FMA_FUSED` (the build's `/DTC_FMA_FUSED`, from
-   `target.json`) say so together, and a test checks the first two agree. In the tests, 84 of 2,480 fma cases give
+   `target.json`) say so together, and the first two must agree. In a check of the helpers, 84 of 2,480 fma cases give
    different bits under the two models; on Too Human, 1 of the 11 prepared functions with multiply-adds does
    (`fma_sensitive`).
 2. **Hardware-undefined upper words.** After mulhw/mulhwu, divw/divwu and fctiw[z] (in a register), the

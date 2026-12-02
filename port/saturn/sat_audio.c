@@ -39,6 +39,20 @@ int sat_audio_silent(void) /* the last frame of sound was all zero */
     return g_silent;
 }
 
+/* A real-clock replay's pace (sat_sys.c's replay_pace). A replay gives each blank the recorded run's samples, which are the
+ * wall time that run took, so the frames of sound the device holds past the margin and a video frame are time the replay is
+ * early by: its blank waits them out instead of the sound being dropped here. 0 when none is queued (no device, fast
+ * forward, a black screen's silence held back). */
+u32 sat_audio_ahead(void)
+{
+    u32 q, want;
+    if (!g_out) return 0;
+    sat_scsp_sync(); /* the last blank's sound, if it is still on the sound thread, is queued first */
+    if (g_ff || g_was_held) return 0;
+    q = audio_out_queued(g_out) / 4u, want = g_lead + SAT_SCSP_RATE / (sat_sys_hz() ? sat_sys_hz() : 50u);
+    return q > want ? q - want : 0u;
+}
+
 /* The blank's state the samples it makes are sent out with: fast forward (or a sped loading picture) and a black screen
  * running fast. Taken at the blank, so a frame made on the sound thread and pushed at a later join goes out as in step. */
 static int g_snap_ff, g_snap_black;

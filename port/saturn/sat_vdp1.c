@@ -118,8 +118,9 @@ static int texel(const Draw *d, int u, int v)
     }
 }
 
-static int iabs(int a) { return a < 0 ? -a : a; }
-static int imax(int a, int b) { return a > b ? a : b; }
+static int iabs(int a) { return a < 0 ? -a : a; } static int imax(int a, int b) { return a > b ? a : b; } static int imin(int a, int b) { return a < b ? a : b; }
+/* a textured command's texel (u, v) as the framebuffer word: -1 clear, -2 the line's end code (sat_v1_art.c) */
+int sat_v1_texel_at(u32 cmd, int u, int v) { Draw d; u32 size = v1w(cmd + 0xau); memset(&d, 0, sizeof d); d.pmod = v1w(cmd + 4u), d.colr = (u16)v1w(cmd + 6u), d.tex = &sat_v1_vram[(v1w(cmd + 8u) * 8u) & 0x7ffffu], d.tw = (int)((size >> 8) & 0x3fu) * 8, d.th = (int)(size & 0xffu); return u >= 0 && v >= 0 && u < d.tw && v < d.th ? texel(&d, u, v) : -1; }
 
 static u16 gmix(u16 a, u16 b, int num, int den)
 {
@@ -127,8 +128,6 @@ static u16 gmix(u16 a, u16 b, int num, int den)
         bl = ((a >> 10) & 31) + ((((b >> 10) & 31) - ((a >> 10) & 31)) * num) / den;
     return (u16)((u32)(bl << 10) | (u32)(gr << 5) | (u32)r);
 }
-
-static int imin(int a, int b) { return a < b ? a : b; }
 
 /* no pixel of this box can land: plot would refuse every one of them (a game's model can sit far off the screen) */
 static int outside(const Draw *d, int x0, int y0, int x1, int y1)

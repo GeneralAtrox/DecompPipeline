@@ -65,6 +65,7 @@ void sat_text_frame(u32 *px, u32 w, u32 h, u32 ox); /* sat_vdp2.c: after a compo
                                                     image is not made yet shows its original dots in px) */
 void sat_text_warm(int tag, int w, int h, const u32 *dots, const u8 *on); /* a game: make this item's image ahead of time */
 void sat_text_job(void (*fn)(void *), void *arg); /* a game: fn(arg) on the thread that makes the images (or now) */
+void sat_text_first_now(int (*fn)(int tag)); /* a game: these tags' first sight of a shape made at once, not stood in for */
 void sat_text_wait(void);                          /* every image asked for is made (tests) */
 void sat_text_put(float x, float y, float w, float h, const u32 *argb, int kw, int kh, u64 key); /* a game's own picture over this one */
 void sat_text_held(const u32 *held);         /* sat_inb.c: the picture was kept back to be shown a blank later */
@@ -77,6 +78,7 @@ void sat_text_hide(unsigned below, float x, float y, float w, float h); /* until
 int sat_text_option(const char *arg, const char *value);
 void sat_text_png(const char *path, const u32 *px, u32 w, u32 h); /* sat_video.c: a dump at the scale, with the items */
 int sat_text_shots(void);
+int sat_text_shot_k(void); /* sat_video.c: --clear-text-shot's scale (0: none), for the clear dumps */
 void sat_a3_cover(const u8 *m, int w, int h, int k, u8 *cov); /* sat_text_a3.c */
 int sat_a3_picture(const u32 *dots, const u8 *on, int w, int h, int k, u32 *out);
 

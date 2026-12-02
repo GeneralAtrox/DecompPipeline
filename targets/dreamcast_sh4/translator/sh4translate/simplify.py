@@ -17,6 +17,9 @@ from __future__ import annotations
 
 import re
 
+ARG_FIELD = re.compile(r"\s*a\.(?:r|rlo|fr|s)\[\d+\] = [^;]*;\s*$")     # a call's TcArgs field (fill_call_args)
+CALL_WORDS = re.compile(r"(\btx_call\([^,()]+),[^()]*\)")                # tx_call(target, r0..r7, r15): its target
+
 PASSES = ("shift", "const", "copy", "dce", "inline", "params", "struct")
 U32 = 0xFFFFFFFF
 VAR = r"(?:r1[0-5]|r[0-9]|fr1[0-5]|fr[0-9]|fpul|t|mach|macl|pr)"
@@ -95,6 +98,24 @@ def text_reads(lines):
             if m:
                 p = p[m.end():]
             out |= set(VARS.findall(p))
+    return out
+
+
+def exposed_reads(lines):
+    """Variables a node's C reads before it writes them: text_reads, less what an earlier unconditional plain
+    assignment in the node set (a call node's delay slot `r4 = r14;` before `sq_mark(&sq, r4, ...)`). A write inside
+    braces may not run, so it hides nothing."""
+    out, written, depth = set(), set(), 0
+    for ln in lines:
+        for piece in ln.split(";"):
+            p = piece.strip().lstrip("{").strip()
+            if p.startswith(("u32 ", "f32 ")):
+                p = p[4:]
+            m = re.match(rf"^({VAR}) = ", p)
+            out |= set(VARS.findall(p[m.end():] if m else p)) - written
+            if m and depth == 0 and not piece.strip().startswith("{"):
+                written.add(m.group(1))
+            depth += piece.count("{") - piece.count("}")
     return out
 
 
@@ -309,8 +330,9 @@ class Simplifier:
                 copies = {}
                 consts = {k: v for k, v in consts.items() if k == "r15"}
 
-    def liveness(self):
-        """live_out per node, over every variable (module doc)."""
+    def liveness(self, args=True):
+        """live_out per node, over every variable (module doc). args=False: the argument registers a call hands
+        over (a TcArgs field, a tx_call's register words) and a halt are not counted as reads."""
         ft = self.ft
         sig = ft.sig
         if sig.ret == "void":
@@ -328,13 +350,15 @@ class Simplifier:
         gen, kill = {}, {}
         for a in self.order:
             ls = self.lines(a)
-            g = text_reads(ls) & VARSET
+            if not args:
+                ls = [CALL_WORDS.sub(r"\1)", x) for x in ls if not ARG_FIELD.match(x)]
+            g = (text_reads(ls) if args else exposed_reads(ls)) & VARSET
             if any("@SYNC_OUT" in x or "@RETURN" in x or "tc_halt" in x for x in ls):
                 g |= ft.state
             if any("@RETURN" in x for x in ls):
                 tail = any("@RETURN_CLEAN" in x for x in ls)     # after a tail call: the callee's r0
                 g |= (ret - {"fr0"} if tail else ret) | ({"pr"} if ft.pr_targets else set())
-            if any("tc_halt" in x for x in ls):
+            if args and any("tc_halt" in x for x in ls):     # (a halt reads nothing the caller gave)
                 g |= VARSET
             gen[a] = g
             mutated = ft.mutation and ft.mutation[0] == a     # a mutation test's C: assume it writes nothing
@@ -503,5 +527,7 @@ def run(ft, items):
         if [x for _, x in items] == before:
             break
     ft.dropped = s.dropped
+    s.liveness(args=False)
+    ft.sim_live_real = s.live_in.get(ft.entry, set())     # the same, less what calls only hand over
     s.liveness()
     ft.sim_live_in = s.live_in.get(ft.entry, set()) | {"r15"}   # what the body reads before writing

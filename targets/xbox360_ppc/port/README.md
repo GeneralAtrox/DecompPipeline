@@ -45,7 +45,7 @@ The log (`OUT/run.log`) ends with `first calls`, `last calls`, `call stack` and 
 
 ## Not here
 
-`tests/test_x360_port_forbidden.py` fails when the kit's source names the Xenos register file, a PM4 parser, the eDRAM, a shader
+`tools/merge_check.py` (x360hw) refuses a merge when the kit's source names the Xenos register file, a PM4 parser, the eDRAM, a shader
 microcode interpreter, a Xenon hardware-thread scheduler, the XMA hardware or kernel object emulation. If the game forces one,
 stop and report the evidence; do not add it as bring-up.
 

@@ -49,6 +49,13 @@ The contract, the same for every target:
 - exit 3: this function cannot be translated (the reason on the last output line);
 - any other exit, no file, or past `timeout_s` (the whole process tree is killed): no C, the agent starts from scratch.
 
+A command of the form `["{python}", "SCRIPT.py", ...]` (every target today) runs in a kept child (`core/tx_child.py`):
+one Python process per judge thread calls the script's `main()` function after function, instead of a new
+interpreter and the translator's imports each time (about 0.11 s a function on laptop2). The C and the exit status
+are the same; a raised exception, a dead child or a time-out runs that function again in a fresh child, as before.
+Off: environment `DP_TX_KEPT=0` or config `"translate_kept_child": 0`; a number N restarts each child after N
+functions (default 200). The key is not in `config.json`, so the default does not move the judge stamp.
+
 A target whose translator has another interface gets a small adapter in its target folder (Saturn:
 `targets/saturn_sh2/translate.py`, which maps DP's inputs onto sh2-translate's `translate_function`; GameCube:
 `targets/gamecube_ppc/translate.py` for ppc-translate, which also reads the workspace's other harnesses to tell

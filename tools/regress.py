@@ -41,7 +41,6 @@ Exit 0 only when every PASS-expected item passes, every FAIL-expected item fails
 (a fixture with "refused": a regex) is refused by the preparation with a matching reason, and nothing errors.
 """
 import argparse
-import ctypes
 import json
 import os
 import pathlib
@@ -57,25 +56,14 @@ from bounded import kill_tree  # noqa: E402
 sys.path.insert(0, str(TOOL))
 from core import toolcfg  # noqa: E402  (patterns.json + the git-ignored patterns.local.json paths)
 import regress_targets  # noqa: E402
+import machine_size  # noqa: E402
 
 TESTS = TOOL / "tests"
 WORK = TESTS / ".work"
 GHIDRA_WORK = TESTS / "ghidra_work"  # Ghidra refuses project paths with a '.'-element, so not under .work
 
 
-def free_ram():
-    """Free physical memory in bytes (None when unknown)."""
-    try:
-        if os.name == "nt":
-            class Mem(ctypes.Structure):
-                _fields_ = [("len", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
-                    (n, ctypes.c_ulonglong) for n in ("total", "avail", "ptotal", "pavail", "vtotal", "vavail", "x")]
-            m = Mem()
-            m.len = ctypes.sizeof(Mem)
-            return m.avail if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)) else None
-        return os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
-    except (OSError, ValueError, AttributeError):
-        return None
+free_ram = machine_size.free_ram  # one RAM reading for every tool (tools/machine_size)
 
 
 GHIDRA_RAM = 3 << 30  # one headless Ghidra preparation (2 GB heap, analyzeHeadless's default) and its checks

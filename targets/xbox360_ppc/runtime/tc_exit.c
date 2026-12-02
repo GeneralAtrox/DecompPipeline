@@ -18,7 +18,56 @@ static struct {
     u64 in_r[32], in_f[32];
     u32 in_cr;
     u8 wr[32], wf[32], wv[128], wcr[32], wxer[3], wctr, wlr, wfpscr;
+    u32 vo[128][4];
+    u8 wvo[128];
 } x;
+
+/* The vector's vector-register and XER[SO] entry values (vectors.txt S and O, TcVSeed; 0 where it gives none, as the
+ * oracle's register file starts), read by the judge form's entry (exit_form.seed_judge: xv_inv, tcx_in_so). Cleared at
+ * each vector's V line, so not by tcx_begin. */
+static struct {
+    u32 v[128][4];
+    u32 so;
+} sd;
+
+void tcx_seed_clear(void) { memset(&sd, 0, sizeof sd); }
+
+void tcx_seed_v(u32 n, const u32 *w)
+{
+    if (n < 128) memcpy(sd.v[n], w, 16);
+}
+
+void tcx_seed_so(u32 so) { sd.so = so & 1u; }
+
+void tcx_in_v(u32 n, u32 *w)
+{
+    if (n < 128) memcpy(w, sd.v[n], 16);
+    else memset(w, 0, 16);
+}
+
+u32 tcx_in_so(void) { return sd.so; }
+
+/* The judge form's caller-visible vector registers at a return (exit_form.vec_out): the last return's are printed. */
+void tcx_vout(u32 n, const u32 *w)
+{
+    if (n >= 128) return;
+    memcpy(x.vo[n], w, 16);
+    x.wvo[n] = 1;
+}
+
+/* VR n:w0.w1.w2.w3 ...: each recorded register whose value differs from its entry value (TcVSeed prints the
+ * original's the same way); nothing when none differs. */
+void tcx_vreport(FILE *out)
+{
+    int any = 0;
+    for (int n = 0; n < 128; n++) {
+        if (!x.wvo[n] || memcmp(x.vo[n], sd.v[n], 16) == 0) continue;
+        if (!any) fputs("VR", out);
+        any = 1;
+        fprintf(out, " %d:%08x.%08x.%08x.%08x", n, x.vo[n][0], x.vo[n][1], x.vo[n][2], x.vo[n][3]);
+    }
+    if (any) fputc('\n', out);
+}
 
 void tcx_begin(const u64 r[8], const u64 f[TCRT_CALL_FLOATS], const u64 nv[18], const u64 fnv[18], u32 cr, u64 r12)
 {
@@ -109,7 +158,7 @@ void tcx_report(FILE *out)
         u32 m = 1u << (31 - b);
         cr |= (x.wcr[b] ? x.cr : x.in_cr) & m;
     }
-    fprintf(out, "\nXC %08x %x %x %x %016llx %016llx %08x\n", cr, x.wxer[0] ? x.xer[0] : 0, x.wxer[1] ? x.xer[1] : 0,
+    fprintf(out, "\nXC %08x %x %x %x %016llx %016llx %08x\n", cr, x.wxer[0] ? x.xer[0] : 0, x.wxer[1] ? x.xer[1] : sd.so,
             x.wxer[2] ? x.xer[2] : 0, (unsigned long long)(x.wctr ? x.ctr : 0),
             (unsigned long long)(x.wlr ? x.lr : TCX_SENTINEL), x.wfpscr ? x.fpscr : 0);
     for (int n = 0; n < 128; n++) {

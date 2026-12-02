@@ -62,7 +62,7 @@ def span_index(summary, us, refs, memo):
 def closed_at(summary, us, s, e, refs, memo, skip=None):
     """(no goto from outside us[s:e] names a label inside it, the label at us[skip] aside; a loose break inside), from
     span_index: every label inside has all its gotos inside (first >= s, last < e, none from outside the list). The
-    same answer as the walk it replaced (structure.region over the span: tests/test_structure_speed.py)."""
+    same answer as the walk it replaced (structure.region over the span)."""
     pos, lo, hi, bad, brk = span_index(summary, us, refs, memo)
     ok = True
     for a, z in ((s, e),) if skip is None else ((s, skip), (skip + 1, e)):

@@ -14,6 +14,7 @@ Read-only on the image. The game files live in the high-density area, whose firs
 absolute LBAs. A .gdi track whose sector-size column says 2048 is a plain .iso of the data bytes and is read as such. Raw sectors are 2352-byte Mode 1 (16-byte header, 2048 bytes of data); the boot file is not
 scrambled on GD-ROM (scrambling only applies to MIL-CD boots).
 """
+import os
 import pathlib
 import re
 import shlex
@@ -22,6 +23,14 @@ import sys
 
 HD_LBA = 45000
 RAW, DATA, HEAD = 2352, 2048, 16
+SYNC = b"\x00" + b"\xff" * 10 + b"\x00"
+ONE_READ = os.environ.get("DP_DISC_ONEREAD", "1") != "0"  # 0: one seek and read per sector, as before
+NUMPY_COUNTS = os.environ.get("DP_DISC_NUMPY", "1") != "0"  # 0: the struct and list counts, as before
+CHUNK = 4096  # sectors per read call (9.6 MB raw)
+try:
+    import numpy as np  # in requirements.txt (numpy 2.4.6); the stdlib counts below run when it is missing
+except ImportError:
+    np = None
 
 
 def tracks(image):
@@ -86,8 +95,40 @@ class Disc:
                 return raw[HEAD:HEAD + DATA]
         raise ValueError(f"LBA {lba} is before the high-density area")
 
+    def run(self, lba, count):
+        """Up to count sectors from lba as data bytes, in one seek and read, never across a track's end."""
+        for i in range(len(self.tracks) - 1, -1, -1):
+            n, start, p, off, size = self.tracks[i]
+            if lba >= start:
+                if i + 1 < len(self.tracks):
+                    count = min(count, self.tracks[i + 1][1] - lba)
+                f = self.files.get(p) or self.files.setdefault(p, open(p, "rb"))
+                f.seek(off + (lba - start) * size)
+                raw = f.read(count * size)
+                got = len(raw) // size
+                if size == DATA:
+                    if got != count:
+                        raise ValueError(f"LBA {lba + got}: past the end of track {n}")
+                    return raw
+                mv, out = memoryview(raw), []
+                for k in range(got):
+                    s = mv[k * RAW:(k + 1) * RAW]
+                    if s[0:12] != SYNC or s[15] != 1:
+                        raise ValueError(f"LBA {lba + k}: not a Mode 1 data sector in track {n}")
+                    out.append(s[HEAD:HEAD + DATA])
+                if got != count:
+                    raise ValueError(f"LBA {lba + got}: not a Mode 1 data sector in track {n}")
+                return b"".join(out)
+        raise ValueError(f"LBA {lba} is before the high-density area")
+
     def read(self, lba, size):
         buf = bytearray()
+        if ONE_READ:
+            while len(buf) < size:
+                data = self.run(lba, min(CHUNK, -(-(size - len(buf)) // DATA)))
+                buf += data
+                lba += len(data) // DATA
+            return bytes(buf[:size])
         while len(buf) < size:
             buf += self.sector(lba)
             lba += 1
@@ -135,10 +176,18 @@ class Disc:
 SCAN_MAX = 64 << 20  # bigger files are video or archives
 CODE_PER_KB = 0.3  # sts.l pr,@-r15 + lds.l @r15+,pr words per KB: data stays under 0.1, code is above 0.5
 VERSION_RE = re.compile(rb"[ -~]{0,40}(?:\bVer(?:sion)?\b\.?\s*\d|Copyright|\(C\))[ -~]{0,60}", re.I)
+VERSIONS_PRINTED_ONLY = True  # scan: version strings only for the rows it prints (code and the boot file)
 
 
-def code_score(data, base=0x8C010000):
-    """(prologue + epilogue words per KB, P1 pointers, P0 pointers, version strings) for one file's bytes."""
+def versions(data):
+    return sorted({m.group(0).decode("ascii").strip() for m in VERSION_RE.finditer(data)})
+
+
+def code_score(data, base=0x8C010000, vers=True):
+    """(prologue + epilogue words per KB, P1 pointers, P0 pointers, version strings) for one file's bytes; with
+    vers False the strings are None (not looked for)."""
+    if np is not None and NUMPY_COUNTS:
+        return _code_score_np(data, base, vers)
     n = len(data) // 2
     words = struct.unpack(f"<{n}H", data[:2 * n])
     kb = max(len(data), 1) / 1024
@@ -147,8 +196,29 @@ def code_score(data, base=0x8C010000):
     longs = struct.unpack(f"<{len(data) // 4}I", data[:len(data) // 4 * 4])
     p1 = sum(1 for x in longs if base <= x < end)
     p0 = sum(1 for x in longs if base - 0x80000000 <= x < end - 0x80000000)
-    vers = sorted({m.group(0).decode("ascii").strip() for m in VERSION_RE.finditer(data)})
-    return score, p1, p0, vers
+    return score, p1, p0, versions(data) if vers else None
+
+
+def _count_in(a, lo, hi):
+    """How many uint32 values of a lie in [lo, hi), without a bool array per bound."""
+    lo, hi = max(lo, 0), min(hi, 1 << 32)
+    if hi <= lo:
+        return 0
+    if hi - lo == 1 << 32:
+        return len(a)
+    return int(np.count_nonzero((a - np.uint32(lo)) < np.uint32(hi - lo)))
+
+
+def _code_score_np(data, base, vers):
+    """code_score with numpy counts: the same numbers (counts are integers; the score divides them the same way)."""
+    w = np.frombuffer(data, dtype="<u2", count=len(data) // 2)
+    kb = max(len(data), 1) / 1024
+    score = (int(np.count_nonzero(w == 0x4F22)) + int(np.count_nonzero(w == 0x4F26))) / kb
+    end = base + len(data)
+    longs = np.frombuffer(data, dtype="<u4", count=len(data) // 4)
+    p1 = _count_in(longs, base, end)
+    p0 = _count_in(longs, base - 0x80000000, end - 0x80000000)
+    return score, p1, p0, versions(data) if vers else None
 
 
 def scan(disc, out=None):
@@ -157,10 +227,14 @@ def scan(disc, out=None):
     for path, lba, size in sorted(disc.walk()):
         if size == 0 or size > SCAN_MAX:
             continue
-        score, p1, p0, vers = code_score(disc.read(lba, size))
+        data = disc.read(lba, size)
+        score, p1, p0, vers = code_score(data, vers=not VERSIONS_PRINTED_ONLY)
+        if vers is None and (score >= CODE_PER_KB or path == boot):
+            vers = versions(data)
         rows.append((path, size, score, p1, p0, vers))
     code = [r for r in rows if r[2] >= CODE_PER_KB or r[0] == boot]
     print(f"{len(rows)} files scanned (larger than {SCAN_MAX >> 20} MB skipped); {len(code)} look like SH-4 code:")
+    assert all(r[5] is not None for r in code), "gdrom scan: a printed row has no version list"
     for path, size, score, p1, p0, vers in sorted(code, key=lambda r: -r[2]):
         form = "P0 (0x0c...): seed_functions" if p0 > 4 * max(p1, 1) else "P1 (0x8c...)" if p1 > 4 * max(p0, 1) else "?"
         print(f"  {'BOOT ' if path == boot else '     '}{path:28} {size:9}  {score:5.2f}/KB  linked {form}"

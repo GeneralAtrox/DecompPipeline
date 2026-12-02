@@ -358,7 +358,7 @@ const PvrVtx *pvr_blend_vertices(const PvrScene *cur, f32 t, u32 *blended)
     }
     t = pvr_blend_truth_t(t);
     t0 = g_xcost ? xcost_now() : 0u; /* --present-cost */
-    if (!g_paired && (g_early || !(g_paired = pair_scene(g_p, g_from, cur)))) return NULL; /* early: taken */
+    if (!g_paired && (g_early || (g_paired = pair_scene(g_p, g_from, cur)) == 0)) return NULL; /* early: taken */
     t1 = t0 ? xcost_now() : 0u;
     memcpy(g_out, cur->vtx, (size_t)cur->nvtx * sizeof *cur->vtx);
     for (u32 b = 0; b < cur->nbatch; b++)

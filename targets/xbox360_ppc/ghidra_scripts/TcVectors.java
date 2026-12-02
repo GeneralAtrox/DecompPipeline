@@ -60,7 +60,7 @@ public abstract class TcVectors extends TcOracle {
         vectors:
         for (int s = 0; s < 2; s++) {
             rnd = new Random(seed * 31 + s * 0x5bd1e995L);
-            entryRnd = new Random((seed * 31 + s * 0x5bd1e995L) ^ 0x5eedc0de12L);
+            entryRnd = TcVSeed.entrySet(this, seed * 31 + s * 0x5bd1e995L);
             if (s == 1 && valid[0] == 0) break;  // no dev vector was valid: the function gets no harness, no hidden pass
             int usual = want[s] * 8;
             while (valid[s] < want[s] && tried[s] < (genVmx ? usual * VMX_TRIES : usual)) {
@@ -161,7 +161,7 @@ public abstract class TcVectors extends TcOracle {
         if (facts.seedExtra <= 0 || focus.length == 0 || valid[0] == 0 || outOfTime || outside >= 0 || refused != null) return;
         for (int s = 0; s < 2 && seedStopped == null; s++) {
             rnd = new Random(seed * 31 + (s + 2) * 0x5bd1e995L);
-            entryRnd = new Random((seed * 31 + (s + 2) * 0x5bd1e995L) ^ 0x5eedc0de12L);
+            entryRnd = TcVSeed.entrySet(this, seed * 31 + (s + 2) * 0x5bd1e995L);
             while (seedValid[s] < facts.seedExtra && seedTried[s] < facts.seedExtra * 8) {
                 if (deadline > 0 && System.currentTimeMillis() > deadline) {
                     seedStopped = "deadline";
@@ -248,12 +248,12 @@ public abstract class TcVectors extends TcOracle {
     Random entryRnd;
 
     void drawEntry(Vec v) {
-        if (!seedR12 && seedCrMask == 0) return;
+        if (!seedR12 && seedCrMask == 0 && vseed == null) return;
         Random keep = rnd;
         rnd = entryRnd;   // genChunk draws from rnd
         try {
             long r12 = seedR12 ? genChunk(v, 0) & 0xffffffffL : 0;
-            entryVals.put(v, new long[] {r12, rnd.nextInt() & seedCrMask, 0});
+            entryVals.put(v, TcVSeed.draw(this, r12, seedR12 || seedCrMask != 0 ? rnd.nextInt() & seedCrMask : 0));
         } finally {
             rnd = keep;
         }
@@ -348,7 +348,7 @@ public abstract class TcVectors extends TcOracle {
         }
         vout.append(TcStrict.vec(r));  // lines N, W (TcStrict)
         long[] e = entryVals.get(v);
-        if (e != null) vout.append("A ").append(hex64(e[0])).append(' ').append(hex(e[1])).append('\n');
+        if (e != null) vout.append(TcVSeed.lines(this, e));  // lines A, O, S
         vout.append(first.exitIn).append("E\n");  // lines Q, G, K (TcExit), from the vector's first run
         eout.append("V ").append(id).append(' ').append(set).append('\n');
         eout.append("RET ").append(hex64(r.r3)).append(' ').append(hex64(r.f1)).append('\n');

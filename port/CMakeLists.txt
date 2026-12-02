@@ -16,14 +16,18 @@ endif()
 # PORT_SDK_SOURCES (the kit's sdk/ modules game.json chose), PORT_GAME_SOURCES (game.json sources)
 include("${PORT_GEN}/port_files.cmake")
 file(GLOB PORT_GENERATED CONFIGURE_DEPENDS "${PORT_GEN}/stubs_*.c" "${PORT_GEN}/dispatch_*.c"
-     "${PORT_GEN}/scene_map.c" "${PORT_GEN}/fsca_table.c")
-file(GLOB PORT_RUNTIME CONFIGURE_DEPENDS runtime/*.c runtime/gfx/*.c runtime/media/*.c pvr/*.c)
+     "${PORT_GEN}/scene_map.c" "${PORT_GEN}/fsca_table.c" "${PORT_GEN}/port_media.c")
+file(GLOB PORT_RUNTIME CONFIGURE_DEPENDS runtime/*.c runtime/gfx/*.c pvr/*.c)
 # The port base (base/, README.md "The port base"): the window, menu bar, settings, log, session, scene dump, pads and
 # clock every console kit stands on. Its C joins the kit's C; its C++20 is the desktop host: entry, data folder,
 # settings, crash reports (laid out after Lodoss's port, MIT, the user's own). The guest runtime, the renderer and the
 # SDK modules stay C.
 file(GLOB PORT_BASE_C CONFIGURE_DEPENDS base/*.c)
 list(APPEND PORT_RUNTIME ${PORT_BASE_C})
+# The Core media library (base/media/: ADX, Sofdec, MPEG-1, the player and mixer), reached through the PgMediaKit this
+# kit fills (runtime/media_dc.c). A kit that fills none leaves the folder out (tools/build_saturn.py takes base/*.c only).
+file(GLOB PORT_BASE_MEDIA CONFIGURE_DEPENDS base/media/*.c)
+list(APPEND PORT_RUNTIME ${PORT_BASE_MEDIA})
 file(GLOB PORT_HOST CONFIGURE_DEPENDS base/*.cpp base/third_party/*.cpp)
 # Host libraries from vcpkg (vcpkg.json; tools/build.py configures with its toolchain, x86-windows): SDL3 for the
 # window and input. Direct3D 11, DXGI and WIC come with the Windows SDK.
@@ -108,11 +112,59 @@ if(PORT_STACK_ZERO)
 endif()
 set_property(TARGET readable PROPERTY C_STANDARD 11)
 
+# Nativised translator C (port/native.cmake: the checks, PORT_TX_ALL): natc compiles each copy at the level its judge
+# ran at (PORT_NATIVE_OPT from native_files.cmake). With the o2 transform (the user, 2026-11-24: "Yes full optimization")
+# that is /O2 with whole-program optimisation (/GL, linked /LTCG); the judged files stay at /O1. A checked or ASan build
+# takes the game's flags (/Od /RTC1 when checked).
+include("${CMAKE_CURRENT_SOURCE_DIR}/native.cmake")
+if(PORT_TX_NATIVE)
+  add_library(natc STATIC ${PORT_TX_NATIVE})
+  target_include_directories(natc BEFORE PRIVATE runtime/tx "${PORT_GEN}/include" "${PORT_TC_RT}")
+  target_compile_definitions(natc PRIVATE "PORT_TC_RT_H=\"${PORT_TC_RT}/tc_rt.h\"")
+  target_compile_options(natc PRIVATE "/FI${CMAKE_CURRENT_SOURCE_DIR}/runtime/tx/tc_rt_inline.h")
+  if(PORT_CHECKED OR PORT_ASAN)
+    target_compile_options(natc PRIVATE ${PORT_C_BASE} ${PORT_GAME_OPT} /TC)
+  elseif(PORT_NATIVE_O2)
+    target_compile_options(natc PRIVATE ${PORT_C_BASE} /O2 /GL /TC)
+    set_property(TARGET natc APPEND PROPERTY STATIC_LIBRARY_OPTIONS /LTCG)
+  else()
+    target_compile_options(natc PRIVATE ${PORT_C_BASE} ${PORT_NATIVE_OPT} /TC)
+  endif()
+  set_property(TARGET natc PROPERTY C_STANDARD 11)
+endif()
+
 # Translator C (tools/tx_port.py, game.json "translator_c"): each judged translator file, compiled byte for byte inside
 # its glue (tx_ADDR.c) against the judge's own tc_rt.h, with the readable C's flags; runtime/tx/tx_rt.c and tc_call's
 # glue join the executable. Without it the build is as before.
-if(PORT_TX)
+# PORT_TX_OBJECTS (build.py --tx-objects): txc an OBJECT library, its objects linked straight into port.exe, so a
+# one-function change re-archives no txc.lib (5.2 s PenPen, 9.7 s Power Stone 2). The same objects, the same flags.
+option(PORT_TX_OBJECTS "translator C linked into port.exe as objects, not through the txc.lib archive" OFF)
+# PORT_TX_SLOW_FIRST (build.py --tx-slow-first): the translated sources PORT_TX_SLOW_LIST names, one file name a line
+# (build.py writes the ones over 30 s in the last build, build/tx_slow_first.txt, after every build), go to the front of txc's list, so
+# a fresh build folder starts them first. The order only: no flag and no object changes.
+option(PORT_TX_SLOW_FIRST "start the slowest translated objects first" OFF)
+if(PORT_TX AND PORT_TX_SLOW_FIRST AND EXISTS "${PORT_TX_SLOW_LIST}")
+  file(STRINGS "${PORT_TX_SLOW_LIST}" _slow)
+  set(_front "")
+  foreach(_name IN LISTS _slow)
+    foreach(_src IN LISTS PORT_TX)
+      get_filename_component(_file "${_src}" NAME)
+      if(_file STREQUAL _name)
+        list(APPEND _front "${_src}")
+      endif()
+    endforeach()
+  endforeach()
+  if(_front)
+    list(REMOVE_ITEM PORT_TX ${_front})
+    list(PREPEND PORT_TX ${_front})
+  endif()
+endif()
+if(PORT_TX AND PORT_TX_OBJECTS)
+  add_library(txc OBJECT ${PORT_TX})
+elseif(PORT_TX)
   add_library(txc STATIC ${PORT_TX})
+endif()
+if(PORT_TX)
   # runtime/tx/tc_rt_inline.h (forced in) wraps the judge's tc_rt.h (PORT_TC_RT_H) with the hot half of it inline; the judged header is
   # still the one the translated C is written against and stays on the path behind the wrapper.
   target_include_directories(txc BEFORE PRIVATE runtime/tx "${PORT_GEN}/include" "${PORT_TC_RT}")
@@ -120,6 +172,8 @@ if(PORT_TX)
   target_compile_options(txc PRIVATE "/FI${CMAKE_CURRENT_SOURCE_DIR}/runtime/tx/tc_rt_inline.h")
   target_compile_options(txc PRIVATE ${PORT_C_BASE} ${PORT_GAME_OPT} /TC)
   set_property(TARGET txc PROPERTY C_STANDARD 11)
+endif()
+if(PORT_TX_ALL)  # the translated build, also when every wrapper went to natc (PORT_TX empty)
   set(PORT_TX_RUNTIME runtime/tx/tx_rt.c runtime/tx/tx_spin.c ${PORT_TX_CALLS})
 endif()
 
@@ -129,7 +183,7 @@ set(PORT_SHADERS "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 set(PORT_SHADER_HEADERS "${PORT_SHADERS}/pvr_vs.h" "${PORT_SHADERS}/pvr_blend_vs.h" "${PORT_SHADERS}/pvr_ps.h" "${PORT_SHADERS}/pvr_gather.h"
     "${PORT_SHADERS}/pvr_full.h" "${PORT_SHADERS}/pvr_resolve.h" "${PORT_SHADERS}/pvr_shadow.h"
     "${PORT_SHADERS}/pvr_tvolume.h" "${PORT_SHADERS}/pvr_tmerge.h" "${PORT_SHADERS}/gfx_movie_ps.h"
-    "${PORT_SHADERS}/gfx_movie_rgba_ps.h")
+    "${PORT_SHADERS}/gfx_movie_rgba_ps.h" "${PORT_SHADERS}/gfx_movie_yuv_ps.h")
 add_custom_command(OUTPUT ${PORT_SHADER_HEADERS}
   COMMAND ${CMAKE_COMMAND} -E make_directory "${PORT_SHADERS}"
   COMMAND ${PORT_FXC} /nologo /O3 /WX /T vs_5_0 /E vs_main /Vn g_pvr_vs /Fh "${PORT_SHADERS}/pvr_vs.h"
@@ -154,6 +208,8 @@ add_custom_command(OUTPUT ${PORT_SHADER_HEADERS}
           "${CMAKE_CURRENT_SOURCE_DIR}/runtime/gfx/gfx_movie.hlsl"
   COMMAND ${PORT_FXC} /nologo /O3 /WX /T ps_5_0 /E ps_movie_rgba /Vn g_gfx_movie_rgba_ps /Fh "${PORT_SHADERS}/gfx_movie_rgba_ps.h"
           "${CMAKE_CURRENT_SOURCE_DIR}/runtime/gfx/gfx_movie.hlsl"
+  COMMAND ${PORT_FXC} /nologo /O3 /WX /T ps_5_0 /E ps_movie_yuv422 /Vn g_gfx_movie_yuv_ps /Fh "${PORT_SHADERS}/gfx_movie_yuv_ps.h"
+          "${CMAKE_CURRENT_SOURCE_DIR}/runtime/gfx/gfx_movie.hlsl"
   DEPENDS pvr/pvr.hlsl pvr/pvr_oit.hlsl runtime/gfx/gfx_movie.hlsl
   COMMENT "fxc pvr/pvr.hlsl pvr/pvr_oit.hlsl runtime/gfx/gfx_movie.hlsl")
 
@@ -168,11 +224,11 @@ target_compile_options(port PRIVATE "$<$<COMPILE_LANGUAGE:C>:${PORT_C_BASE};/TC>
 # Optimisation per file: the kit's own C at PORT_KIT_OPT; everything that comes from the game or its translation at the
 # judge's flags (with PORT_CHECKED both are /Od /RTC1).
 set(PORT_KIT_C ${PORT_RUNTIME} ${PORT_SDK_SOURCES})
-if(PORT_TX)
+if(PORT_TX_ALL)
   list(APPEND PORT_KIT_C runtime/tx/tx_rt.c runtime/tx/tx_spin.c)
 endif()
 set(PORT_JUDGED_C ${PORT_GENERATED} ${PORT_GAME_SOURCES} "${PORT_GEN}/port_entry.c")
-if(PORT_TX)
+if(PORT_TX_ALL)
   list(APPEND PORT_JUDGED_C ${PORT_TX_CALLS})
 endif()
 set_source_files_properties(${PORT_KIT_C} PROPERTIES COMPILE_OPTIONS "${PORT_KIT_OPT}")
@@ -189,6 +245,12 @@ set_property(TARGET port PROPERTY CXX_STANDARD 20)
 set_property(TARGET port PROPERTY CXX_STANDARD_REQUIRED ON)
 if(PORT_TX)
   target_link_libraries(port PRIVATE txc)
+endif()
+if(PORT_TX_NATIVE)  # not inside if(PORT_TX): every wrapper may have gone to natc
+  target_link_libraries(port PRIVATE natc)
+  if(PORT_NATIVE_O2 AND NOT PORT_CHECKED AND NOT PORT_ASAN)
+    target_link_options(port PRIVATE /LTCG)
+  endif()
 endif()
 target_link_libraries(port PRIVATE readable legacy_stdio_definitions SDL3::SDL3 d3d11 dxgi dxguid windowscodecs ole32 uuid
                       dbghelp comctl32 bcrypt)

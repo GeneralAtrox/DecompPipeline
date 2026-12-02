@@ -39,5 +39,9 @@ void tcrt_strict_report(FILE *out);
 extern int tcx_on;
 void tcx_begin(const u64 r[8], const u64 f[TCRT_CALL_FLOATS], const u64 nv[18], const u64 fnv[18], u32 cr, u64 r12);
 void tcx_report(FILE *out);
+void tcx_seed_clear(void);
+void tcx_seed_v(u32 n, const u32 *w); /* vectors.txt S: an entry vector register (TcVSeed) */
+void tcx_seed_so(u32 so);              /* vectors.txt O: XER[SO] at entry */
+void tcx_vreport(FILE *out);           /* VR: the caller-visible vector registers changed */
 
 #endif

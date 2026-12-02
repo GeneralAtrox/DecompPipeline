@@ -1,7 +1,7 @@
 """What a Dreamcast symbol set or a Saturn disc holds, read from file contents: the Sega library build stamps ("Shinobi Ver 1.62
 Build:Aug 30 1999 17:32:03", "GFS_SBL Version 2.10 1996-02-01"), the compiler and linker (GCC and Hitachi SHC strings, link-map
 kind), the OS (Katana, Windows CE) or Saturn sound driver, CRI/Cinepak/Dolby middleware, and what the symbols give (function
-names, library and object names, DWARF). Used by `symbol_inventory.py --console dreamcast|saturn` (scan / report / one).
+names, library and object names, DWARF; Microsoft PDB 2.00 files and COFF .lib archives through symset_ms). Used by `symbol_inventory.py --console dreamcast|saturn` (scan / report / one).
 
 A Dreamcast set is a folder of ELF/BIN/MAP/SYM files. A Saturn "set" is a disc (a .cue Redump image, read through
 targets/saturn_sh2/tools/satdisc.py): its file list, library stamps and sound driver, and only the files that can hold library
@@ -20,6 +20,8 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "targets" / "saturn_sh2" / "tools"))
+sys.path.insert(0, str(HERE))
+import symset_ms  # noqa: E402
 
 STAMP = re.compile(rb"([A-Za-z][A-Za-z0-9_ ]{1,20}?)\s*Ver\.?\s*([0-9][0-9.,]*[a-z]{0,3})\s*Build:\s*([A-Z][a-z]{2} \d{1,2} \d{4}(?: \d\d:\d\d:\d\d)?)")
 SATLIB = re.compile(rb"\b([A-Z][A-Z0-9_]{2,12}) Version (\d+\.\d+) (\d{4}-\d{2}-\d{2})")
@@ -81,6 +83,8 @@ def map_kind(text):
         return "GNU ld map"
     if head.lstrip().startswith("Link Map of") or "start of segment" in head:
         return "CodeWarrior link map"
+    if "Preferred load address is" in head:
+        return "Microsoft link map"
     return "other"
 
 
@@ -92,6 +96,10 @@ def read_map(path):
     syms = set(re.findall(r"^\s*(?:0x)?[0-9a-fA-F]{8}\s+(?:[A-Z]\s+)?([A-Za-z_][\w$.@]*)\s*$", t, re.M))
     hs = re.findall(r"^(\S+)\s+H'[0-9a-fA-F]{8}\s+(ENT|DAT)\s*$", t, re.M)      # Hitachi "externally defined symbols" list
     ent, dat = {n for n, k in hs if k == "ENT"}, {n for n, k in hs if k == "DAT"}
+    if kind == "Microsoft link map":  # "Publics by Value" and "Static symbols" rows: seg:offset, name, address, an f flag on functions, Lib:Object
+        ms = re.findall(r"^ [0-9a-f]{4}:[0-9a-f]{8}\s+(\S+)\s+[0-9a-f]{8}( f)?(?: i)?\s+(\S+)\s*$", t, re.M)
+        ent, dat = {n for n, f, _ in ms if f}, {n for n, f, _ in ms if not f}
+        libs |= {o.split(":")[0].lower() + ".lib" for _, _, o in ms if ":" in o}
     return {"file": pathlib.Path(path).name, "kind": kind, "libs": sorted(libs)[:40], "objs": len(objs), "symbols": len(syms) + len(ent), "data": len(dat)}
 
 
@@ -129,6 +137,25 @@ def scan_dc(root):
             rec["elf"].append({"file": p.name, "dwarf": i["dwarf"], "lines": i["lines"], "fn": len(i["fn"])})
         elif d[:2] == b"MZ":
             rec["pe"].append({"file": p.name, **pe_info(d)})
+        elif d.startswith(symset_ms.JG_MAGIC):     # names join the set's union, as an ELF's do: each PDB describes another image
+            try:
+                i = symset_ms.read_pdb(p)
+            except (ValueError, struct.error, IndexError) as e:
+                rec["pdb"].append({"file": p.name, "error": str(e)[:120]})
+                continue
+            fn |= i["fn"]
+            sized |= i["fn_sized"]
+            data_syms |= i["data"]
+            rec["pdb"].append({k: (len(v) if isinstance(v, (set, dict)) else v) for k, v in i.items()})
+        elif d.startswith(symset_ms.ARCH) and suf == ".lib":
+            try:
+                i = symset_ms.read_lib(p)
+            except (ValueError, struct.error, IndexError) as e:
+                rec["lib"].append({"file": p.name, "error": str(e)[:120]})
+                continue
+            fn |= i["fn"]
+            data_syms |= i["data"]
+            rec["lib"].append({k: (len(v) if isinstance(v, set) else v) for k, v in i.items()})
         elif suf == ".map":
             maps.append(read_map(p))
         elif suf == ".sym":

@@ -7,8 +7,8 @@
 //   Windows frame drawing is off for the window (DWMNCRP_DISABLED), and the bar is drawn with GDI only when it changes,
 //   so a frame costs nothing more. Drag, double-click, snap, resizing from the edges, dpi and monitors are the Windows
 //   ones, reached through the hit test. Square corners: a rounded window would cut the picture's.
-// menu-bar=native (--menu-bar native, or Display > Phangrade title bar off) brings back the Windows title bar and native
-// menu at once.
+// It is the only title bar (the user, 2026-11-25: the option to turn it off removed); an older --menu-bar or menu-bar= is
+// ignored with a log line.
 // Nearest existing: host_menu.cpp's native bar - kept as the native choice; this bar reads the HMENU that it builds.
 #include "host_bar.hpp"
 #include <windowsx.h>
@@ -81,7 +81,7 @@ LRESULT hit_test(LPARAM lp)
         int e = px(dpi(), 6), top = px(dpi(), 4);
         bool l = x < e, r = x >= W - e, t = y < top, bo = y >= H - e;
         if (t) return l ? HTTOPLEFT : r ? HTTOPRIGHT : HTTOP;
-        if (y < b.bottom || !input_kbm_capture_wanted()) { // in the picture only while the pointer is not the player's
+        if (y < b.bottom || !(input_kbm_capture_wanted() || host::mouse_kept())) { // in the picture only while the pointer is not the player's
             if (bo) return l ? HTBOTTOMLEFT : r ? HTBOTTOMRIGHT : HTBOTTOM;
             if (l) return HTLEFT;
             if (r) return HTRIGHT;
@@ -206,9 +206,7 @@ bool bar_on() { return g.slim; }
 int bar_option(const char *arg, const char *value)
 {
     if (std::strcmp(arg, "--menu-bar") || !value) return 0;
-    if (!std::strcmp(value, "native")) g.slim = false;
-    else if (!std::strcmp(value, "slim")) g.slim = true;
-    else return 0;
+    port_log_early("options: --menu-bar %s ignored (the Phangrade title bar is the only title bar now)\n", value);
     return 2;
 }
 
@@ -222,8 +220,8 @@ void bar_attach(void *hwnd, void *menu)
             AppendMenuW(help, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(help, MF_STRING | MF_GRAYED, 0, L"Open the title bar's menus\tF10, Esc or Guide");
         }
-    if (g.slim) dwm_policy(g.hwnd, true);
-    game_log_line("window: %s", g.slim ? "Phangrade title bar" : "native title and menu bar (menu-bar=native)");
+    dwm_policy(g.hwnd, true);
+    game_log_line("window: Phangrade title bar");
 }
 
 void bar_show(bool windowed)
@@ -241,19 +239,6 @@ bool bar_size(void *hwnd, int outer_w, int outer_h) // SDL would size the window
     return true;
 }
 
-void bar_set(bool slim)
-{
-    if (slim == g.slim || !g.hwnd) return;
-    g.slim = slim;
-    game_log_line("menu: Display > Phangrade title bar %s", slim ? "on" : "off (the native title and menu bar)");
-    pop_show(false);
-    dwm_policy(g.hwnd, slim);
-    if (!slim) SetWindowPos(g.hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-    menu_show(!g.full);
-    window_replace();
-    settings_set("menu-bar", slim ? "slim" : "native");
-}
-
 void bar_redraw()
 {
     if (g.slim) redraw();
@@ -262,13 +247,6 @@ void bar_redraw()
 bool bar_message(void *hwnd_ptr, unsigned msg, uintptr_t wp, intptr_t lp, intptr_t *result)
 {
     HWND hwnd = static_cast<HWND>(hwnd_ptr);
-    if (msg == WM_INITMENUPOPUP) CheckMenuItem(g.menu, kMenuSlimBar, MF_BYCOMMAND | (g.slim ? MF_CHECKED : MF_UNCHECKED));
-    if (msg == WM_COMMAND && HIWORD(wp) == 0 && lp == 0 && LOWORD(wp) == kMenuSlimBar) { // Display > Phangrade title bar
-        bar_set(!g.slim);
-        *result = 0;
-        return true;
-    }
-    if (!g.slim) return false;
     if (msg == WM_SYSKEYDOWN) { // F10 and Alt+letter open the menus, windowed or full screen
         int found = -1;
         lay();

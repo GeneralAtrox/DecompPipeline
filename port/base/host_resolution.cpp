@@ -116,7 +116,9 @@ namespace host {
 
 int window_options(const char *arg, const char *value)
 {
-    if (int n = bar_option(arg, value)) return n; // --menu-bar slim|native (host_bar.cpp)
+    if (int n = bar_option(arg, value)) return n; // --menu-bar from an older settings file: ignored (host_bar.cpp)
+    if (int n = mouse_option(arg, value)) return n; // --keep-pointer on|off (host_mouse.cpp)
+    if (int n = fullscreen_option(arg, value)) return n; // --window-toggle (host_fullscreen.cpp)
     return resolution_option(arg, value);
 }
 

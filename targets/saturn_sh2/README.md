@@ -67,7 +67,36 @@ via `judge_memory` in target.json) and the C runner both assume the image starts
   the manual's multiply-accumulate. Both are refused through `TcCatalog.SYS`, so a function
   that uses them falls into the **excluded tier** and is never served.
 - `bsr` sets PR here. The Dreamcast language's `bsr` bug is not present.
+- `mov.l Rm,@-Rn` with Rm = Rn (`mov.l r15,@-r15`) stores the decremented value here; the SH-2 stores the value from
+  before the decrement (the kit's interpreter does too). The judged C follows the oracle; the port's build
+  (`overlay.py --call-sites`, translate.py `hw_push`) follows the CPU. Until TcEmu models it, a judge of a function
+  with this push compares against the oracle's value (Dragon Force FIELD0 06019248, 2026-11-24).
 - Like the Dreamcast, `ldc`/`stc`/`trapa`/`sleep`/`rte` are system instructions and are excluded.
+
+## Counting instructions in the port's build (`overlay.py --count-steps`)
+
+The kit's interpreter counts every SH-2 instruction it runs (`sat_steps`) and spins (`tc_spin`: interrupts, the other
+CPU, the vertical blank) each time the count reaches a multiple of `SAT_STEP_Q`. It counts an instruction *after* it
+runs and checks the count then; a branch's delay slot is counted after the branch, without a check. Code the port ran
+interpreted before (Dragon Force's overlays) keeps that time when translated: AutoOnboard passes `--count-steps` for
+overlays only, and the C carries `tc_steps(K, S);` points (port/saturn/sat.h).
+
+- A point stands before every instruction that reaches the bus (loads, stores, `tas.b`, `mac`, the `@(r0,gbr)` forms,
+  `lds.l`/`ldc.l`/`sts.l`/`stc.l`; not the pc-relative constants, which come from the code), before every label and
+  every fall-through, and before every transfer. K is the instructions run since the last point; the access itself
+  is not charged before it.
+- `bt`/`bf` (no slot): the branch's own count goes in the point before it. A delayed branch with a register slot: one
+  point after the slot, `tc_steps(p + 2, p + 2)`, S naming the slot's place. A slot that reaches the bus:
+  `tc_steps(p + 1, 0)` before it and `tc_steps(1, 1)` after it.
+- `tc_steps` adds K when the quantum's end is not reached; otherwise `sat_steps_slow` walks quantum by quantum, spins
+  at each end except one that falls on the slot, and reads the count again after each spin (the other CPU counts
+  too). So every bus access sees the count the interpreter would give it, and a spin falls between the same two
+  accesses; the register-only instructions between them cannot tell the difference. The translator refuses
+  `sleep`, `rte` and `trapa`, so translated code never holds the interpreter's other spins.
+- Simplify never moves an expression that reads memory across a point (simplify.py `across_point`). The judged C has
+  no points.
+- `--time-model calls` (sat_main.c) brings back the old model: `tc_steps` does nothing. `sat_steps_advance(n)` counts
+  n steps from kit code, for a wait loop the kit skips.
 
 ## Not supported
 

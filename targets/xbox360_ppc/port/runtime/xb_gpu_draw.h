@@ -137,7 +137,7 @@ static HostShader *shader_for(const XbShader *s)
     return &s_shader[row];
 }
 
-const XbShader *xb_shader_find(u32 addr)   /* the table is by address (tools/shader_convert.py c_table) */
+static const XbShader *shader_search(u32 addr)   /* the table is by address (tools/shader_convert.py c_table) */
 {
     unsigned lo = 0, hi = xb_shader_count;
     while (lo < hi) {
@@ -162,6 +162,8 @@ const XbShader *xb_shader_find(u32 addr)   /* the table is by address (tools/sha
     return 0;
 }
 
+#include "xb_gpu_find.h"   /* XB_SHADER_FIND_KEPT: xb_shader_find */
+
 /* XB_CONST_FAST (on by default; =0 every draw copies and uploads all 512 registers, as before): registers are copied only when they differ,
  * and a constant buffer is mapped and filled only when one of its registers changed since its last upload (s_const_dirty, cleared before the
  * copy so a register set during it is sent at the next draw). XB_CONST_CHECK=1 keeps the last upload and counts skipped uploads that would
@@ -169,6 +171,9 @@ const XbShader *xb_shader_find(u32 addr)   /* the table is by address (tools/sha
 static volatile LONG s_const_dirty[2] = {1, 1};
 static float s_const_sent[2][256 * 4];   /* XB_CONST_CHECK: the last upload */
 static LONG64 s_const_skips, s_const_skips_bad;
+#include "xb_gpu_ring.h"   /* XB_CONST_DIRTY's count of writes, XB_CB_RING: ring_room, ring_put, bind_cb */
+
+#include "xb_gpu_sfcheck.h"   /* XB_SET_FILTER_CHECK: sf_check */
 
 static int gpu_const_fast(void)
 {
@@ -192,7 +197,10 @@ void xb_gpu_set_constants(int pixel, unsigned first, unsigned count, const float
     if (gpu_const_fast() && !memcmp(d, v, count * 16)) return;
     memcpy(d, v, count * 16);
     s_const_dirty[pixel ? 1 : 0] = 1;
+    InterlockedIncrement(&s_const_epoch[pixel ? 1 : 0]);
 }
+
+long xb_gpu_const_epoch(int pixel) { return s_const_epoch[pixel ? 1 : 0]; }
 
 const float *xb_gpu_constants(int pixel) { return s_const[pixel ? 1 : 0]; }
 
@@ -807,6 +815,9 @@ static void ps_output_diag(void)
 
 /* nverts vertices drawn: nrows rows in vdata, each drawn once in order (idx 0), or drawn by nverts 32-bit indices idx into them (XB_VTX_UNIQUE; the
  * index buffer kept at ikeep as the vertex buffer at keep). A strip's cut index (all ones) is never one of them: rows are under 2^24 */
+#include "xb_gpu_bind.h"   /* draw_bind, draw_issue: a draw's constants, states and call, the play path or the old */
+#include "xb_gpu_ab.h"     /* XB_DRAW_AB: a draw made both ways and its pictures compared */
+
 static void gpu_draw(unsigned prim, unsigned nverts, unsigned nattr, const float *vdata, void **keep, unsigned nrows, const u32 *idx, void **ikeep)
 {
     const XbShader *vsd = xb_shader_find(s_vs_addr), *psd = xb_shader_find(s_ps_addr);
@@ -814,11 +825,8 @@ static void gpu_draw(unsigned prim, unsigned nverts, unsigned nattr, const float
     D3D11_BUFFER_DESC bd;
     D3D11_SUBRESOURCE_DATA sr;
     ID3D11Buffer *vb = 0, *ixb = 0;
-    D3D11_MAPPED_SUBRESOURCE m;
-    ID3D11ShaderResourceView *srv[16];
     unsigned i, stride = nattr * 16;
-    D3D11_PRIMITIVE_TOPOLOGY topo;
-    float bf[4] = {0, 0, 0, 0};
+    int sf;
 
     gpu_init();
     {   /* XB_SKIP_PS=hex[,hex...] (bring-up): draws with those pixel shaders are left out on frames whose (frame / 20) is odd, so dumps show them with and without */
@@ -919,72 +927,7 @@ static void gpu_draw(unsigned prim, unsigned nverts, unsigned nattr, const float
         }
     }
 
-    for (i = 0; i < 2; i++) {
-        if (gpu_const_fast() && !InterlockedExchange(&s_const_dirty[i], 0)) {   /* unchanged since its last upload: the buffer holds it */
-            if (gpu_const_check()) {
-                s_const_skips++;
-                if (memcmp(s_const_sent[i], s_const[i], 256 * 16) && !s_const_skips_bad++)
-                    port_log("const check (XB_CONST_CHECK): a skipped upload of constant buffer %u would have sent other bytes\n", i);
-                if (s_const_skips % 100000 == 0) port_log("const check (XB_CONST_CHECK): %lld uploads skipped, %lld would have sent other bytes\n", s_const_skips, s_const_skips_bad);
-            }
-            continue;
-        }
-        if (SUCCEEDED(ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)s_cb[i], 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
-            memcpy(m.pData, s_const[i], 256 * 16);
-            ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)s_cb[i], 0);
-            if (gpu_const_check()) memcpy(s_const_sent[i], s_const[i], 256 * 16);
-        } else
-            s_const_dirty[i] = 1;   /* not sent: again at the next draw */
-    }
-    bind_targets();
-    ID3D11DeviceContext_VSSetConstantBuffers(s_ctx, 0, 1, &s_cb[0]);
-    ID3D11DeviceContext_PSSetConstantBuffers(s_ctx, 1, 1, &s_cb[1]);
-    if (SUCCEEDED(ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)s_kit_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
-        /* render state 304 off (the library writes 0x400 where on is 0x43f to the viewport control): the vertices are the game's pixels, whose centres are at whole numbers.
-         * Render states 96 alpha test, 100 reference, 104 comparison; 7 is always */
-        float *k = (float *)m.pData;
-        k[0] = 2.0f / (float)s_game_w;
-        k[1] = 2.0f / (float)s_game_h;
-        k[2] = xb_rs(304) ? 0.0f : 1.0f;
-        k[3] = zflip_vs_on() ? 1.0f : 0.0f;   /* xb_vte.w: z = w - z, the console's depth for an upside-down range (zflip_vs_on) */
-        k[4] = (float)xb_rs(100);
-        k[5] = dev_words_on() ? ((s_dw[1] & 8u) ? (float)(s_dw[1] & 7u) : 7.0f) : xb_rs(96) ? (float)xb_rs(104) : 7.0f;
-        /* xb_at.z: the converted pixel shader's colour times 2^(render target 0's exponent bias) with XB_COGBOX_RT_BIAS=1 (COGBox's rule,
-         * xb_xenos_colour.h; shader_convert.py's epilogue), else exactly 1 */
-        k[6] = xb_cogbox_rt_bias() ? xenos_exp_bias_factor(s_target_bias[0]) : 1.0f;
-        k[7] = target_clamp_mode();
-        {   /* xb_gam: each bound decoded texture's gamma channels (xb_xenos_gamma.h), slots 0..7 in .x and 8..15 in .y, 4 bits a slot */
-            u32 *g = (u32 *)m.pData + 8;
-            g[0] = g[1] = g[2] = g[3] = 0;
-            g[2] = shader_kill_on() ? 1u : 0u;   /* xb_gam.z: XB_SHADER_KILL */
-            for (i = 0; i < 16; i++)
-                if (s_tex[i]) g[i >> 3] |= (xb_tex_gamma[i] & 15u) << ((i & 7u) * 4u);
-        }
-        ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)s_kit_cb, 0);
-    }
-    ID3D11DeviceContext_VSSetConstantBuffers(s_ctx, 2, 1, &s_kit_cb);
-    ID3D11DeviceContext_PSSetConstantBuffers(s_ctx, 2, 1, &s_kit_cb);
-    {
-        ID3D11SamplerState *sm[16];
-        for (i = 0; i < 16; i++) sm[i] = s_tex[i] ? sampler_for_draw(i) : s_sampler;
-        ID3D11DeviceContext_PSSetSamplers(s_ctx, 0, 16, sm);
-    }
-    for (i = 0; i < 16; i++) srv[i] = s_tex[i] ? s_tex[i]->srv : 0;
-    ID3D11DeviceContext_PSSetShaderResources(s_ctx, 0, 16, srv);
-    ID3D11DeviceContext_RSSetState(s_ctx, raster_for_draw());
-    if (xb_rs(60)) blend_factor(bf);
-    ID3D11DeviceContext_OMSetBlendState(s_ctx, !psd ? no_colour_blend() : s_flat_ps ? 0 : blend_for_draw(), bf, 0xFFFFFFFF);
-    ID3D11DeviceContext_OMSetDepthStencilState(s_ctx, depth_for_draw(), xb_rs(132) & 255u);   /* render state 132: the stencil reference */
-    ID3D11DeviceContext_IASetInputLayout(s_ctx, vs->layout);
-    {
-        UINT st = stride, off = 0;
-        ID3D11DeviceContext_IASetVertexBuffers(s_ctx, 0, 1, &vb, &st, &off);
-    }
-    topo = prim == 6 ? D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP : D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
-    ID3D11DeviceContext_IASetPrimitiveTopology(s_ctx, topo);
-    ID3D11DeviceContext_VSSetShader(s_ctx, vs->vs, 0, 0);
-    ID3D11DeviceContext_GSSetShader(s_ctx, prim == 8 ? vs->gs : 0, 0, 0);
-    ID3D11DeviceContext_PSSetShader(s_ctx, !ps ? 0 : s_flat_ps ? s_flat_ps : ps->ps, 0, 0);
+    sf = draw_bind(0, vs, ps, psd, vb, stride, prim);   /* constants and states (xb_gpu_bind.h) */
     if (zlog_frame()) {
         XbHostTex *dz = depth_tex();
         port_log("zdraw %u: vs %08x ps %08x prim %u verts %u, z %u func %u write %u, cull %x, blend %u, vp %g,%g %gx%g z %g..%g, target %ux%u, depth %ux%u%s\n",
@@ -1064,11 +1007,8 @@ static void gpu_draw(unsigned prim, unsigned nverts, unsigned nattr, const float
     } else
         fcap_draw_data(nverts, nattr, vdata);   /* XB_FCAP_DRAWS: before its record takes the number */
     xb_fcap_draw(prim, nverts, nattr, 0);
-    if (ixb) {
-        ID3D11DeviceContext_IASetIndexBuffer(s_ctx, ixb, DXGI_FORMAT_R32_UINT, 0);
-        ID3D11DeviceContext_DrawIndexed(s_ctx, nverts, 0, 0);
-    } else
-        ID3D11DeviceContext_Draw(s_ctx, nverts, 0);
+    if (ab_pick()) ab_issue(sf, vs, ps, psd, vb, stride, prim, ixb, nverts);   /* XB_DRAW_AB: drawn both ways and compared (xb_gpu_ab.h) */
+    else draw_issue(sf, 0, ixb, nverts);
     fcap_draw_after();
     region_after(prim, nverts);
     if (!keep) ID3D11Buffer_Release(vb);
@@ -1105,6 +1045,7 @@ int xb_gpu_draw_nothing(void)
 void xb_gpu_resolve(XbHostTex *src, XbHostTex *dst, int exp_bias)
 {
     gpu_init();
+    xb_gpu_filter_reset();   /* XB_SET_FILTER: a resolve draws with states of its own */
     if (!src || !dst || !src->tex || !dst->tex) xb_stop("d3d_resolve", "a resolve with a missing host surface", 0);
     fcap_resolve(src, dst, exp_bias);
     {   /* a target is rounded up to its tiles (the first such, 82093a98's texture at the object +256, is the frame's size and the target taller): the part both have */
@@ -1223,6 +1164,7 @@ void xb_gpu_present(XbHostTex *src)
     float ar = (float)s_game_w / (float)s_game_h, w, h;
     ID3D11ShaderResourceView *srv;
     gpu_init();
+    xb_gpu_filter_reset();   /* XB_SET_FILTER: showing the frame (and the base's window) binds states of its own */
     if (GetCurrentThreadId() != s_gfx_thread) xb_stop("d3d_thread", "a frame shown from another thread than the window's", 0);
     xb_flow_frame();
     fcap_present(src);

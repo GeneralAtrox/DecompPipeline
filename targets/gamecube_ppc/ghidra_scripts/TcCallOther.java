@@ -3,7 +3,8 @@
 //  - cache and ordering instructions with no register or memory effect a single-threaded program can see (dcbf, dcbst,
 //    dcbt, dcbtst, icbi, sync, isync, eieio) are no-ops: the SLEIGH's CALLOTHERs get empty callbacks (install). dcbz
 //    zeroes the 32-byte block holding the effective address.
-//  - cntlzw: countLeadingZeros. psq_l / psq_st: ldexpf (2^n). sc: syscall (TcSystem.sc).
+//  - cntlzw: countLeadingZeros. psq_l / psq_st: ldexpf (2^n). sc: syscall (TcSystem.sc). rfi: returnFromInterrupt, tw / twi:
+//    trapWord (TcSystem header).
 import ghidra.app.emulator.EmulatorHelper;
 import ghidra.pcode.emulate.BreakCallBack;
 import ghidra.pcode.memstate.MemoryState;
@@ -27,10 +28,12 @@ public class TcCallOther {
         h.add("ldexpf");
         h.add("syscall");
         h.add("dataCacheBlockInvalidate");
+        h.add("returnFromInterrupt");
+        h.add("trapWord");
         HANDLED = java.util.Set.copyOf(h);
     }
 
-    static void install(EmulatorHelper emu, AddressSpace ram) {
+    static void install(EmulatorHelper emu, AddressSpace ram, TcFixups fix) {
         for (String name : NOP_OPS) {
             emu.registerCallOtherCallback(name, new BreakCallBack() {
                 @Override
@@ -59,6 +62,28 @@ public class TcCallOther {
         emu.registerCallOtherCallback("dataCacheBlockInvalidate", new BreakCallBack() {
             @Override
             public boolean pcodeCallback(PcodeOpRaw op) {
+                return true;
+            }
+        });
+        emu.registerCallOtherCallback("returnFromInterrupt", new BreakCallBack() {  // rfi: MSR stays, the function ends
+            @Override
+            public boolean pcodeCallback(PcodeOpRaw op) {
+                MemoryState ms = emu.getEmulator().getMemState();
+                ms.setValue(op.getOutput(), ms.getValue(op.getInput(1)));
+                fix.leave = true;
+                return true;
+            }
+        });
+        emu.registerCallOtherCallback("trapWord", new BreakCallBack() {  // tw, twi: TO, a, b (TcSystem.trap)
+            @Override
+            public boolean pcodeCallback(PcodeOpRaw op) {
+                MemoryState ms = emu.getEmulator().getMemState();
+                long to = ms.getValue(op.getInput(1)) & 31;
+                Varnode bv = op.getInput(3);
+                long b = bv.getSize() == 2 ? (short) ms.getValue(bv) : ms.getValue(bv);
+                if (!TcSystem.trap(to, ms.getValue(op.getInput(2)), b)) return true;
+                if (to == 31) fix.leave = true;
+                else if (fix.invalid == null) fix.invalid = "trap taken (TO " + to + ") at " + String.format("%08x", emu.getExecutionAddress().getOffset());
                 return true;
             }
         });

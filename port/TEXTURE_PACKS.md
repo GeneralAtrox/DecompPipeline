@@ -67,8 +67,7 @@ drawing, with `over` lines; those images stay in the game's pack, never in this 
 in the pack's folder makes `tools/package_release.py` refuse it until the user has settled a release.
 `--texture-keys DIR` lists the textures a run decodes (a PNG each, named by its key, and `keys.txt` with the size,
 format and first vertical blank), so a pack for a disc game can start from a replayed scene. Don't commit a pack made
-from a game's textures or other people's art. `tests/test_pvr_pack.py` builds the renderer's lookup with its decoder;
-a game can run that driver over its own textures (before/after sheets).
+from a game's textures or other people's art. A game can run that driver over its own textures (before/after sheets).
 
 **Packs in a release.** game.json's `texture_pack` path exists only on the machine that built the game, so a release
 carries its packs beside the program, in `packs\<folder>\`: the game's default under its own folder name, found there
@@ -91,7 +90,6 @@ game.json. After a successful compile `tools/build.py` runs `python TOOL --disc 
 --out <build>/packs/NAME`. DISC is `--disc`, or else game.json `disc`. It runs only when a stamp changes: the files
 under inputs (skipping `__pycache__` and `_work*`), the tool, `texture_pack.py`, and the disc's path and size. The new
 folder replaces the old pack only when the tool exits 0. A failed build keeps the old pack and writes the tool's
-output to `packs/NAME.log`. A missing disc is reported and skipped, never a failed build (`tools/pack_builds.py`,
-`tests/test_pack_builds.py`). The pack is an optional pack like any other: it stays off until the player picks it, or game.json `texture_pack_choice` names it. A NAME equal to the folder name of game.json `texture_pack`
+output to `packs/NAME.log`. A missing disc is reported and skipped, never a failed build (`tools/pack_builds.py`). The pack is an optional pack like any other: it stays off until the player picks it, or game.json `texture_pack_choice` names it. A NAME equal to the folder name of game.json `texture_pack`
 is the game's default pack instead (found in `packs/NAME` beside port.exe first), on with no choice; when the build could
 not make it, `packs/NAME.skipped` holds why, and the game log says so and that the original picture shows.

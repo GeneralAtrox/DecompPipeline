@@ -452,7 +452,11 @@
                 "--meta", "{meta}", "--target-json", "{target_json}", "--bodies", "{bodies}", "--out", "{out}"],
     "timeout_s": 120
   },
+  "shared_scripts": ["decode"],
   "stamp_scopes": [
+    {"scope": "oracle_decode_memo", "flags": ["oracle_decode_memo"],
+     "why": "TcDecode (core/ghidra_shared/decode, called from TcStrict.of) changes no harness byte while oracle_decode_memo is off: without DP_ORACLE_DECODE_MEMO=1 on() returns at once and each emulator keeps Ghidra's own disassembler; with it on, every function by design: a code address's decoded block and p-code are kept with the bytes they came from and given back only while those bytes are unchanged, the same p-code runs and every emulator read and write is the old one",
+     "scripts": {"TcDecode.java": [null, "4aef3f72301b1badf0d2b2ef3f25d2dc294944abfa309d58a30cd731862a876e"], "TcStrict.java": ["324b6eb910d88a345dbc7868b056daf3099992503b324dd191f5591f39a8eefe", "7839464b1f3c5d05b8e9e1146f021d10f4067f77f8f341bd997f84441d47aa57"]}},
     {"scope": "unlisted_call_args", "why": "TcTrack.of writes CA lines also at a direct call or branch to code no listed callee starts, and at a run on past the body's end (2026-11-07): only a body without a computed call or jump that has one makes other bytes (core/unchecked_args.sh_in_scope / ppc_in_scope)",
      "scripts": {"TcTrack.java": ["4c4c62903bbdc96be36d1a038404945ff38ae801fa25eadcbbc8a3fc4a6b60dc", "f88aa365763470303fec97944d13b755a8583c3f93810b26641b1dae0e0ed73c"]}},
     {"scope": "boundary_vectors", "flags": ["boundary_vectors"],

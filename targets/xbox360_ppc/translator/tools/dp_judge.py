@@ -20,16 +20,16 @@ translator's exit-state form (xenontranslate/exit_form.py) of the same function 
 row gains "exit": {verdict, failing, classes, first}. An enforced class that differs fails the function's verdict
 (x360_check.run_check). c_sha256 is the normal form's.
 
-usage: python tools/dp_judge.py [--ws <workspace>] --out <dir> [--only a,b] [--jobs N] [--baseline] [--all]
+usage: python tools/dp_judge.py [--ws <workspace>] --out <dir> [--only a,b] [--jobs N (default: sized to the machine)] [--baseline] [--all]
                                 [--plant FILE] [--plant-exit FILE]
   --baseline: judge the workspace's matched (agent-written) C instead of the translation
   --all: every function with a harness, not only the matched ones
   --plant-exit FILE: a planted wrong answer per function, in its exit-state form only, to show the exit judge fails it
     under the class it belongs to: JSON {addr: [pattern, replacement, class]} (re.subn on the exit-state C, the shape
-    of tests/test_x360_judge_exit.py MUTANTS); the row gains "plant": {class, n}; a pattern that matches nothing is
+    of the exit-form mutants); the row gains "plant": {class, n}; a pattern that matches nothing is
     verdict PLANT_MISSING (never a pass). The normal form is judged unchanged.
   --plant FILE: the same for the normal form (the C the judge runs), to show the judge fails a wrong answer: e.g. one
-    wrong switch case above index 0 (tests/test_x360_judge_gaps.py TablePlant, whose rows only fail once the oracle
+    wrong switch case above index 0 (its rows only fail once the oracle
     keeps those vectors: TcJumpTables); the row gains "plant": {class, n}.
 """
 import argparse
@@ -125,7 +125,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--baseline", action="store_true")
     ap.add_argument("--only", default="")
-    ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--jobs", type=int, default=0, help="judge jobs (default: sized to the machine)")
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--comments", action="store_true")
     ap.add_argument("--raw", action="store_true", help="no dataflow passes")
@@ -134,6 +134,12 @@ def main():
     ap.add_argument("--plant-exit", default="", help="JSON {addr: [pattern, replacement, class]}")
     ap.add_argument("--plant", default="", help="JSON {addr: [pattern, replacement, class]}, on the normal form")
     args = ap.parse_args()
+    if not args.jobs:  # sized to this machine (tools/machine_size: cores and free RAM, headroom kept)
+        sys.path.insert(0, str(DP / "tools"))
+        import machine_size
+        p = machine_size.plan(ghidra=False)
+        args.jobs = max(1, p["jobs"])  # no room even for one: one all the same, said in why
+        machine_size.say("dp_judge", p, jobs=(args.jobs, False))
     ws, out = pathlib.Path(args.ws), pathlib.Path(args.out).resolve()
     plants = json.loads(pathlib.Path(args.plant_exit).read_text(encoding="utf-8")) if args.plant_exit else {}
     nplants = json.loads(pathlib.Path(args.plant).read_text(encoding="utf-8")) if args.plant else {}
@@ -242,6 +248,8 @@ def main():
 
     t0 = time.time()
     rows = []
+    from core import judge_selfcheck  # a deliberately wrong function first: a PASS stops the run
+    judge_selfcheck.before_run(one, addrs, check)
     with cf.ThreadPoolExecutor(args.jobs) as ex:
         for r in ex.map(one, addrs):
             rows.append(r)

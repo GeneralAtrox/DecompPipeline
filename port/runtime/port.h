@@ -58,6 +58,12 @@ void host_extra_state(void);               /* registers the virtual clock with f
 int sh4_rt_init(const char *check_table); /* check_table: an optional fsca table file to compare */
 void sh4_rt_set_fpu_mode(void);           /* MXCSR/x87 as the game's FPSCR (0x00040001: DN=1, RM=toward zero) */
 void sh4_rt_extra_state(void);            /* registers the register file with frame_extra.c */
+u32 sh4_rt_regs(u8 *out, u32 cap);         /* the register file and SR into out (a save state's check): the bytes written */
+
+/* dc_state.c: save states, replayed from boot (its comment) */
+int dc_state_option(const char *arg, const char *value); /* --state-save, --state-load, --state-resume; 0 if not ours */
+void dc_state_start(void);                 /* after the options: the provider, and a state to load turned into its replay */
+void dc_state_vblank(u32 vblank);          /* each vertical blank, first: the load's check, a test's request, the safe point */
 
 /* port_libm.c */
 void port_libm_extra_state(void); /* registers rand's state with frame_extra.c */

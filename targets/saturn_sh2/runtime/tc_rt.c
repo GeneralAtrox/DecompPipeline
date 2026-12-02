@@ -34,6 +34,7 @@ static u32 g_nfaults;
 static u32 g_code_read;
 static u32 g_fsca[2][65536][2]; /* fsca_table.bin: {sin, cos} bits per angle, round to nearest, then toward zero */
 static u32 g_mxcsr_rc; /* MXCSR rounding control for FPSCR.RM (vectors.txt line P): 0 nearest, 0x6000 toward zero */
+#include "tc_reset.h" /* the reset by list (judge_list_reset), switched */
 
 static int bit_get(const u8 *bits, u32 off) { return (bits[off >> 3] >> (off & 7)) & 1; }
 static void bit_set(u8 *bits, u32 off) { bits[off >> 3] |= (u8)(1u << (off & 7)); }
@@ -432,12 +433,7 @@ int tcrt_init(const char *image, const char *code_ranges, const char *fsca_table
 
 void tcrt_reset(void)
 {
-    for (u32 i = 0; i < g_wcount; i++) {
-        u32 off = g_wlist[i];
-        g_written[off >> 3] = 0;
-    }
-    if (g_woverflow) memset(g_written, 0, TCRT_RAM_SIZE / 8);
-    memcpy(g_ram, g_pristine, TCRT_RAM_SIZE);
+    lr_restore(); /* the write bits cleared, all of RAM from the image or by list (tc_reset.h) */
     g_wcount = 0;
     g_woverflow = 0;
     tcrt_p4_reset();
@@ -472,6 +468,7 @@ void tcrt_poke(u32 addr, const u8 *data, u32 len)
     u32 off;
     if (!tcrt_ram_off(tcrt_fold(addr), len, &off)) return;
     memcpy(g_ram + off, data, len);
+    lr_poked(off, len);
 }
 
 void tcrt_set_gs(const u32 bits[7]) { memcpy(g_gs, bits, sizeof g_gs); }

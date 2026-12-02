@@ -42,6 +42,7 @@ static u32 g_nio;
 static u32 g_hw[16];
 static int g_hw_set;
 static u32 g_hw_next;
+#include "tc_reset.h" /* the reset by list (judge_list_reset), switched */
 
 static int bit_get(const u8 *bits, u32 off) { return (bits[off >> 3] >> (off & 7)) & 1; }
 static void bit_set(u8 *bits, u32 off) { bits[off >> 3] |= (u8)(1u << (off & 7)); }
@@ -319,9 +320,7 @@ int tcrt_init(const char *dol, const char *code_ranges)
 
 void tcrt_reset(void)
 {
-    for (u32 i = 0; i < g_wcount; i++) g_written[g_wlist[i] >> 3] = 0;
-    if (g_woverflow) memset(g_written, 0, TCRT_RAM_SIZE / 8);
-    memcpy(g_ram, g_pristine, TCRT_RAM_SIZE);
+    lr_restore(); /* the write bits cleared, all of RAM from the image or by list (tc_reset.h) */
     g_wcount = g_ncalls = g_nfaults = g_nio = g_hw_next = g_code_read = 0;
     g_woverflow = g_hw_set = 0;
     tcrt_strict_reset();
@@ -363,6 +362,7 @@ void tcrt_poke(u32 addr, const u8 *data, u32 len)
     addr = tcrt_fold(addr);
     if (addr < TCRT_RAM_BASE || addr - TCRT_RAM_BASE + len > TCRT_RAM_SIZE) return;
     memcpy(g_ram + (addr - TCRT_RAM_BASE), data, len);
+    lr_poked(addr - TCRT_RAM_BASE, len);
 }
 
 void tcrt_set_call_returns(const u32 rets[TCRT_RETS], const u64 frets[TCRT_RETS])

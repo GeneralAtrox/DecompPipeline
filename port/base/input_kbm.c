@@ -137,7 +137,7 @@ static Source *add(const char *name, size_t len)
     int code;
     if (!len || len >= sizeof word) return NULL;
     memcpy(word, name, len), word[len] = 0;
-    if ((s = find(word))) return s;
+    if ((s = find(word)) != NULL) return s;
     code = mouse_code(word);
     if (!code) code = input_key_code(word);
     if (!code || g_n >= MAX_SOURCES) {

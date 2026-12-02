@@ -15,7 +15,7 @@ TYPES = {"TcInputs", "TcBase", "Vec", "Proto", "Param", "List", "ArrayList", "Ma
          "LinkedHashMap", "Set", "HashSet", "TreeSet", "Arrays", "Collections", "Math", "Float", "Integer", "Long",
          "Short", "Byte", "Double", "Boolean", "Character", "String", "StringBuilder", "Iterator", "IllegalArgumentException"}
 BASE_CONSTANTS = {"RAM_LO", "RAM_HI", "SCR", "SCR_SIZE", "SP", "SENTINEL", "STACK_LO", "STEP_LIMIT",
-                  "SPECIAL_FLOAT", "SPECIAL_WORD"}
+                  "SPECIAL_FLOAT", "SPECIAL_WORD", "MEM_LO"}
 CALLS = {
     # random numbers (rnd is seeded by TcPrepare)
     "nextInt", "nextFloat", "nextLong", "nextBoolean", "nextDouble",

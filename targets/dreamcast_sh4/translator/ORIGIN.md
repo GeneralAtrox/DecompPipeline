@@ -17,5 +17,4 @@ Stone 2 6,444 of 6,541, Spawn 1,811 of 1,875; every other function's cause recor
 
 `regress/toycommander_sample.json` (new here): the C of every 6th function with a harness in Toy Commander's
 workspace (451 of 2,702), as sh4-translate 5a51194 wrote it in its own repository before the import (sha256, first
-16 hex digits). The copy here wrote the same C for all 2,702 on import; tests/test_own_translators.py keeps the
-sample so. `../translate.py` is DP's adapter for the translator stage (docs/TRANSLATOR_STAGE.md).
+16 hex digits). The copy here wrote the same C for all 2,702 on import. `../translate.py` is DP's adapter for the translator stage (docs/TRANSLATOR_STAGE.md).

@@ -59,6 +59,15 @@ def judged(a, frame_lo=FRAME_LO, named=()):
             or any(lo <= a <= hi for lo, hi in HW_WINDOWS))
 
 
+def caller_visible_lo():
+    """The frame bottom of the caller-visible judge (nativised code, the user's rule 2 of 2026-11-24: "Yes", judged
+    only on what its caller can see): the whole stack window below the entry r15 is the function's own (dead once it
+    returns), so a stack slot it keeps in a local is no difference. Named globals there (meta globals) and everything
+    the strict judge compares below STACK_LO are still compared; so are calls (targets, arguments, call snapshots),
+    the exit's registers and the return value."""
+    return STACK_LO
+
+
 def named_words(meta):
     """The words of the globals the oracle's meta names (compared even inside the frame window), and of the hardware
     registers its listed hardware ops store to (meta "hw_ops" "writes": TcHw, logged as W lines on both sides)."""

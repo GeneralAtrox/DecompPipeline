@@ -19,8 +19,10 @@
  *  that reaches an edge covers the side too (sat_wide_erase), and a CPU write into the guest framebuffer goes into its
  *  twin. After each list the twin's dots ox..ox+511 are copied back, so a game reading its framebuffer sees what it drew.
  *  An in-between frame (sat_inb.c) saves and puts back the twin with the guest one.
- *  VDP2. The composer (sat_vdp2.c) makes Ww = screen + 2 ox dots a line, each at screen x - ox: scroll planes and RBG0
- *  carry on past the screen's edge, windows that reach an edge reach the wide edge (sat_vdp2_win.c), the sprite layer is
+ *  VDP2. The composer (sat_vdp2.c) makes Ww = screen + 2 ox dots a line, each at screen x - ox: cell planes and RBG0
+ *  carry on past the screen's edge, an NBG bitmap (NBG0/NBG1 in bitmap mode) shows over the screen alone (it is the
+ *  game's canvas for the screen: past it the game parks what it is not showing, and a 512-dot bitmap wraps, so Dragon
+ *  Force's duel showed its "Duel!" banner and command windows, parked in NBG1 at x 335..511, at both sides), windows that reach an edge reach the wide edge (sat_vdp2_win.c), the sprite layer is
  *  read from the twin. The base's presenter (present_cpu.c) is told the screen's width with each frame, so it draws the
  *  screen at the 4:3 size it always has and the sides beside it, at the same dot size.
  *  The game's culling (game.json "wide_cull": SGL's system work and the functions that read its window). SGL keeps

@@ -36,14 +36,38 @@ public class TcLoads {
     final Map<Long, List<LoadSpec>> stepLoads = new HashMap<>();
     final Map<Long, List<Operand>> stepReads = new HashMap<>();
     final Map<Long, List<Operand>> stepWrites = new HashMap<>();
+    final TcMemo.Table<TcMemo.Entry<List<Instruction>>> stepMemo = new TcMemo.Table<>();  // TcMemo: by step offset
 
     TcLoads(Listing listing, TcFacts facts) {
         this.listing = listing;
         this.facts = facts;
+        TcMemo.begin();
     }
 
-    // The instructions one step executes: the instruction and, after a delayed branch, its delay slot.
+    // The instructions one step executes: the instruction and, after a delayed branch, its delay slot. With TcMemo
+    // on, kept per step address (no caller changes the list; nothing in a prepare changes the listing).
     List<Instruction> stepInstructions(Address pca) {
+        if (!TcMemo.on()) return stepFresh(pca);
+        TcMemo.Entry<List<Instruction>> e = stepMemo.get(pca.getOffset());
+        if (e == null) {
+            TcMemo.miss(TcMemo.STEPS);
+            e = new TcMemo.Entry<>(Collections.unmodifiableList(stepFresh(pca)));
+            stepMemo.put(pca.getOffset(), e);
+            return e.value;
+        }
+        TcMemo.hit(TcMemo.STEPS);
+        if (e.checked) return e.value;
+        e.checked = true;
+        List<Instruction> fresh = stepFresh(pca);
+        boolean same = fresh.size() == e.value.size();
+        for (int i = 0; same && i < fresh.size(); i++) {
+            same = fresh.get(i).getAddress().equals(e.value.get(i).getAddress())
+                && fresh.get(i).getLength() == e.value.get(i).getLength();
+        }
+        return TcMemo.same(TcMemo.STEPS, pca, same) ? e.value : fresh;
+    }
+
+    private List<Instruction> stepFresh(Address pca) {
         List<Instruction> out = new ArrayList<>();
         Instruction in = listing.getInstructionAt(pca);
         if (in == null) return out;
@@ -138,7 +162,7 @@ public class TcLoads {
     long storeOutside(EmulatorHelper emu, Address pca, long[] base) {
         for (Operand o : writesAt(pca)) {
             long ea = address(emu, o);
-            if (ea >= TcBase.RAM_LO && ea < TcBase.RAM_HI || ea >= TcBase.P4_OCA_LO && ea < TcBase.P4_OCA_HI) continue;
+            if (ea >= TcBase.MEM_LO && ea < TcBase.RAM_HI || ea >= TcBase.P4_OCA_LO && ea < TcBase.P4_OCA_HI) continue;
             if (TcHw.written(ea, ea + 1)) continue;
             String b = o.regB != null && "r0".equals(o.regA) ? o.regB : o.regA;
             base[0] = b != null ? reg(emu, b) : -1;
@@ -148,7 +172,7 @@ public class TcLoads {
     }
 
     static long reg(EmulatorHelper emu, String name) {
-        return emu.readRegister(name).longValue() & 0xffffffffL;
+        return (TcMemo.smallOn() ? TcKeep.read(emu, name) : emu.readRegister(name)).longValue() & 0xffffffffL;
     }
 
     static long address(EmulatorHelper emu, Operand o) {

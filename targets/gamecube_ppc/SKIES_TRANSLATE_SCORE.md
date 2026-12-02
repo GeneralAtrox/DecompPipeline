@@ -161,3 +161,18 @@ with the same translator (2ca394b6, MAGNUS, 6,618 functions): no PASS became FAI
 
 Preparation's cost is again its tail: median 1.5 s per function, 90th percentile 18.6 s. 109 functions ran over
 300 s (up to 764 s), and the slowest 10% took 87% of the slot-hours.
+
+## dtk's functions the catalogue lacked, 2026-11-22
+
+Skies' dtk split (`symbols.txt`, 7,117 functions) has 398 functions that start outside every one of the catalogue's
+6,751 bodies, and 3 that start inside one (MetroTRK handlers, not seeded). `tools/gcseed.py write` put the 398 in a side
+workspace's seed_entries and `decomp.py setup` rebuilt its catalogue: 7,149 functions, all 398 made, 0 gone, 0 existing
+bodies changed. Prepared at 8 slots on laptop2 (391 prepared, 7 refused) and judged with DP 54481d57:
+
+| Result | Functions |
+|---|---|
+| PASS | 388 (12 thin) |
+| FAIL | 0 |
+| ERROR: rfi 5, twi 2, no expected results 2, step limit 1 | 10 |
+
+The main workspace's catalogue and stamps are unchanged; the 398 join it at its next full re-setup.

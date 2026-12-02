@@ -6,5 +6,5 @@ Ghidra scripts of the Xbox 360 target. Written and compiled; never run in Ghidra
 - Whole-program tools: TcSetup (creates the functions of `ghidra_setup.txt`, no auto-analysis), TcCatalog,
   TcExport, TcDecodeAudit (gate G2, compared by `tools/decode_audit.py`).
 
-tests/test_xbox360_scripts.py compiles them all and checks TcClass against tools/ppcscan.py and TcFixups against
-the Python model the C runtime is tested against.
+TcClass is to agree with tools/ppcscan.py and TcFixups with
+the Python model the C runtime is checked against.

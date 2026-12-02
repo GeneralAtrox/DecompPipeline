@@ -40,6 +40,8 @@ static u32 g_nfaults;
 static u32 g_code_read;
 static u32 g_fsca[2][65536][2]; /* fsca_table.bin: {sin, cos} bits per angle, round to nearest, then toward zero */
 static u32 g_mxcsr_rc; /* MXCSR rounding control for FPSCR.RM (vectors.txt line P): 0 nearest, 0x6000 toward zero */
+#define TCRT_WRITE_WATCH /* tc_reset.h: guest RAM under a write watch, resets and the end check by written page */
+#include "tc_reset.h" /* the reset by list (judge_list_reset), switched */
 
 static int bit_get(const u8 *bits, u32 off) { return (bits[off >> 3] >> (off & 7)) & 1; }
 static void bit_set(u8 *bits, u32 off) { bits[off >> 3] |= (u8)(1u << (off & 7)); }
@@ -56,7 +58,7 @@ static void fault(const char *kind, u32 addr)
 static int check(u32 addr, u32 size, int write)
 {
     if (!write && g_area5 && tcrt_area5(addr, size)) return 0; /* reads 0, no fault (the caller returns 0) */
-    if (addr < TCRT_VALID_LO || addr > 0x8d000000u - size) {
+    if (addr < TCRT_MEM_LO || addr > 0x8d000000u - size) {
         fault(write ? "write" : "read", addr);
         return 0;
     }
@@ -401,35 +403,29 @@ static FILE *open_file(const char *path, const char *mode)
     return fopen_s(&f, path, mode) == 0 ? f : NULL;
 }
 
-static u8 *read_file(const char *path, long *size)
+static long read_into(const char *path, void *dst, long cap) /* the file's size (-1: unread), read into dst if <= cap */
 {
     FILE *f = open_file(path, "rb");
-    if (!f) return NULL;
+    if (!f) return -1;
     fseek(f, 0, SEEK_END);
-    *size = ftell(f);
+    long size = ftell(f);
     fseek(f, 0, SEEK_SET);
-    u8 *buf = (u8 *)malloc((size_t)*size + 1);
-    if (buf && fread(buf, 1, (size_t)*size, f) != (size_t)*size) {
-        free(buf);
-        buf = NULL;
-    }
+    if (size < 0 || (size <= cap && fread(dst, 1, (size_t)size, f) != (size_t)size)) size = -1;
     fclose(f);
-    return buf;
+    return size;
 }
 
 int tcrt_init(const char *image, const char *code_ranges, const char *fsca_table)
 {
-    g_ram = (u8 *)calloc(TCRT_RAM_SIZE, 1);
-    g_pristine = (u8 *)calloc(TCRT_RAM_SIZE, 1);
+    g_ram = lr_alloc(1); /* write-watched (tc_reset.h TCRT_WRITE_WATCH); the image read straight into g_pristine */
+    g_pristine = lr_alloc(0);
     g_written = (u8 *)calloc(TCRT_RAM_SIZE / 8, 1);
     g_code = (u8 *)calloc(TCRT_RAM_SIZE / 8, 1);
     g_wlist = (u32 *)malloc(sizeof(u32) * MAX_WRITES);
     if (!g_ram || !g_pristine || !g_written || !g_code || !g_wlist) return 0;
-    long size = 0;
-    u8 *img = read_file(image, &size);
-    if (!img || size > (long)(TCRT_RAM_SIZE - 0x10000)) return 0;
-    memcpy(g_pristine + 0x10000, img, (size_t)size);
-    free(img);
+    long size = read_into(image, g_pristine + 0x10000, (long)(TCRT_RAM_SIZE - 0x10000));
+    if (size < 0 || size > (long)(TCRT_RAM_SIZE - 0x10000)) return 0;
+    lr_image(0x10000u, 0x10000u + (u32)size);
     FILE *f = open_file(code_ranges, "r");
     if (!f) return 0;
     unsigned lo, hi;
@@ -439,26 +435,19 @@ int tcrt_init(const char *image, const char *code_ranges, const char *fsca_table
         }
     }
     fclose(f);
-    u8 *tab = read_file(fsca_table, &size);
-    if (!tab || size != (long)sizeof g_fsca) {
+    size = read_into(fsca_table, g_fsca, (long)sizeof g_fsca); /* straight into the table, no bounce buffer */
+    if (size != (long)sizeof g_fsca) {
         fprintf(stderr, "fsca table %s: %ld bytes, not %u (both tables: python -m core.fsca)\n", fsca_table, size,
                 (unsigned)sizeof g_fsca);
         return 0;
     }
-    memcpy(g_fsca, tab, sizeof g_fsca);
-    free(tab);
     tcrt_reset();
     return 1;
 }
 
 void tcrt_reset(void)
 {
-    for (u32 i = 0; i < g_wcount; i++) {
-        u32 off = g_wlist[i];
-        g_written[off >> 3] = 0;
-    }
-    if (g_woverflow) memset(g_written, 0, TCRT_RAM_SIZE / 8);
-    memcpy(g_ram, g_pristine, TCRT_RAM_SIZE);
+    lr_restore(); /* the write bits cleared, all of RAM from the image or by list (tc_reset.h) */
     g_wcount = 0;
     g_woverflow = 0;
     tcrt_p4_reset();
@@ -496,6 +485,7 @@ void tcrt_poke(u32 addr, const u8 *data, u32 len)
     addr = tcrt_fold(addr);
     if (addr < TCRT_RAM_BASE || addr + len > TCRT_RAM_BASE + TCRT_RAM_SIZE) return;
     memcpy(g_ram + (addr - TCRT_RAM_BASE), data, len);
+    lr_poked(addr - TCRT_RAM_BASE, len);
 }
 
 void tcrt_set_gs(const u32 bits[7]) { memcpy(g_gs, bits, sizeof g_gs); }
@@ -585,3 +575,5 @@ void tcrt_report(FILE *out, u32 r0, u32 fr0_bits)
     for (u32 k = 0; k < g_nfaults && k < MAX_FAULTS; k++) fprintf(out, "FAULT %s\n", g_faults[k]);
     if (g_code_read) fprintf(out, "CODEREAD %08x\n", g_code_read);
 }
+
+#include "tc_onestart.h" /* tcrt_reimage: the second image's pass in the same start (runner.c, argc 9) */

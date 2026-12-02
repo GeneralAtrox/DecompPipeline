@@ -220,7 +220,7 @@ public abstract class TcOracle extends TcInputs {
         workRuns++;
         res.tr = TcTrack.start();
         EmulatorHelper emu = new EmulatorHelper(currentProgram);
-        TcCallOther.install(emu, fn.getEntryPoint().getAddressSpace());
+        TcCallOther.install(emu, fn.getEntryPoint().getAddressSpace(), fix);
         final String[] fault = {null};
         final long[] faultAt = {-1};
         final boolean[] faultW = {false};
@@ -253,7 +253,7 @@ public abstract class TcOracle extends TcInputs {
             dms.setMemoryBank(bank);
             bank.hw = hwOf.get(v);
             setEntry(emu, v);
-            fix.invalid = null;
+            fix.invalid = null; fix.leave = false;
             bank.track = true;
             res.strict = TcStrict.of(this, bank);
             int steps = 0, calls = 0;
@@ -324,6 +324,7 @@ public abstract class TcOracle extends TcInputs {
                     fix.after(emu, ram, bank, bank.stored, bank.reads);
                     TcTrack.step(emu, in, bank);
                 }
+                if (fix.leave) break;  // rfi, or a trap that always traps: the function is left (TcCallOther)
                 if (fix.invalid != null) {  // a dcbi of a block the run wrote (TcFixups)
                     res.reason = "invalid vector: " + fix.invalid;
                     return res;

@@ -50,9 +50,28 @@ def peak(b, d, mem, now=None):
     return seen if seen > 0 else float(b["peak_mb"])
 
 
-def ceiling(b, ram, cores=None):
-    """The most Ghidra JVMs by_ram may ever allow: slots, or max_jvms (0: cores / 4), or burst under burst_below."""
-    n = max(int(b["slots"]), int(b["max_jvms"]) or (cores or os.cpu_count() or 4) // 4)
+PLAN_CAP, PLAN_GB_PER_JVM = 8, 4  # max_jvms 0: the plan's slot cap (tools/machine_size.SLOT_CAP), and RAM kept per JVM
+
+
+def planned_jvms(cores=None, total_mb=None):
+    """max_jvms 0: as many JVMs as machine_size.plan may give a slot: PLAN_CAP, two cores each, PLAN_GB_PER_JVM of RAM
+    each (total_mb None: read; unreadable: no RAM limit here, by_ram still counts RAM live). Never under cores // 4."""
+    cores = cores or os.cpu_count() or 4
+    if total_mb is None:
+        try:
+            import psutil
+            total_mb = psutil.virtual_memory().total / 2**20
+        except Exception:  # noqa: BLE001  (no psutil)
+            total_mb = None
+    n = min(PLAN_CAP, cores // 2, int(total_mb / 1024 // PLAN_GB_PER_JVM) if total_mb else PLAN_CAP)
+    return max(n, cores // 4)
+
+
+def ceiling(b, ram, cores=None, total_mb=None):
+    """The most Ghidra JVMs by_ram may ever allow: slots, or max_jvms (0: planned_jvms, the slot plan's count with a
+    RAM guard; -1: the old cores / 4; above 0: that many), or burst under burst_below."""
+    mj = int(b["max_jvms"])
+    n = max(int(b["slots"]), mj if mj > 0 else (cores or os.cpu_count() or 4) // 4 if mj < 0 else planned_jvms(cores, total_mb))
     return max(n, int(b["burst"])) if ram is not None and ram < b["burst_below"] else n
 
 

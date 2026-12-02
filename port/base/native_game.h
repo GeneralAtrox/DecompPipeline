@@ -96,7 +96,7 @@ void pg_native_release(void);                             /* the base lets the g
  *          pg_native_mouse gives this tick's: dx, dy the moves in the window's pixels (right, down: the game's own
  *          sensitivity applies, the Core adds none), x, y the pointer in the original picture (native_w x native_h),
  *          buttons held and pressed this tick (bit 0 left, 1 right, 2 middle), wheel notches (up positive), captured
- *          (0 while the player has the mouse: the focus lost, a menu or the title bar open, a modal, Alt held; the next
+ *          (0 while the player has the mouse: the focus lost, a menu or the title bar open, a modal, Alt held in LOOK; the next
  *          click in the picture gives it back and is not the game's). Returns 1 in POINTER or LOOK, else 0 and zeros.
  *   menu   pg_native_menu_take: a pick of the game's own menu commands (console.h PortMenuItem tag, game.json
  *          menu_commands): 1 with its tag and index, each call, until none is left this tick. pg_native_menu_list gives

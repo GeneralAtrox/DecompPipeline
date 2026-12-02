@@ -11,12 +11,17 @@ int gfx_vmu_option(const char *arg, const char *value);
 void gfx_vmu_draw(void *back_buffer); /* an ID3D11Resource: the panels over it, after the frame */
 void gfx_vmu_release(void);
 
-/* gfx_movie.c: a movie's frames over the picture (media.h has the calls that hand them over) */
+/* gfx_movie.c: a movie's frames over the picture (platform.h has the calls that hand them over) */
 int gfx_movie_on(void);   /* a movie is laid over the picture now */
 void gfx_movie_draw(void); /* into the frame, after the renderer, before it is dumped or shown */
 void gfx_movie_lay(void);  /* the current picture into the frame, without choosing a newer one */
 void gfx_movie_check_shown(void); /* --movie-check on: a frame about to be shown while a movie is on, read back */
 void gfx_movie_release(void);
+/* gfx_movie_game.c: a game-decoded YUV422 picture converted on the graphics card (--movie-convert gpu|cpu|plant) */
+int gfx_movie_yuv_mode(void); /* 0: convert on the CPU */
+int gfx_movie_yuv_upload(const u8 *pixels, u32 w, u32 h, u32 stride);
+ID3D11ShaderResourceView *gfx_movie_yuv_picture(ID3D11VertexShader *vs);
+void gfx_movie_yuv_release(void);
 
 /* gfx_present.c: --border-edges on|off (game.json border_edges): the bars beside the screen take its edge pixels
  * (base/present.h gfx_carry_edges) after a frame that drew nothing in them. With a movie on, the bars are black instead (base/present.h

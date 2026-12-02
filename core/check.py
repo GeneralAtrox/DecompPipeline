@@ -162,11 +162,11 @@ RUNTIME_SRCS = ("runner.c", "tc_rt.c", "tc_fpu.c", "tc_p4.c")
 CL_FLAGS = ("/nologo", "/O1", "/fp:strict", "/W4", "/WX")
 
 
-def runtime_objs(cl, env, srcs=None, extra=()):
-    """The runtime's objects, compiled once per content (every runtime file, the compiler, its INCLUDE and the flags)
-    into build/runtime_obj/KEY/ and linked by every build after: compiling them was 0.38 s of a 0.59 s build. Each
-    translation unit compiles alone, so an object is the same whichever build compiles it. None when they do not
-    compile (a runtime warning under /WX): the full build then reports it as before. srcs, extra: x360_check.build's."""
+def runtime_objs(cl, env, srcs=None, extra=None):
+    """The runtime's objects, made once per content (runtime files, compiler, INCLUDE, flags) into build/runtime_obj/
+    KEY/ and linked by every build after (0.38 s of a 0.59 s build); each unit compiles alone. None when they do not
+    compile (a /WX warning): the full build reports it. srcs, extra: x360_check's; extra None: paths.judge_crt()."""
+    extra = tuple(paths.judge_crt() if extra is None else extra)
     h = hashlib.sha256(repr((CL_FLAGS, cl, os.stat(cl).st_size, os.stat(cl).st_mtime_ns, srcs, tuple(extra),
                              next((v for k, v in env.items() if k.upper() == "INCLUDE"), ""))).encode())
     for f in sorted(paths.RUNTIME.iterdir()):
@@ -199,12 +199,17 @@ def runtime_objs(cl, env, srcs=None, extra=()):
 RUNNERS_KEPT = 8  # runner builds kept per folder (build/ADDR/raw_runners): the latest
 
 
-def _runner_key(cl, env, build_dir, rt):
+def _flags(opt):
+    """The judge's flags, or (the nativiser's copies: tools/nativiser.py, dp_judge.py --cl-opt) with opt for /O1."""
+    return (*(CL_FLAGS if not opt else (opt if f == "/O1" else f for f in CL_FLAGS)), *paths.judge_crt())
+
+
+def _runner_key(cl, env, build_dir, rt, opt=None):
     """The sha256 of everything a raw build reads: the compiler (path, size, mtime), its INCLUDE and LIB, the flags,
     work.c and thunk.c as copied, every file of runtime/ and whether its objects come from runtime_objs, and the
     judge's own build code (this file: the flags, MINMAX and its unoptimized rebuild)."""
     st = os.stat(cl)
-    h = hashlib.sha256(repr(("runner 1", CL_FLAGS, (cl, st.st_size, st.st_mtime_ns), rt is not None,
+    h = hashlib.sha256(repr(("runner 1", _flags(opt), (cl, st.st_size, st.st_mtime_ns), rt is not None,
                              *(next((v for k, v in env.items() if k.upper() == n), "") for n in ("INCLUDE", "LIB")))
                             ).encode())
     for p in (build_dir / "work.c", build_dir / "thunk.c", pathlib.Path(__file__)):
@@ -234,7 +239,7 @@ def keep_runner(build_dir, kept, exe="runner.exe"):
     shutil.rmtree(tmp, ignore_errors=True)
 
 
-def build(cfg, meta, work_file, build_dir):
+def build(cfg, meta, work_file, build_dir, opt=None):
     """Compile work.c + its generated thunk + the runtime into runner.exe.
     A clean build (no message) is kept by the key of all it read (_runner_key) in build_dir's parent, raw_runners/:
     a build of the very same inputs (the official judge of the work.c the agent's last check built) takes that
@@ -249,7 +254,7 @@ def build(cfg, meta, work_file, build_dir):
     if not cl:
         raise RuntimeError("cl.exe not found in the Visual Studio environment")
     rt = runtime_objs(cl, env)
-    kept = build_dir.parent / "raw_runners" / _runner_key(cl, env, build_dir, rt)[:24]
+    kept = build_dir.parent / "raw_runners" / _runner_key(cl, env, build_dir, rt, opt)[:24]
     if (kept / "runner.exe").is_file():
         shutil.copyfile(kept / "runner.exe", build_dir / "runner.exe")
         try:
@@ -257,15 +262,15 @@ def build(cfg, meta, work_file, build_dir):
         except OSError:
             pass
         return True, []
-    ok, msgs = _build(build_dir, env, cl, rt)
+    ok, msgs = _build(build_dir, env, cl, rt, opt)
     if ok and not msgs:
         keep_runner(build_dir, kept)
     return ok, msgs
 
 
-def _build(build_dir, env, cl, rt):
+def _build(build_dir, env, cl, rt, opt=None):
     srcs = list(RUNTIME_SRCS)  # zero-warning build: every warning at /W4 is an error, in work.c and our runtime alike
-    head = [cl, *CL_FLAGS, f"/I{paths.RUNTIME}", f"/Fo{build_dir}\\", "/FA", f"/Fa{build_dir}\\",
+    head = [cl, *_flags(opt), f"/I{paths.RUNTIME}", f"/Fo{build_dir}\\", "/FA", f"/Fa{build_dir}\\",
             f"/Fe{build_dir / 'runner.exe'}"]
     cmd = ([*head, "/Tc", str(build_dir / "work.c"), "/Tc", str(build_dir / "thunk.c"), *map(str, rt)] if rt else
            [*head, "/TC", str(build_dir / "work.c"), str(build_dir / "thunk.c"), *(str(paths.RUNTIME / s) for s in srcs)])
@@ -278,8 +283,10 @@ def _build(build_dir, env, cl, rt):
     # which takes a denormal operand as zero: the SH-4 moves the selected register bit for bit (TC 8c01484a stores a
     # denormal it chose with fcmp/gt; the /O1 build stored 0). Unoptimized, it stays a compare, branch and move.
     if MINMAX.search((build_dir / "work.asm").read_text(encoding="utf-8", errors="replace")):
-        cmd = [cl, "/nologo", "/c", "/Od", "/fp:strict", "/W4", "/WX", "/TC", f"/I{paths.RUNTIME}",
-               f"/Fo{build_dir}\\", str(build_dir / "work.c")]
+        if opt:  # a nativised copy is judged as the port builds it: no unoptimized fallback
+            return False, [f"float min/max (minss/maxss) at {opt}: a denormal operand differs under DAZ"]
+        cmd = [cl, "/nologo", "/c", "/Od", "/fp:strict", "/W4", "/WX", *paths.judge_crt(), "/TC",
+               f"/I{paths.RUNTIME}", f"/Fo{build_dir}\\", str(build_dir / "work.c")]
         rc, out, reason = paths.run_bounded(cmd, 120, cwd=build_dir, env=env)
         if rc == 0 and not reason:
             objs = [build_dir / "work.obj", build_dir / "thunk.obj",
@@ -291,9 +298,13 @@ def _build(build_dir, env, cl, rt):
     return True, [re.sub(r"^.*\\work\.c", "work.c", e) for e in keep][:20]
 
 
-def run_check(cfg, addr, work_file, sets=("dev", "hidden"), build_dir=None, harness_dir=None, fused=True):
+def run_check(cfg, addr, work_file, sets=("dev", "hidden"), build_dir=None, harness_dir=None, fused=True, opt=None,
+              caller_visible=False):
     """Full check of work_file. Returns a result dict; result['verdict'] is 'PASS' or 'FAIL'.
 
+    opt, caller_visible: a nativised copy's judge (tools/nativiser.py, dp_judge.py --native): built at opt (say /O2)
+    for /O1, and with caller_visible (the user's rule 2, 2026-11-24) the stack below the entry r15 is scratch, not
+    only the own frame window (compare.caller_visible_lo): what the caller and the callees see is compared as before.
     harness_dir: test vectors from somewhere else (the watcher gate checks staged oracle output); fused: R9/fmac."""
     jmode = junk_ram.mode(cfg)  # the junk-RAM pass (core/junk_ram): None while off; refused off the Dreamcast
     hook = target_hooks.get("run_check")  # a target with its own runtime and harness format (core/target_hooks)
@@ -301,7 +312,7 @@ def run_check(cfg, addr, work_file, sets=("dev", "hidden"), build_dir=None, harn
         return hook(cfg, addr, work_file, sets=sets, build_dir=build_dir, harness_dir=harness_dir)
     harness = harness_dir or paths.HARNESS / addr
     meta = paths.read_json(harness / "meta.json")
-    from . import ret_reg  # the original returns in fr0 whatever the signature says: compare fr0 too
+    from . import onestart, ret_reg  # the original returns in fr0 whatever the signature says: compare fr0 too
     meta = ret_reg.judged(meta, ret_reg.listed(paths.STATE), addr)
     summary = paths.read_json(harness / "oracle_summary.json") or {}
     result = {"addr": addr, "sets": list(sets), "verdict": "FAIL", "stage": "lint", "lint": [], "build": [],
@@ -316,7 +327,7 @@ def run_check(cfg, addr, work_file, sets=("dev", "hidden"), build_dir=None, harn
         return _finish(result, sets, summary)
     result["stage"] = "build"
     build_dir = build_dir or (paths.BUILD / addr)
-    ok, msgs = build(cfg, meta, work_file, build_dir)
+    ok, msgs = build(cfg, meta, work_file, build_dir, opt)
     result["build"] = msgs
     if not ok:
         return _finish(result, sets, summary)
@@ -326,7 +337,7 @@ def run_check(cfg, addr, work_file, sets=("dev", "hidden"), build_dir=None, harn
     table = paths.fsca_table() if cfg.get("fsca_table") else paths.FSCA_TABLE  # made current, as for a prepare
     cmd = [str(build_dir / "runner.exe"), str(cfg["binary_path"]), str(paths.CODE_RANGES), str(table),
            str(harness / "vectors.txt"), which, str(out)]
-    rc, log, reason = run_runner(cmd, cfg["check_timeout_s"], out, output_cap(harness))
+    two, (rc, log, reason) = onestart.first(cfg, jmode, cmd, out, output_cap(harness))  # junk pass held (onestart)
     if reason:
         result["run_error"] = f"runner {reason} (an infinite loop in your code?)"
     elif rc != 0:
@@ -337,6 +348,10 @@ def run_check(cfg, addr, work_file, sets=("dev", "hidden"), build_dir=None, harn
     image = cfg["binary_path"].read_bytes()
     result["stage"] = "compare"
     lo = readable_stack.frame_lo()  # the own frame: writes from there up are the original's scratch
+    result["opt"], result["mode"] = opt or "/O1", "strict"  # what this judge did (tools/nativiser.py records it)
+    if caller_visible:
+        from .compare import caller_visible_lo
+        lo, result["mode"] = caller_visible_lo(), "caller_visible"
     strict = strict_judge.modes(cfg)  # report-only call snapshots or exit frame (core/strict_judge)
     for s in sets:
         ids = [i for i, v in vecs.items() if v["set"] == s]
@@ -352,8 +367,8 @@ def run_check(cfg, addr, work_file, sets=("dev", "hidden"), build_dir=None, harn
         result["vectors"][s] = {"total": len(ids), "failing": len(fails), "failing_ids": fails[:50]}
         result["failing"] += len(fails)
         result["total"] += len(ids)
-    if jmode and not result["failing"] and "run_error" not in result:  # the second pass, on junk RAM
-        junk_ram.judge(cfg, jmode, addr, meta, harness, cmd, out, vecs, exp, image, sets, lo, strict, result)
+    if onestart.wanted(two, jmode and not result["failing"] and "run_error" not in result):  # the junk-RAM pass
+        junk_ram.judge(cfg, jmode, addr, meta, harness, cmd, out, vecs, exp, image, sets, lo, strict, result, two)
     if not result["first_diffs"] and result["failing"]:
         result["first_diffs"].append({"vector": None, "inputs": "", "diffs": ["(failures are only in the hidden set)"]})
     return _finish(result, sets, summary)

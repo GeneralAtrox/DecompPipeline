@@ -188,14 +188,15 @@ int sat_text_v2_scan(const SatPlane *planes, const int *act, int nact, u32 w, u3
     g_mapw = ww;
     if (sat_text_v2_relog()) memset(g_known, 0, sizeof g_known), g_nknown = 0;
     for (int a = 0; a < nact; a++) {
-        int n = act[a], cs, x0, y0, cols, rows;
+        int n = act[a], cs, x0, y0, cols, rows, lo, hi;
         const SatPlane *g = &planes[n];
         u32 scx, scy;
         if (n > 3 || g->zx != 0x100u || g->zy != 0x100u) continue;
         if (g->bitmap && ((((u32)sat_v2_reg[0x9a] << 8 | sat_v2_reg[0x9b]) >> (8 * n)) & 15u)) continue; /* SCRCTL: line or vertical cell scroll */
         cs = (int)csz(g), scx = g->scx >> 8, scy = g->scy >> 8;
-        y0 = -(int)(scy & (u32)(cs - 1)), x0 = -(int)ox - (int)((scx - ox) & (u32)(cs - 1));
-        cols = ((int)ww - (int)ox - x0 + cs - 1) / cs, rows = ((int)h - y0 + cs - 1) / cs;
+        lo = g->bitmap ? 0 : -(int)ox, hi = g->bitmap ? (int)w : (int)ww - (int)ox; /* widened, a bitmap shows over the screen alone (sat_vdp2.c) */
+        y0 = -(int)(scy & (u32)(cs - 1)), x0 = lo - (int)((scx + (u32)lo) & (u32)(cs - 1));
+        cols = (hi - x0 + cs - 1) / cs, rows = ((int)h - y0 + cs - 1) / cs;
         if (cols > GW || rows > GH) continue;
         for (int r = 0; r < rows; r++)
             for (int c = 0; c < cols; c++) {
@@ -227,9 +228,9 @@ int sat_text_v2_scan(const SatPlane *planes, const int *act, int nact, u32 w, u3
                     for (int q = c; q <= c1; q++) grid[rr][q] = -1;
                 bt = ask(n, g, nm, r, c, r1, c1, tag, x0 + c * cs, y0 + r * cs);
                 X = x0 + c * cs + (int)ox, Y = y0 + r * cs, W = (c1 - c + 1) * cs, H = (r1 - r + 1) * cs;
-                if (X < 0) W += X, X = 0;
+                if (X < lo + (int)ox) W -= lo + (int)ox - X, X = lo + (int)ox;
                 if (Y < 0) H += Y, Y = 0;
-                if (X + W > (int)ww) W = (int)ww - X;
+                if (X + W > hi + (int)ox) W = hi + (int)ox - X;
                 if (Y + H > (int)h) H = (int)h - Y;
                 if (!bt || W <= 0 || H <= 0 || sat_text_v2_n >= SAT_V2_ITEMS) continue;
                 t = &sat_text_v2_it[sat_text_v2_n++];

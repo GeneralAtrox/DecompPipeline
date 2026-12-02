@@ -11,7 +11,7 @@ vectors has nothing to judge: it is ERROR "harness refused: <why>", never FAIL a
 wrong C apart from missing vectors (the Xbox 360 dp_judge's REFUSED / NO_VECTORS rule). A FAIL with no wrong vector,
 only a set under min_valid_vectors, stays FAIL with a note saying so.
 
-usage: python tools/dp_judge.py --ws <workspace> --out <dir> [--only a,b] [--jobs N] [--baseline] [--all]
+usage: python tools/dp_judge.py --ws <workspace> --out <dir> [--only a,b] [--jobs N (default: sized to the machine)] [--baseline] [--all]
   --baseline: judge the workspace's matched (agent-written) C instead of the translation
   --all: every function with a harness, not only the matched ones
 """
@@ -96,7 +96,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--baseline", action="store_true")
     ap.add_argument("--only", default="")
-    ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--jobs", type=int, default=0, help="judge jobs (default: sized to the machine)")
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--comments", action="store_true")
     ap.add_argument("--raw", action="store_true", help="no dataflow passes")
@@ -105,6 +105,12 @@ def main():
     ap.add_argument("--oracle-flush", action="store_true",
                     help="diagnostic: round to single as the oracle does (tiny values to 0), to tell its failures apart")
     args = ap.parse_args()
+    if not args.jobs:  # sized to this machine (tools/machine_size: cores and free RAM, headroom kept)
+        sys.path.insert(0, str(DP / "tools"))
+        import machine_size
+        p = machine_size.plan(ghidra=False)
+        args.jobs = max(1, p["jobs"])  # no room even for one: one all the same, said in why
+        machine_size.say("dp_judge", p, jobs=(args.jobs, False))
     ws, out = pathlib.Path(args.ws), pathlib.Path(args.out).resolve()
     addrs = sorted(p.stem for p in (ws / "matched").glob("*.c"))
     if args.all:
@@ -170,6 +176,8 @@ def main():
 
     t0 = time.time()
     rows = []
+    from core import judge_selfcheck  # a deliberately wrong function first: a PASS stops the run
+    judge_selfcheck.before_run(one, addrs, check)
     with cf.ThreadPoolExecutor(args.jobs) as ex:
         for r in ex.map(one, addrs):
             rows.append(r)

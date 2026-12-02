@@ -24,6 +24,7 @@ import json
 import pathlib
 import struct
 
+import shader_cuse
 from shader_decode import CF, CUBE_ALU_FN, CUBE_DIR_FN, EXEC_END, EXEC_OPS, FETCH, MADE, PRED_SCA, PRED_VEC, SCA, pred_vec, SWZ, Unsupported, VEC, VEC_SRCS, alu_fields, bits, container_at, ctab, decode_cf, disasm, fetch_fields, find_containers, pack_blobs, split_cf, swz_str, walk_program  # noqa: F401
 
 COMP = "xyzw"
@@ -645,8 +646,7 @@ def c_table(image, base, blobs=None, code=None):
         fetch = ", ".join("%du" % (o + 1) for o in sh.fetch_at) if made and sh.fetch_at else "0"
         co, cl = bc.place(text, "ps_5_0" if c["kind"] == "ps" else "vs_5_0") if bc else (0, 0)
         go, gl = bc.place(gtext, "gs_5_0") if bc and gtext else (0, 0)
-        rows.append("    {0x%08xu, %d, %d, %d, %s, %s, {%s}, 0, %du, %du, %du, %du}," % (c["addr"], c["kind"] == "ps", len(sh.vfetch), sh.n_interp_in, text_name(text), gs, fetch,
-                                                                             co, cl, go, gl))
+        rows.append(shader_cuse.row(c, sh, text_name(text), gs, fetch, (co, cl, go, gl), text))   # cgrp: the constants it reads (XB_CONST_USE)
     out += ["", "const XbShader xb_shader_table[] = {"] + (rows or ["    {0, 0, 0, 0, 0, 0}"]) + ["};",
             "const unsigned xb_shader_count = %d;" % len(rows), ""]
     if bc:

@@ -59,7 +59,7 @@ SDK_MODULES = {
                     "`KmCallbackFunc`, `KmVersionInfo`"),
     "adx_mw": (("CRI ADX (`ADXT_*`: streamed music read through gdFs, looping, output volume and fades, state, "
                 "pause and error code) and Sofdec (`mwPlyCreateSofdec`: a movie player whose methods the game calls "
-                "through the handle's table), on `runtime/media`"),
+                "through the handle's table), on the Core's `base/media`"),
                "`ADXT`, `AdxtErrFunc`, `MWS_PLY_INIT_SFD`; the `gdfs` module in `sdk`"),
     "maple_pad": (("The Maple bus (`pd*`): standard controllers on ports A..D from `base/input.c`, sampled once per "
                    "`pdExecPeripheralServer`; a vibration pack in each socket 2; the VMU LCD (`pdVmsLcd*`) for the "

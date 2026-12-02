@@ -1,5 +1,5 @@
 """Pure parts of tools/sdk_fid.py (no Ghidra, no SDK tools): library formats, the libraries an SDK holds, skip-if-done
-stamps, command-line chunks, and the FID result merge and TSV writing. Tested by tests/test_batch25a.py."""
+stamps, command-line chunks, and the FID result merge and TSV writing."""
 import hashlib
 import json
 import pathlib

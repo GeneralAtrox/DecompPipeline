@@ -98,7 +98,6 @@ README.
 ## Still on Pillow
 
 Switched so far: Spawn's HD art step (`txb.py`). The rest move one at a time, each proven by its own outputs:
-`port/tools` gen_sy_font.py, pad_icons.py, frames.py, interp_truth.py and emu_capture.py; the tests
-test_port_regress_filled, test_test_rules and test_kit_vmulcd; Spawn_art's `_tools` (build.py, build2.py,
+`port/tools` gen_sy_font.py, pad_icons.py, frames.py, interp_truth.py and emu_capture.py; Spawn_art's `_tools` (build.py, build2.py,
 big_font.py, title_font.py, comicpairs.py, sheet.py, final.py) and `logo/_spec` (compose.py, hires_logo.py,
 prep.py); and sprite-vectoriser.

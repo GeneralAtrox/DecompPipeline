@@ -26,7 +26,7 @@ Both consoles store values most significant byte first; the host (x86) stores th
   BE2, readable C declares or casts no pointer to a plain multi-byte value. The judge does not depend on them (a value
   read the wrong way round changes behaviour and fails); they turn the mistake into a clear message and keep the C
   portable to the native port.
-- rd_be.h and rd_be.c are identical in both targets (tests/test_readable_be.py checks it).
+- rd_be.h and rd_be.c are identical in both targets.
 
 ## Saturn (SH-2)
 

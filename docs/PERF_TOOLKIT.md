@@ -1,4 +1,4 @@
-# The performance toolkit: what to swap to reach 144 fps
+# The performance toolkit: what to swap to reach the fps bar (60 now, 144 later)
 
 The user (2026-11-12): "the process on all games, is unguided, and taking too many attempts to fix performance. When we
 should know exactly what to swap out". One tool, the same for every game and console kit, measures a build against the
@@ -70,10 +70,15 @@ and an interleaved benchmark pair inside the noise (`--a OLD --b NEW`).
 
 ## Reading the report
 
+**Which bar.** The benchmark's verdict is the 60 fps bar (make p99 16.67 ms, at most 1 missed slot of 60 per 1,000 shown),
+with the 144 fps aim (6.67 ms, slots of 144) beside it as information (`docs/RUNTIME_TARGET.md`, 2026-11-24). The cost
+split below, and "over the bar" in it, is still at 6.67 ms, the 144 aim (`BAR_US` in `port/tools/perf_report.py` and
+`base/perf.c`); every frame over 16.67 ms is among the far ones. Moving the split to 16.67 ms is open.
+
 1. **Benchmark.** Median, p99 and worst make time and late frames per 1,000, per build, with the run-to-run spread.
    A difference between builds is called real only when it is larger than the spread. On a machine that is not the
    user's laptop the numbers compare builds and rank costs; they are never a pass or fail.
-0. **The frames just over the bar** (6.67 to 8 ms) come first when there are any: they decide a p99 that sits near the
+0. **The frames just over the split** (6.67 to 8 ms, the 144 aim) come first when there are any: they decide a p99 that sits near the
    bar, and the table lists what runs longer in them than in frames within it.
    **One-off work** inside the measured window is counted and its frames marked: shader compiles, first-use texture
    or pack loads, file opens, wherever the kit logs them. The user (2026-11-12): "We should compile these before play
@@ -81,7 +86,7 @@ and an interleaved benchmark pair inside the noise (`--a OLD --b NEW`).
    shader compile during play is named at the top of the report as a fault of the build. A kit reports such work with
    a game-log line `once: <kind> <ms> ms <what>` (kinds: `shader compile`, `first-use load`, `file open`, or its own);
    lines kits already write are matched by `ONCE_KINDS` in `perf_report.py`.
-2. **Where the time goes.** Frames are split into those made within 6.67 ms, those just over (to 8 ms) and those far
+2. **Where the time goes.** Frames are split into those made within 6.67 ms (the 144 aim), those just over (to 8 ms) and those far
    over, and every cost is given for each: the right-hand column is what was extra in the frames that missed.
    - Processor, graphics or waiting, for the whole run and for each of the worst frames.
    - What the waiting waits on: present or the display, frame pacing, a file read, a lock, a worker thread, by the
@@ -191,10 +196,35 @@ py -3.12 port/tools/perf.py segment --report OUT_DIR [--a BUILD_DIR --exe game.e
 - Saturn builds write `game.map` beside `game.exe` (`port/tools/build_saturn.py`, `/MAP`, from 2026-11-19); older
   builds name kit and system functions by offset only.
 
+## Every thread, split by part: what a translated-code transform could reach
+
+For a kit whose game runs many threads of its own (the Xbox 360 kit's guest threads), the sampler takes every thread a kit
+registers (`perf_thread(PERF_ANY)`, up to 32 slots) with that thread's own call stack by original address
+(`perf_thread_stack`). On 64-bit builds a thread inside a system DLL is unwound by the tables to its caller in the exe
+(`base/perf_where.c`). The Xbox 360 kit also counts each thread's calls through its lookup (`tc_call`) while the sampler
+samples (`g_perf_live`) and writes them at exit (`perf: calls host thread ...`). Off (no `--perf-sample`) the cost is one
+test of a global per guest call.
+
+```
+py -3.12 port/tools/perf.py threads --a BUILD_DIR --exe xbox_run.exe --run RUN_DIR/TAG --out OUT_DIR
+    [--stretch gameplay:V0:V1 --stretch menu:V0:V1] [--verdicts translator_verdicts.json]
+```
+
+`RUN_DIR/TAG` is a run made with `--perf-sample US --perf-samples TAG.samples.bin --play-frames TAG.frames.csv --log TAG.log`.
+Per stretch of vertical blanks it gives, per thread and in all, ms per shown frame in: translated game code, call
+dispatch, kernel and system-library calls, graphics (command translation, draw submission and the driver under it),
+present / waiting / idle (the thread blocked), other translated-code runtime, C runtime and libraries, other Core and
+kit code, and time Windows did not run a ready thread. Then the guest functions by self and inclusive time, how many
+functions hold 80% of translated time and how many of those have a PASS verdict, and calls through the lookup per tick.
+The parts come from where each function's source lives (`perf_map.KIT_KINDS`), so nothing is named for a game.
+Limits: time spent in the generated code's own call glue (building the argument block before `tc_call`) counts as
+translated code; library time (memcpy) is not given to its caller; a stack deeper than 48 calls keeps its innermost 48,
+so the outermost functions' inclusive time is a floor.
+
 ## Checking the tool itself
 
 - `--plant US` puts a planted slow function (`perf_planted_slow_function`, US microseconds a tick) into build A's
-  runs. The report must show it at the top with about that cost. `tests/test_perf_report.py` does the same on made-up
+  runs. The report must show it at the top with about that cost.
   `--plant-sys US` plants the same time inside system calls (`perf_planted_system_call`): the report must show it
   under that name or as kernel time with no caller, never under another function. On Spawn the first plant was a spin
   on the clock read and three reports in a row gave it to the game's wait stub; that is how the kernel limit above

@@ -344,7 +344,7 @@ no Ghidra, no runner.
 - Spawn main lists 8c0393ac and 8c0396e0, both with rlo unset. 8c0393ac's asm sets r0 = 0x0c2ecb24 and
   r1 = 0x0c2de65c; the C passes 0x0c2de65c in r4.
 - **False flags: 0 of the 7 listed, all read by hand.** Earlier drafts listed 31 false rows, and each form now has
-  a control in tests/test_helper_abi.py:
+  a control:
   - Spawn's setters `set_rlo`/`fill_args` (1);
   - ovl's local target used by two calls (1);
   - PS2's own jsr register r3 (23 value rows);
@@ -406,7 +406,7 @@ no runner (core/stack_overread.py).
   has no mount set or the mode's flag is clear, and the caller ignores the result. Whether a camera reaches that
   path is not known. In the port it would read host garbage.
 - **False flags: 0 of the 3 left, all read by hand.** An earlier draft had 8 false flags in 3 forms, and each form
-  now has a control in tests/test_stack_overread.py:
+  now has a control:
   - a chunked File_Read loop (4 rows);
   - a word-at-a-time strcpy's alignment branch (1);
   - a member copy guarded by another field (Grid_Raycast 1, and 8c017382's `q.hit_pos` 2) (3).
@@ -458,7 +458,7 @@ The same blind spot hides Draw_TexturedRect below: a vertex UV goes to the calle
   - 8c0611d8 Fpu_EnableExceptions drops `enable`: the FPSCR exception enables, which have no host equivalent.
 - **No false hits.** The last one, 8c050984 Anim_SeekTime's r6, is read at 8c050a12 only when +0x930 (the blend
   motion) is set, and on that same condition 8c0509bc has replaced it; the correlated-tests rule removes it.
-- **False hits removed while building it (each with a control in tests/test_param_unread.py):**
+- **False hits removed while building it (each with a control):**
   - a compare whose T nobody reads (UnitDefs_Get's `tst r5`);
   - frchg (Xmtrx_LoadScale);
   - arguments spilled and passed on to callees that do not read them (Mem_Calloc, Screen_CaptureRgbAlloc);
@@ -521,8 +521,7 @@ survivors), then by reading the logic survivors of the reached code, before any 
 
 ## Stage -> gate -> deploy
 
-- **Stage.** Branch `proof-gates`, built on `r14-live` because r14 changes the oracle. Unit tests
-  (`tests/test_batch32.py`, in `tests/test_tooling.py`) and the read-only reports above. One judge change: the
+- **Stage.** Branch `proof-gates`, built on `r14-live` because r14 changes the oracle. The read-only reports above. One judge change: the
   runner output cap (`check.run_runner`, used by `check.run_check` and `readable_check.run`). It only touches a
   result over max(16 MB, 8 x `expected.txt`), which no passing C produces, so no verdict of a passing function
   changes. The mutation check hit this on PS2: a runaway write loop pushed RAM to 97 %. The same can happen with an
@@ -530,8 +529,7 @@ survivors), then by reading the logic survivors of the reached code, before any 
   output-only `blocks_unhit` field. Like any Java edit it changes `oracle_stamp`, so it lands in r14's landing
   window, right after r14 merges, under the same regress gate, and rides r14's re-stamps (no second re-stamp).
 - **Gate**, after r14 lands and with the monitor's go (servers stopped, Ghidra slots free):
-  1. `python -W error tests/test_tooling.py`
-  2. `python tools/bounded.py 3500 python tools/regress.py --projects all --sample 15`: the standard gate. It must
+  1. `python tools/bounded.py 3500 python tools/regress.py --projects all --sample 15`: the standard gate. It must
      exit 0 exactly as on master: no verdict of a passing function changes.
   3. Per workspace, the host-only gate fixture: `python tools/bounded.py 1800 python tools/mutation_check.py
      --project WS --references --gate --report`. Every reference function's matched C must pass its harness

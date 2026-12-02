@@ -87,7 +87,7 @@ public class TcFpu {
     }
 
     List<Op> at(Address pca) {
-        List<Op> out = ops.get(pca.getOffset());
+        List<Op> out = TcMemo.smallOn() ? TcKeep.fpuGet(this, pca) : ops.get(pca.getOffset());
         if (out != null) return out;
         out = new ArrayList<>();
         for (Instruction in : steps.stepInstructions(pca)) {
@@ -142,7 +142,8 @@ public class TcFpu {
             }
             out.add(op);
         }
-        ops.put(pca.getOffset(), out);
+        if (TcMemo.smallOn()) TcKeep.fpuPut(this, pca, out);
+        else ops.put(pca.getOffset(), out);
         return out;
     }
 
@@ -170,7 +171,7 @@ public class TcFpu {
     }
 
     static long bits(EmulatorHelper emu, String r) {
-        long v = emu.readRegister(r).longValue();
+        long v = (TcMemo.smallOn() ? TcKeep.read(emu, r) : emu.readRegister(r)).longValue();
         return wide(r) ? v : v & 0xffffffffL;
     }
 
@@ -203,7 +204,7 @@ public class TcFpu {
             st.pr = emu.readRegister("FPSCR_PR").longValue() != 0;
             long dn = emu.readRegister("FPSCR_DN").longValue();
             long want = facts.fpscrEntry;
-            boolean modal = list.stream().anyMatch(o -> !o.kind.equals("ftrc")); // ftrc ignores RM and DN
+            boolean modal = TcKeep.flag(this, pca, list, false, () -> list.stream().anyMatch(o -> !o.kind.equals("ftrc")));
             if (modal && (st.rm != (want & 3) || dn != ((want >> 18) & 1) || st.rm > 1)) { // RM 2, 3: reserved
                 reject[0] = "FPSCR mode RM=" + st.rm + " DN=" + dn + " at " + list.get(0).text
                     + " differs from the entry mode " + TcBase.hex(want) + " (the C runs every vector in the entry mode)";
@@ -211,7 +212,8 @@ public class TcFpu {
             }
             st.snap = new HashMap<>();
         }
-        if (st.snap == null && list.stream().anyMatch(o -> ONCE.contains(o.kind))) st.snap = new HashMap<>(); // fmac..
+        if (st.snap == null && TcKeep.flag(this, pca, list, true, () -> list.stream().anyMatch(o -> ONCE.contains(o.kind))))
+            st.snap = new HashMap<>(); // fmac..; modal above: ftrc ignores RM and DN (TcKeep: the old expressions, kept)
         for (Op op : list) {
             for (String r : eff(op.src, op, st.pr)) {
                 long b = bits(emu, r);
@@ -254,8 +256,8 @@ public class TcFpu {
     // flush denormal results. Returns a reason to reject the vector, or null.
     String after(EmulatorHelper emu, Address pca, State st) {
         if (st == null) return null;
-        Set<String> dst = new LinkedHashSet<>();
-        for (Op op : st.ops) dst.addAll(eff(op.dst, op, st.pr));
+        Set<String> dst = TcKeep.dst(this, pca, st.ops, st.pr, () -> {  // off: the old set, made here
+            Set<String> d = new LinkedHashSet<>(); for (Op op : st.ops) d.addAll(eff(op.dst, op, st.pr)); return d; });
         for (Map.Entry<String, Long> e : st.zeroed.entrySet()) {
             if (dst.contains(e.getKey())) continue;
             long now = bits(emu, e.getKey());

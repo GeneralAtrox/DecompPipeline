@@ -92,6 +92,8 @@ void port_exit(const char *why, int code)
     work_count_report();
     game_log_end(end_words(why, code), code, code != 0);
     sat_profile_report();
+    sat_prof_calls_report();
+    sat_wait_report(); /* the nativiser's wait_loops: nothing when off */
     sat_scsp_sync(); /* the last frame of sound on the sound thread, into the WAV */
 #ifdef SAT_SOUND_CPU
     m68k_report();
@@ -194,7 +196,13 @@ static int kit_option(const char *a, const char *v, KitRun *r)
     else if (!strcmp(a, "--cd-fast-loads")) sat_cd_fast_loads = strcmp(v, "off") != 0;
     else if (!strcmp(a, "--part-choice")) sat_part_option(v);
     else if (!strcmp(a, "--skip-logos")) sat_logos_option(v);
+    else if (!strcmp(a, "--interp-range")) sat_interp_range_option(v);
+    else if (!strcmp(a, "--ovl-interp")) sat_ovl_interp_option(v); /* overlay rows left out: the build without them (sat_call.c) */
+    else if (!strcmp(a, "--time-trace")) sat_time_trace_option(v);
     else if (!strcmp(a, "--fallback")) sat_fallback_option(v); /* the SH-2 interpreter for untranslated code (sat_interp.c) */
+    else if (!strcmp(a, "--prof-calls")) sat_prof_calls_option(v); /* calls by caller and target, for nativiser.py report (sat_prof.c) */
+    else if (!strcmp(a, "--wait-loops")) sat_wait_option(v); /* the wait_loops transform: skip (default) or off (sat_wait.c) */
+    else if (!strcmp(a, "--time-model")) sat_time_model_option(v); /* interp (default) or calls (sat.h, the time model) */
     else if (!strcmp(a, "--fight-choice")) sat_fight_choice_option(v);
     else if (!strcmp(a, "--online-menu")) sat_online_menu_option(v);
     else if (!strcmp(a, "--clipboard-test")) host_text_test(v);

@@ -54,7 +54,7 @@
   "mutation_kill_pct": 85.0,
   "divergent_scenarios": 0,
   "readable_in_game_pct": 100.0,
-  "runtime": {"make_p99_ms": 6.67, "late_per_1000": 1, "machine": "target_laptop", "width": 2560, "height": 1600, "min_frames": 600,
+  "runtime": {"make_p99_ms": 16.67, "late_per_1000": 1, "aim_make_p99_ms": 6.67, "aim_late_per_1000": 1, "machine": "target_laptop", "width": 2560, "height": 1600, "min_frames": 600,
               "layer_done": ["Replaced", "Switched", "Native"],
               "aspect_shapes": ["4:3", "16:10", "16:9", "21:9", "32:9", "narrower"]}
  },
