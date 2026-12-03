@@ -108,6 +108,10 @@ typedef struct HostPad {
     u8 l, r;   /* triggers, 0..255 */
     s8 x, y;   /* stick, -128..127; y is negative up */
 } HostPad;
+#ifdef PORT_DREAMCAST_FRONTEND
+void host_frontend_pad(HostPad *pad); /* pre-game UI, through the host devices, without recording a tick */
+#endif
+
 u32 host_pads_read(HostPad pad[HOST_PADS]); /* samples the host now, once per game input poll; bit p of the result:
                                                player p + 1 has a controller (player 1 always), up to port_pads_max */
 /* After host_pads_read: player's right stick, -128..127 each way (y negative up), 0 at rest; recorded per player, so a

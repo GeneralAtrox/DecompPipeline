@@ -37,6 +37,9 @@
 #include <string.h>
 #include <windows.h>
 #include "port.h"
+#ifdef PORT_DREAMCAST_FRONTEND
+#include "../dreamcast/frontend/port_host.h"
+#endif
 #include "platform.h"
 #include "gfx/gfx.h"
 #include "host.h"
@@ -272,6 +275,9 @@ int port_main(int argc, char **argv)
     diag_install();
     int boot = load_boot(image, dump);
     if (boot) return boot;
+#ifdef PORT_DREAMCAST_FRONTEND
+    if (dc_menu_requested(argc, argv)) dc_menu_before_game();
+#endif
     DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &g_game_thread, 0, FALSE,
                     DUPLICATE_SAME_ACCESS);
     if (g_seconds) CreateThread(NULL, 0, watchdog, NULL, 0, NULL);

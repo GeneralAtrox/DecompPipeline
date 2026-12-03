@@ -267,6 +267,42 @@ static void events_read(void)
     if (!said && session_events_replayed()) said = 1, game_log_line("session: replay uses text/mouse events");
 }
 
+static u32 read_devices(PadState s[HOST_PADS])
+{
+    u32 connected = 0;
+    input_scan_devices(g_pads_max), console_pads_changed();
+    for (int i = 0; i < g_dev_n; i++) {
+        PadState one = read_device(&g_dev[i]);
+        if (!device_in_use(&g_dev[i], &one)) one = (PadState){0};
+        claim_player(&g_dev[i], &one);
+        if (g_dev[i].player == NO_PLAYER) continue;
+        if (one.b || abs(one.x) >= RS_ON || abs(one.y) >= RS_ON || one.l >= TRIGGER_USED || one.r >= TRIGGER_USED) pad_style_used(g_dev[i].id);
+        merge(&s[g_dev[i].player], &one);
+        connected |= 1u << g_dev[i].player;
+    }
+    return connected;
+}
+
+#ifdef PORT_DREAMCAST_FRONTEND
+/* Navigation before guest tick zero. These samples never enter the game's input recording. */
+void host_frontend_pad(HostPad *pad)
+{
+    PadState state[HOST_PADS] = {0};
+    *pad = (HostPad){0};
+    if (!input_live() || !input_sdl_ready() || input_kbm_menu_is_open() || !SDL_GetKeyboardFocus()) return;
+    read_devices(state);
+    pad->buttons = state[0].b;
+    pad->x = (s8)state[0].x;
+    pad->y = (s8)state[0].y;
+    const bool *key = SDL_GetKeyboardState(NULL);
+    if (key[SDL_SCANCODE_LEFT]) pad->buttons |= HOST_PAD_LEFT;
+    if (key[SDL_SCANCODE_RIGHT]) pad->buttons |= HOST_PAD_RIGHT;
+    if (key[SDL_SCANCODE_UP]) pad->buttons |= HOST_PAD_UP;
+    if (key[SDL_SCANCODE_DOWN]) pad->buttons |= HOST_PAD_DOWN;
+    if (key[SDL_SCANCODE_RETURN] && !(SDL_GetModState() & SDL_KMOD_ALT)) pad->buttons |= HOST_PAD_A;
+    if (key[SDL_SCANCODE_ESCAPE] || key[SDL_SCANCODE_BACKSPACE]) pad->buttons |= HOST_PAD_B;
+}
+#endif
 u32 host_pads_read(HostPad pad[HOST_PADS])
 {
     PadState s[HOST_PADS] = {0};
@@ -278,16 +314,7 @@ u32 host_pads_read(HostPad pad[HOST_PADS])
         pad_virtual_tick(); /* --virtual-pad: a test driver's SDL gamepad, pressed before the devices are read */
         s[0] = read_keyboard(SDL_GetKeyboardState(NULL), &kbm);
         if (kbm.any) pad_style_used(0u);
-        input_scan_devices(g_pads_max), console_pads_changed();
-        for (int i = 0; i < g_dev_n; i++) {
-            PadState one = read_device(&g_dev[i]);
-            if (!device_in_use(&g_dev[i], &one)) one = (PadState){0};
-            claim_player(&g_dev[i], &one);
-            if (g_dev[i].player == NO_PLAYER) continue;
-            if (one.b || abs(one.x) >= RS_ON || abs(one.y) >= RS_ON || one.l >= TRIGGER_USED || one.r >= TRIGGER_USED) pad_style_used(g_dev[i].id);
-            merge(&s[g_dev[i].player], &one);
-            connected |= 1u << g_dev[i].player;
-        }
+        connected |= read_devices(s);
         if (input_kbm_menu_is_open()) { /* the game runs on under an open menu (host_modal.cpp), but the controller and keys
                                           drive the menu (the slim bar's Guide, A, B, stick): the game reads none of them */
             memset(s, 0, sizeof s);

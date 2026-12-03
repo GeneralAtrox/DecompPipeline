@@ -215,6 +215,15 @@ add_custom_command(OUTPUT ${PORT_SHADER_HEADERS}
 
 add_executable(port ${PORT_HOST} ${PORT_RUNTIME} ${PORT_TX_RUNTIME} ${PORT_SDK_SOURCES} ${PORT_GAME_SOURCES} ${PORT_GENERATED} "${PORT_GEN}/port_entry.c"
                ${PORT_SHADER_HEADERS})
+# Console-specific, opt-in frontend. Its local artwork lives in a separate DLL.
+option(PORT_DREAMCAST_FRONTEND "Build the Dreamcast startup and interactive system menu" OFF)
+if(PORT_DREAMCAST_FRONTEND)
+  add_subdirectory(dreamcast/frontend)
+  target_sources(port PRIVATE dreamcast/frontend/port_host.c)
+  target_compile_definitions(port PRIVATE PORT_DREAMCAST_FRONTEND=1)
+  target_link_libraries(port PRIVATE dreamcast_frontend)
+  set_target_properties(dreamcast_frontend PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+endif()
 target_include_directories(port BEFORE PRIVATE "${PORT_GEN}/include" "${PORT_READABLE_INCLUDE}" runtime runtime/tx pvr
                            sdk base "${PORT_RD_RT}" "${PORT_SHADERS}")
 # base/host_libm.h first in every host C++ file: the CRT's inline sinf etc. under host names, apart from the game's

@@ -1,6 +1,8 @@
 # The game contract
 
-Contract version: 2.19.0
+Contract version: 2.20.0
+
+2.20.0 adds the optional Dreamcast startup and system menu for interactive launches.
 
 2.19.0: game.json `media`, the clips a game's movies and streams play with (the Core media library, `base/media`, moved there from `runtime/media` behind `PgMediaKit`; `tools/media_table.py` writes them into the build's `port_media.c`, `--media-table on|off`): rate, volume, loop and skip from data, and a clip's `decoder` (`"core"`, the default, or `"game"`: the game plays the file with its own player and hands the kit its pictures, converted on the graphics card with the same bytes, `--movie-convert gpu|cpu|plant`); `port_movie_open(file)` (platform.h: `port_movie_native` with the movie's clip in the log); the Core video interface (`base/media/video.h`: `pg_video_play`, stop, skip, query and the events FINISHED, SKIPPED, FAILED, STOPPED to listeners); `port_movie_end(skipped)`, which a game's own movie player calls as its movie ends; and `port_movie_skip_pressed()`, the Core's skip rule (any button of any pad newly down) for a game's own skip check. (The side line that made these numbered them 2.17.0 to 2.19.0; master's 2.17.0 and 2.18.0 are other keys, so a game on that line states 2.19.0.) Added, nothing a game used changed (no `media` key: every file plays as before).
 
@@ -267,6 +269,7 @@ README.md "Launcher contract".
 |---|---|
 | `--disc IMAGE` | The disc image (`.cue` or `.gdi`) |
 | `--seconds N` | The watchdog: the run ends after N seconds with exit code 2 (0: none) |
+| `--dreamcast-menu` | Show the Dreamcast startup and interactive menu before handing Play to the loaded game. Requires a build with [the optional Dreamcast frontend](dreamcast/frontend/README.md) and a live interactive window. |
 | `--headless` | No window and no sound device: a check run |
 | `--no-window` | A play run that opens nothing: no window, no crash dialog, no real input, no sound device; the play run's settings, game log and real-clock pacing stay (a launcher proves its path with it) |
 | `--live-input on\|off` | Whether the real keyboard and gamepads are read; off by default for `--input`, `--replay`, `--lockstep*`, `--headless`, `--no-window`, `--fixed-clock` and `--fast-until` runs, whose windows also cannot take the focus |
@@ -328,6 +331,7 @@ check run as these are.
 
 | Id | Option | Default in a play run | In a check run | Menu (Display) | settings.txt |
 |---|---|---|---|---|---|
+| `dreamcast_menu` | `--dreamcast-menu` | off | off | none | none |
 | `interp` | `--present tick\|interp\|auto` | `auto` (the host adds it): on while the frame-rate cap, or no cap, is above the rate the game is rendering at now, which is measured, since it can change from screen to screen | off: the host adds nothing and the tools pass `--present tick` | none: it follows Frame-rate cap | none (a saved `present` is ignored) |
 | `aspect` | `--aspect fit\|4:3\|16:9\|21:9\|W:H` (a decimal ratio too; `--widescreen on\|off` is `fit` and `4:3`) | `fit` (the window's shape) for a game with game.json `widescreen`, else `4:3` | `4:3` unless given | Aspect: Fit window, 4:3, 16:9, 21:9 | `aspect` |
 | `texture_pack` | `--texture-pack NAME\|DIR\|on\|off` | on for a game with game.json `texture_pack` | off unless `--texture-pack on`, `NAME` or `DIR` | Texture pack | `texture-pack` |

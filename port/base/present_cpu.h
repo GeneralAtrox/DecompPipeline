@@ -14,6 +14,7 @@ extern "C" {
 /* gfx_option's, --present-thread, --present-check and --fps (the showing thread's rate); --present and --interp-frames
  * are taken with no effect. */
 int cpu_present_option(const char *arg, const char *value);
+int cpu_present_init_pipeline(void); /* prepare CPU-frame presentation on an already initialized device */
 int cpu_present_open(void);                                /* the window and the device (gfx_init); 0 on failure */
 void cpu_present(const u32 *xrgb, unsigned w, unsigned h); /* shows a frame (0x00RRGGBB) and pumps the window's events */
 void cpu_present_view(PortView *v);                        /* out size, frame size, shown frames a second */
