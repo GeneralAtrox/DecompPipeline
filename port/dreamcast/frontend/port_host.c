@@ -8,6 +8,7 @@
 #include "host.h"
 #include "native_game.h"
 #include "present_cpu.h"
+#include "present.h"
 #include "session.h"
 
 int dc_menu_requested(int argc, char **argv) {
@@ -51,11 +52,20 @@ static void poll_menu(DcMenuInput *input) {
         input->mouse_pressed = m.pressed;
     }
 }
-static void show_menu(const unsigned *xrgb) {
-    cpu_present(xrgb, 640, 480);
+static void wait_for_next_frame(void) {
     u64 elapsed = host_ticks(1000000) - frame_start;
     if (elapsed < 16683)
         pace_sleep_us(16683 - elapsed);
+}
+
+static void show_intro(const unsigned *xrgb) {
+    cpu_present(xrgb, 640, 480);
+    wait_for_next_frame();
+}
+
+static void show_menu(ID3D11Texture2D *frame) {
+    cpu_present_post_gpu(frame, 640, 480, 640, 480, 0, 640);
+    wait_for_next_frame();
 }
 
 static void menu_music(const void *wav, unsigned bytes) {
@@ -82,14 +92,14 @@ static void menu_music(const void *wav, unsigned bytes) {
 
 void dc_menu_before_game(void) {
     const char *audio = host_arg("--audio");
-    DcFrontendHost host = {poll_menu, show_menu, 1, audio && !strcmp(audio, "off") ? NULL : menu_music};
+    DcFrontendHost host = {poll_menu, show_intro, 1, audio && !strcmp(audio, "off") ? NULL : menu_music};
     char why[200] = "";
     if (!cpu_present_init_pipeline()) {
         port_log("Dreamcast menu: presenter unavailable; starting game\n");
         return;
     }
     pg_native_mouse_mode(PG_MOUSE_POINTER);
-    if (!dc_frontend_run(&host, why, sizeof why))
+    if (!dc_frontend_run_gpu(&host, g_gfx.dev, show_menu, why, sizeof why))
         port_log("Dreamcast menu: %s; starting game\n", why);
     pg_native_mouse_mode(PG_MOUSE_LAYOUT);
 }

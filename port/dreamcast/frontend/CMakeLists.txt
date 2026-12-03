@@ -20,9 +20,18 @@ foreach(folder MENU STARTUP)
   endforeach()
 endforeach()
 configure_file(resources.rc "${CMAKE_CURRENT_BINARY_DIR}/resources.rc" @ONLY)
-add_library(dreamcast_frontend SHARED frontend.cpp menu/renderer.cpp menu/submenus.cpp startup/splash.cpp
+find_program(PORT_FXC fxc REQUIRED)
+foreach(stage vs ps)
+  set(header "${CMAKE_CURRENT_BINARY_DIR}/menu_${stage}.h")
+  add_custom_command(OUTPUT "${header}"
+    COMMAND "${PORT_FXC}" /nologo /WX /O3 /T ${stage}_4_0 /E ${stage}_main /Vn menu_${stage} /Fh "${header}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/menu/menu.hlsl"
+    DEPENDS menu/menu.hlsl VERBATIM)
+  list(APPEND menu_shaders "${header}")
+endforeach()
+add_library(dreamcast_frontend SHARED frontend.cpp menu/canvas.cpp ${menu_shaders} menu/renderer.cpp menu/submenus.cpp startup/splash.cpp
             "${CMAKE_CURRENT_BINARY_DIR}/resources.rc")
 target_include_directories(dreamcast_frontend PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_features(dreamcast_frontend PRIVATE cxx_std_17)
 target_compile_definitions(dreamcast_frontend PRIVATE DC_FRONTEND_BUILD UNICODE _UNICODE NOMINMAX)
-target_link_libraries(dreamcast_frontend PRIVATE opengl32 gdi32 gdiplus cabinet)
+target_link_libraries(dreamcast_frontend PRIVATE d3d11 cabinet)

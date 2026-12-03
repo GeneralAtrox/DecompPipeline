@@ -1,6 +1,6 @@
 # Dreamcast startup and system menu
 
-A native Dreamcast port can show the orange startup animation, play its stereo jingle, and open the interactive 3D system menu in the game's window. Choose **Play** to start the loaded game. **File**, **Music**, and **Settings** open the recreated system screens. The menu's two virtual cards and settings last for the menu session. The Music screen represents an empty audio drive.
+A native Dreamcast port can show the orange startup animation, play its stereo jingle, and open the interactive 3D system menu in the game's window. The 3D menu draws on the port's Direct3D 11 device at the original 640×480 resolution. The shared presenter scales the finished texture to the game window. Choose **Play** to start the loaded game. **File**, **Music**, and **Settings** open the recreated system screens. The menu's two virtual cards and settings last for the menu session. The Music screen represents an empty audio drive.
 
 ## Build and run
 

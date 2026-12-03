@@ -22,6 +22,13 @@ typedef struct DcFrontendHost {
 } DcFrontendHost;
 /* 1: Play handed back to the port. 0: initialization failed; reason is filled. */
 DC_FRONTEND_API int dc_frontend_run(const DcFrontendHost *host, char *reason, unsigned capacity);
+/* The native port presents the menu texture directly on this same D3D11 device.
+   The existing CPU callback still presents the startup recording. */
+struct ID3D11Device;
+struct ID3D11Texture2D;
+typedef void (*DcPresentTexture)(struct ID3D11Texture2D *frame);
+DC_FRONTEND_API int dc_frontend_run_gpu(const DcFrontendHost *host, struct ID3D11Device *device,
+                                        DcPresentTexture present, char *reason, unsigned capacity);
 #ifdef __cplusplus
 }
 #endif
