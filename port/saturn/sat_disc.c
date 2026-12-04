@@ -4,8 +4,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include "sat_disc.h"
+#ifdef SATURN_STANDALONE
+#include <windows.h>
+#endif
 #include "work_count.h"
+#ifndef SATURN_STANDALONE
 #include "sat_sys.h"
+#endif
 
 enum { MAXFILES = 99, PREGAP = 150 };
 typedef struct {
@@ -23,17 +28,27 @@ static u32 frames(const char *mm_ss_ff)
     return (m * 60u + s) * 75u + f;
 }
 
+static FILE *open_track_file(const char *path, const char *mode)
+{
+#ifdef SATURN_STANDALONE
+    wchar_t name[1100];
+    if(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,path,-1,name,1100))
+        return _wfopen(name, mode[1]=='b' ? L"rb" : L"r");
+#endif
+    return fopen(path, mode);
+}
+
 int sat_disc_open(const char *cue)
 {
     char line[600], dir[520], path[1100];
     const char *slash;
     FILE *c;
-    u32 lba = 0, idx0 = 0;
+    u32 lba = 0;
     for (u32 i = 0; i < g_nparts; i++) fclose(g_part[i].f); /* opened again (setup's copy, play's code image): afresh */
     memset(g_part, 0, sizeof g_part), memset(g_track, 0, sizeof g_track);
     g_nparts = g_ntracks = g_end = 0;
     if (!cue || !*cue) return 1;
-    c = fopen(cue, "r");
+    c = open_track_file(cue, "r");
     if (!c) return 1;
     slash = strrchr(cue, '\\');
     if (!slash) slash = strrchr(cue, '/');
@@ -42,28 +57,27 @@ int sat_disc_open(const char *cue)
         char *q = strchr(line, '"');
         if (strstr(line, "FILE") && q) {
             char *e = strrchr(line, '"');
+            if (e<=q || g_nparts==MAXFILES) goto invalid;
             Part *p = &g_part[g_nparts];
             long long size;
             *e = 0;
-            snprintf(path, sizeof path, "%s%s", dir, q + 1);
-            p->f = fopen(path, "rb");
-            if (!p->f) {
-                fclose(c);
-                while (g_nparts) fclose(g_part[--g_nparts].f); /* a track file missing: no disc, not half of one */
-                return 1;
-            }
+            const char *name=q+1;
+            int absolute=name[0]==47 || name[0]==92 || (name[0] && name[1]==58);
+            if(snprintf(path,sizeof path,"%s%s",absolute?"":dir,name)>=(int)sizeof path) goto invalid;
+            p->f = open_track_file(path, "rb");
+            if (!p->f) goto invalid;
             _fseeki64(p->f, 0, SEEK_END);
             size = _ftelli64(p->f);
             p->lba = lba;
             p->nsect = (u32)(size / SAT_SECTOR);
             lba += p->nsect;
             g_nparts++;
-            idx0 = 0;
         } else if (strstr(line, "TRACK")) {
             unsigned n = 0;
             char mode[32] = "";
             sscanf(strstr(line, "TRACK") + 5, "%u %31s", &n, mode);
-            if (n >= 1 && n <= MAXFILES) {
+            if (!g_nparts || n!=g_ntracks+1 || n>MAXFILES) goto invalid;
+            {
                 g_ntracks = n;
                 g_track[n].ctrl = strcmp(mode, "AUDIO") == 0 ? 0x01 : 0x41;
             }
@@ -71,17 +85,31 @@ int sat_disc_open(const char *cue)
             unsigned n = 0;
             char t[32] = "";
             sscanf(strstr(line, "INDEX") + 5, "%u %31s", &n, t);
-            if (n == 0) idx0 = frames(t);
+            if (n == 0) g_track[g_ntracks].index0 = g_part[g_nparts - 1].lba + frames(t) + PREGAP;
             if (n == 1) g_track[g_ntracks].fad = g_part[g_nparts - 1].lba + frames(t) + PREGAP;
-            (void)idx0;
         }
     }
-    fclose(c);
     g_end = lba + PREGAP;
-    return g_nparts ? 0 : 1;
+    for(u32 i=1;i<=g_ntracks;++i)
+        if(g_track[i].fad<PREGAP || g_track[i].fad>=g_end ||
+           (i>1 && g_track[i].fad<=g_track[i-1].fad)) goto invalid;
+    if(!g_ntracks) goto invalid;
+    fclose(c);
+    return 0;
+invalid:
+    fclose(c);
+    while(g_nparts) fclose(g_part[--g_nparts].f);
+    g_ntracks=g_end=0;
+    return 1;
 }
 
 int sat_disc_present(void) { return g_nparts != 0; }
+int sat_disc_audio_only(void)
+{
+    if (!g_nparts || !g_ntracks) return 0;
+    for (u32 i=1;i<=g_ntracks;++i) if (g_track[i].ctrl!=0x01) return 0;
+    return 1;
+}
 u32 sat_disc_ntracks(void) { return g_ntracks; }
 const SatTrack *sat_disc_track(u32 tno) { return tno >= 1 && tno <= g_ntracks ? &g_track[tno] : NULL; }
 u32 sat_disc_leadout(void) { return g_end; }
@@ -89,16 +117,22 @@ u32 sat_disc_leadout(void) { return g_end; }
 static int disc_read(u32 fad, u8 *raw);
 int sat_disc_read(u32 fad, u8 *raw) /* the sampler sees disc time as the kit's (sat_sec) */
 {
+#ifdef SATURN_STANDALONE
+    return disc_read(fad,raw);
+#else
     int was = sat_sec, r;
     sat_sec = SAT_SEC_DISC;
     r = disc_read(fad, raw);
     sat_sec = was;
     return r;
+#endif
 }
 
 static int disc_read(u32 fad, u8 *raw)
 {
+#ifndef SATURN_STANDALONE
     work_add(WC_DISC_BYTES, SAT_SECTOR);
+#endif
     u32 lba;
     if (fad < PREGAP) return 0;
     lba = fad - PREGAP;

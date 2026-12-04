@@ -81,6 +81,18 @@ void sat_smpc_clock_start(int play_run)
     port_log("smpc: clock %s\n", on ? "from the host's local time" : "fixed at 1997-01-01 00:00:00");
 }
 
+#ifdef PORT_SATURN_FRONTEND
+/* Apply the console clock at the game handoff. A replay bypasses the menu and consumes its recorded epoch. */
+void sat_smpc_panel_clock(s64 epoch)
+{
+    if (session_note_replayed("*saturn-panel-clock",&epoch,sizeof epoch) || epoch>0) {
+        g_clock0=(time_t)epoch;
+        g_clock_on=1;
+        session_save_read("*saturn-panel-clock",&epoch,sizeof epoch,1);
+    }
+}
+#endif
+
 static u8 bcd(u32 v) { return (u8)((v / 10u % 10u) << 4 | v % 10u); }
 
 /* OREG0..30: SETTIME flag, the clock (BCD year, day of week and month, day, hours, minutes, seconds), cartridge code,

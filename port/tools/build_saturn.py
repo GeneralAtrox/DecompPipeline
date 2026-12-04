@@ -52,7 +52,7 @@ def sdl3(exe, triplet="x86-windows"):
     return root
 
 
-def run(gen, exe, check, jobs, asan=False, game_src=None, extra_src=(), o1=False, pgo=None):
+def run(gen, exe, check, jobs, asan=False, game_src=None, extra_src=(), o1=False, pgo=None, frontend=False):
     vc = game_config.vcvars32()
     if not vc:
         sys.exit("no 32-bit Visual Studio environment (set VCVARS32 or config.local.json vcvars)")
@@ -86,6 +86,13 @@ def run(gen, exe, check, jobs, asan=False, game_src=None, extra_src=(), o1=False
     rc, res = obj / "game_version.rc", obj / "game_version.res"  # the exe's name for Windows: the game's (exe_version.py)
     rc.write_text(exe_version.rc_text(exe_version.game_name(gen, "SAT_GAME_NAME") or "Saturn game", exe.name), encoding="utf-8")
     rcline = "" if check else subprocess.list2cmdline(["rc", "/nologo", "/fo", str(res), str(rc)]) + "\r\nif errorlevel 1 exit /b 1\r\n"
+    if frontend:
+        frontend_dir = KIT / "frontend"
+        kit += [str(frontend_dir / name) for name in ("canvas.c", "embedded.c", "pal.c", "pal_draw.c", "pal_hd.c", "sound.c")]
+        for part in ("startup", "menu"):
+            kit += sorted(str(p) for p in (frontend_dir / part).glob("*.c"))
+        cl += ["/I" + str(frontend_dir), "/I" + str(frontend_dir / "menu")]
+        cl.append("/DPORT_SATURN_FRONTEND=1")
     cl += CXX_FLAGS  # for the base's C++ files (the C files ignore them)
     if check:
         cl += ["/c"] + kit + cxx
@@ -117,5 +124,6 @@ if __name__ == "__main__":
     ap.add_argument("--asan", action="store_true", help="AddressSanitizer (also DP_ASAN=1)")
     ap.add_argument("--o1", action="store_true", help="the judge's /O1 alone, no whole-program optimisation: the answer key (also DP_SAT_O1=1)")
     ap.add_argument("--pgo", choices=("gen", "use"), help="profile-guided optimisation: gen links an instrumented exe, use links with its game.pgd")
+    ap.add_argument("--saturn-frontend", action="store_true", help="include the native Saturn startup and CD menu")
     a = ap.parse_args()
-    sys.exit(run(a.gen, a.exe, a.check, a.jobs, a.asan, a.game_src, a.extra_src or (), a.o1, a.pgo))
+    sys.exit(run(a.gen, a.exe, a.check, a.jobs, a.asan, a.game_src, a.extra_src or (), a.o1, a.pgo, a.saturn_frontend))

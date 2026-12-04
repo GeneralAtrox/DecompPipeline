@@ -3,10 +3,15 @@
 #ifndef SAT_DISC_H
 #define SAT_DISC_H
 
+#ifdef SATURN_STANDALONE
+#include "base.h"
+#else
 #include "sat.h"
+#endif
 
 typedef struct {
     u8 ctrl;  /* 0x41 data, 0x01 audio */
+    u32 index0; /* frame where an explicit pregap starts; zero when absent */
     u32 fad;  /* the track's first frame (INDEX 01) */
 } SatTrack;
 
@@ -21,6 +26,7 @@ enum { SAT_SECTOR = 2352, SAT_MAX_FILES = 254 };
 
 int sat_disc_open(const char *cue);           /* 0 on success; the disc stays closed (no disc) on failure */
 int sat_disc_present(void);
+int sat_disc_audio_only(void);
 u32 sat_disc_ntracks(void);
 const SatTrack *sat_disc_track(u32 tno);       /* 1-based, NULL out of range */
 u32 sat_disc_leadout(void);

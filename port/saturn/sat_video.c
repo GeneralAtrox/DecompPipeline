@@ -20,6 +20,9 @@
 #include "work_count.h"
 #include "present_cpu.h"
 #include "sat_screen.h"
+#ifdef PORT_SATURN_FRONTEND
+#include "frontend/startup.h"
+#endif
 #include "sat_cd.h"
 #include "sat_gpu.h"
 #include "host.h"
@@ -79,8 +82,18 @@ void sat_video_init(void)
     if (sat_v2p_wanted()) sat_gpu_warm();
     if (dev && !cpu_present_open())
         port_log("video: no window; the run goes on without a picture\n");
-    else if (dev)
+    else if (dev) {
+#ifdef PORT_SATURN_FRONTEND
+        if (host_window_hwnd()) {
+            if (sat_intro_enabled) sat_frontend_intro(sat_intro_sound);
+            if (sat_menu_enabled) sat_frontend_menu(NULL);
+        }
+#endif
         cpu_present_thread_start(!g_headless && !host_fixed_clock()); /* a play run's frames are shown by a thread of their own */
+    }
+#ifdef PORT_SATURN_FRONTEND
+    sat_smpc_panel_clock(sat_menu_epoch);
+#endif
 }
 
 /* Picture pacing, for judging stutter on the real clock: the wall time between presents (buckets, ms) and how many

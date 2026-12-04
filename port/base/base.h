@@ -108,7 +108,7 @@ typedef struct HostPad {
     u8 l, r;   /* triggers, 0..255 */
     s8 x, y;   /* stick, -128..127; y is negative up */
 } HostPad;
-#ifdef PORT_DREAMCAST_FRONTEND
+#if defined(PORT_DREAMCAST_FRONTEND) || defined(PORT_SATURN_FRONTEND)
 void host_frontend_pad(HostPad *pad); /* pre-game UI, through the host devices, without recording a tick */
 #endif
 

@@ -283,7 +283,7 @@ static u32 read_devices(PadState s[HOST_PADS])
     return connected;
 }
 
-#ifdef PORT_DREAMCAST_FRONTEND
+#if defined(PORT_DREAMCAST_FRONTEND) || defined(PORT_SATURN_FRONTEND)
 /* Navigation before guest tick zero. These samples never enter the game's input recording. */
 void host_frontend_pad(HostPad *pad)
 {

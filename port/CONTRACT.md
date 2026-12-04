@@ -1,6 +1,10 @@
 # The game contract
 
-Contract version: 2.20.0
+Contract version: 2.22.0
+
+2.22.0 adds the optional interactive Saturn CD control screen.
+
+2.21.0 adds optional native Saturn startup playback for interactive launches.
 
 2.20.0 adds the optional Dreamcast startup and system menu for interactive launches.
 
@@ -208,6 +212,8 @@ not apply). Paths and addresses are strings (`"0x06000000"`).
 | `part_choice` | Optional: a model part the player picks (`sat_part.c`, `--part-choice`): `{"title", "object", "pdata", "points", "polygons", "drop_points", "max_points", "original", "choices": [[value, label, edits], ...]}` (`tools/gen_saturn_heads.py` `part_choice_h`) |
 | `heads` | Optional, needs `part_choice`: new head types after the game's own, from part_choice's versions (the game's `sat_heads.c`, `--new-heads`; `tools/gen_saturn_heads.py` `heads_h`) |
 <!-- end generated: saturn-keys -->
+
+A [Saturn frontend build](saturn/frontend/README.md) accepts `--saturn-intro` for the procedural startup and `--saturn-menu` for the native CD controls. Both are self-contained.
 
 Options of the built program: `--frames N` (stop after N vertical blanks), `--fast` (no wait for the real clock: a test
 aid, never a launcher's), `--headless`, `--shot VB FILE`, `--shot-every N`, `--watch SECONDS`, `--disc CUE`, `--image FILE`,
