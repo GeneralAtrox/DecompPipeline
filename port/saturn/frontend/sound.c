@@ -13,7 +13,13 @@
 enum
 {
     PACKET_FRAMES = 512,
+#ifdef SATURN_STANDALONE
+    /* waveOut can return completed buffers in 50 ms batches. Keep enough
+       queued for that interval plus a scheduler tick on the refill thread. */
+    QUEUE_BYTES = 6 * PACKET_FRAMES * 4,
+#else
     QUEUE_BYTES = 3 * PACKET_FRAMES * 4,
+#endif
     FADE_FRAMES = 192
 };
 typedef struct
