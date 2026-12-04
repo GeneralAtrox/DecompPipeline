@@ -1,6 +1,6 @@
 # Dreamcast startup and system menu
 
-A native Dreamcast port can show the orange startup animation, play its stereo jingle, and open the interactive 3D system menu in the game's window. The 3D menu draws on the port's Direct3D 11 device at the original 640×480 resolution. The shared presenter scales the finished texture to the game window. Choose **Play** to start the loaded game. **File**, **Music**, and **Settings** open the recreated system screens. The menu's two virtual cards and settings last for the menu session. The Music screen represents an empty audio drive.
+A native Dreamcast port can show the orange startup animation, play its stereo jingle, and open the interactive 3D system menu in the game's window. The 3D menu draws on the port's Direct3D 11 device at the original 640Ã—480 resolution. The shared presenter scales the finished texture to the game window. Choose **Play** to start the loaded game. **File**, **Music**, and **Settings** open the recreated system screens. The menu's two virtual cards and settings last for the menu session. The Music screen represents an empty audio drive.
 
 ## Build and run
 
@@ -8,7 +8,7 @@ Use the normal Windows x86 port build with the prepared assets in a local folder
 
 ```text
 local-assets/
-  menu/     menu-art.bin, menu-surface.bin, cloud-motion.bin, submenu-art.bin
+  menu/     menu-art.bin, menu-surface.bin, cloud-motion.bin, submenu-art.bin, menu-*.wav
   startup/  startup.wav
 ```
 
@@ -25,7 +25,7 @@ The startup renderer draws vector outlines and moves each letter and the dot usi
 
 ## Controls
 
-Hover over an icon, label or submenu option to move the selection and start its focus animation. Left-click the target to activate it. Right-click goes back. A controller uses the D-pad or left stick to move, A to select and B to return. A keyboard uses the arrow keys, Enter and Backspace. Confirm or Back also skips the intro. The jingle uses the port's volume and mute controls.
+Hover over an icon, label or submenu option to move the selection and start its focus animation. Left-click the target to activate it. Right-click goes back. A controller uses the D-pad or left stick to move, A to select and B to return. A keyboard uses the arrow keys, Enter and Backspace. Confirm or Back also skips the intro. The jingle and menu sounds use the port's volume and mute controls.
 
 ## Asset preparation
 
@@ -37,6 +37,7 @@ The capture scripts target the 1.01d BIOS with SHA-1 `8951d1bb219ab2ff8583033d21
 | menu-surface.bin | Run extract_surface.py with a menu draw capture, its render generation, the output path, a second clock capture and its displayed timestamp. Include vertices and texture bytes in both captures. |
 | cloud-motion.bin | Run capture_cloud_motion.lua on the no-disc menu, then pass its cloud-strips.bin and the output path to extract_cloud_motion.py. |
 | submenu-art.bin | Run extract_submenus.py with the BIOS, submenu draw-capture directory, output path and six locale prefixes in Japanese, English, German, French, Spanish, Italian order. The exporter names the individual screens it reads. |
+| menu-*.wav | Run `extract_menu_audio.py OUT --move MOVE.sqlite --open OPEN.sqlite --back BACK.sqlite --empty EMPTY.sqlite`. Record one action per file with the AICA mixer and sample frames enabled, leaving silence on both sides. At Home, move focus, open File, return from File, and choose Play with an empty drive, respectively. Place the exported WAVs beside menu-art.bin and reconfigure the build to embed them. Older artwork-only folders still build with silent menu controls. |
 | startup.wav | Run extract_boot.py with a synchronized startup scanout and stereo mixer SQLite capture and the startup output directory. Capture scanout dimensions and AICA mixer samples from before the first picture through the video reset. |
 
 To regenerate the included startup outlines and motion, run `python capture/measure_logo.py boot-mixer.sqlite startup/boot_measurements.inc` from this folder. Use a complete 1.01d boot capture with RGB565 framebuffer bytes enabled. This offline step uses NumPy and OpenCV.

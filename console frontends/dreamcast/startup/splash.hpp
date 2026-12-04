@@ -23,5 +23,5 @@ class Startup {
     bool draw(unsigned elapsedMs);
     const unsigned* frame() const { return pixels.data(); }
 };
-const void* startupWave(unsigned& bytes);
+const void* frontendWave(const wchar_t* name, unsigned& bytes);
 } // namespace dreamcast

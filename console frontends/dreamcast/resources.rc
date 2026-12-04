@@ -4,3 +4,4 @@ DC_MENU_SURFACE RCDATA "menu-surface.bin"
 DC_MENU_CLOUD_MOTION RCDATA "cloud-motion.bin"
 DC_SUBMENUS RCDATA "submenu-art.bin"
 DREAMCAST_STARTUP WAVE "startup.wav"
+@menu_waves@

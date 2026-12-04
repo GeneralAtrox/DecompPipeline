@@ -31,10 +31,10 @@ bool Startup::draw(unsigned ms) {
     return ms < startupDurationMs();
 }
 
-const void* startupWave(unsigned& bytes) {
+const void* frontendWave(const wchar_t* name, unsigned& bytes) {
     HINSTANCE module = reinterpret_cast<HINSTANCE>(&__ImageBase);
-    auto res = FindResourceW(module,L"DREAMCAST_STARTUP",L"WAVE");
-    bytes = SizeofResource(module,res);
+    auto res = FindResourceW(module,name,L"WAVE");
+    bytes = res ? SizeofResource(module,res) : 0;
     return res ? LockResource(LoadResource(module,res)) : nullptr;
 }
 } // namespace dreamcast

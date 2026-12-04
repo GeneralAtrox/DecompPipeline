@@ -18,7 +18,7 @@ typedef struct DcFrontendHost {
     void (*poll)(DcMenuInput *input);
     void (*present)(const unsigned *xrgb); /* 640 by 480, top row first */
     int disc_ready;
-    void (*music)(const void *wav, unsigned bytes); /* optional; NULL data stops the intro sound */
+    void (*music)(const void *wav, unsigned bytes); /* optional; plays a stereo WAV, NULL stops frontend sounds */
 } DcFrontendHost;
 /* 1: Play handed back to the port. 0: initialization failed; reason is filled. */
 DC_FRONTEND_API int dc_frontend_run(const DcFrontendHost *host, char *reason, unsigned capacity);

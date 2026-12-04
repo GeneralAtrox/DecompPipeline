@@ -1,4 +1,5 @@
 /* Dreamcast-only adapter. The shared base owns the window, surface, input devices and game recording. */
+#include <stdlib.h>
 #include <string.h>
 #include <SDL3/SDL_audio.h>
 #include "audio_out.h"
@@ -68,23 +69,53 @@ static void show_menu(ID3D11Texture2D *frame) {
     wait_for_next_frame();
 }
 
+/* Short BIOS cues can overlap. Reuse idle outputs so moving the pointer does
+   not cut off the previous note. The host volume applies to every voice. */
+static AudioOut *voices[4];
+static unsigned rates[4];
+static unsigned next_voice;
+static void stop_menu_audio(void) {
+    for (unsigned i = 0; i < 4; ++i) {
+        audio_out_close(voices[i]);
+        voices[i] = NULL;
+    }
+    next_voice = 0;
+}
+
 static void menu_music(const void *wav, unsigned bytes) {
-    static AudioOut *out;
     SDL_AudioSpec spec;
     Uint8 *samples;
     Uint32 size;
-    if (out) {
-        audio_out_close(out);
-        out = NULL;
+    if (!wav) {
+        stop_menu_audio();
+        return;
     }
-    if (!wav || !SDL_LoadWAV_IO(SDL_IOFromConstMem(wav, bytes), true, &spec, &samples, &size))
+    if (!SDL_LoadWAV_IO(SDL_IOFromConstMem(wav, bytes), true, &spec, &samples, &size))
         return;
     if (spec.format == SDL_AUDIO_S16 && spec.channels == 2 && spec.freq > 0) {
-        out = audio_out_open((u32)spec.freq);
-        if (out) {
-            audio_out_put(out, samples, size);
-            audio_out_flush(out);
-            audio_out_start(out);
+        unsigned slot = next_voice;
+        for (unsigned i = 0; i < 4; ++i) {
+            unsigned candidate = (next_voice + i) % 4;
+            if (voices[candidate] && !audio_out_queued(voices[candidate])) {
+                slot = candidate;
+                break;
+            }
+            if (!voices[candidate] && voices[slot]) slot = candidate;
+        }
+        if (voices[slot] && rates[slot] != (unsigned)spec.freq) {
+            audio_out_close(voices[slot]);
+            voices[slot] = NULL;
+        }
+        if (!voices[slot]) {
+            rates[slot] = (unsigned)spec.freq;
+            voices[slot] = audio_out_open(rates[slot]);
+        }
+        if (voices[slot]) {
+            audio_out_clear(voices[slot]);
+            audio_out_put(voices[slot], samples, size);
+            audio_out_flush(voices[slot]);
+            audio_out_start(voices[slot]);
+            next_voice = (slot + 1) % 4;
         }
     }
     SDL_free(samples);
@@ -98,6 +129,8 @@ void dc_menu_before_game(void) {
         port_log("Dreamcast menu: presenter unavailable; starting game\n");
         return;
     }
+    static int registered;
+    if (!registered) registered = atexit(stop_menu_audio) == 0;
     pg_native_mouse_mode(PG_MOUSE_POINTER);
     if (!dc_frontend_run_gpu(&host, g_gfx.dev, show_menu, why, sizeof why))
         port_log("Dreamcast menu: %s; starting game\n", why);
