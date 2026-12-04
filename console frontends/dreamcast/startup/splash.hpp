@@ -1,19 +1,27 @@
 #pragma once
-#include <cstdint>
+#include <windows.h>
+#include <gdiplus.h>
 #include <vector>
 
 namespace dreamcast {
 class Startup {
-    std::vector<std::uint32_t> storage, pixels;
-    const std::uint32_t *times;
-    const std::uint16_t *maps, *rows, *tiles;
-    unsigned frames, duration, previous = ~0u;
-    void unpack(unsigned frame);
+    // Keep GDI+ alive until both drawing objects have been destroyed.
+    struct Session {
+        ULONG_PTR token{};
+        Session();
+        ~Session();
+    } session;
+    std::vector<unsigned> pixels;
+    Gdiplus::Bitmap surface;
+    Gdiplus::Graphics graphics;
+    unsigned previous = ~0u;
 
   public:
     Startup();
+    Startup(const Startup&) = delete;
+    Startup& operator=(const Startup&) = delete;
     bool draw(unsigned elapsedMs);
-    const unsigned *frame() const { return pixels.data(); }
+    const unsigned* frame() const { return pixels.data(); }
 };
-const void *startupWave(unsigned &bytes);
+const void* startupWave(unsigned& bytes);
 } // namespace dreamcast
