@@ -13,7 +13,7 @@ The Windows player opens with the PAL startup and an empty CD tray. The native r
 Open the [logo model](startup/authoring/SaturnLogo.blend) or [HUD model](menu/authoring/SaturnHUD.blend) to inspect the geometry. The logo uses the evaluated geometry of the NiseSegaSaturnU lettering. All 30 lettering objects are editable meshes. Open the HUD in Blender 5.3 or later. The [HUD generator](menu/authoring/render_hud_blender.py) also rebuilds it from the PAL firmware and renders the three runtime layers.
 
 ```powershell
-blender -b -P port/saturn/frontend/menu/authoring/render_hud_blender.py -- "C:/firmware/mpr-17933.bin" "build/saturn-art"
+blender -b -P "console frontends/saturn/menu/authoring/render_hud_blender.py" -- "C:/firmware/mpr-17933.bin" "build/saturn-art"
 ```
 
 The root holds the shared canvas, artwork loader and cue playback. The standalone Windows host is in `tools/`.
@@ -23,7 +23,7 @@ The root holds the shared canvas, artwork loader and cue playback. The standalon
 Use Visual Studio, the Windows SDK, CMake and a Python interpreter matching the architecture of your Beetle Saturn core. Supply a local copy of the European MPR-17933 firmware.
 
 ```powershell
-cmake -S port/saturn/frontend -B build/saturn-player -DSATURN_PAL_BIOS="C:/firmware/mpr-17933.bin" -DSATURN_PAL_CORE="C:/cores/mednafen_saturn_libretro.dll"
+cmake -S "console frontends/saturn" -B build/saturn-player -DSATURN_PAL_BIOS="C:/firmware/mpr-17933.bin" -DSATURN_PAL_CORE="C:/cores/mednafen_saturn_libretro.dll"
 cmake --build build/saturn-player --config Release
 ./build/saturn-player/Release/SaturnCDPlayer.exe
 ```

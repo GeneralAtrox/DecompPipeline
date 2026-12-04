@@ -213,7 +213,7 @@ not apply). Paths and addresses are strings (`"0x06000000"`).
 | `heads` | Optional, needs `part_choice`: new head types after the game's own, from part_choice's versions (the game's `sat_heads.c`, `--new-heads`; `tools/gen_saturn_heads.py` `heads_h`) |
 <!-- end generated: saturn-keys -->
 
-A [Saturn frontend build](saturn/frontend/README.md) accepts `--saturn-intro` for the procedural startup and `--saturn-menu` for the native CD controls. Both are self-contained.
+A [Saturn frontend build](../console%20frontends/saturn/README.md) accepts `--saturn-intro` for the procedural startup and `--saturn-menu` for the native CD controls. Both are self-contained.
 
 Options of the built program: `--frames N` (stop after N vertical blanks), `--fast` (no wait for the real clock: a test
 aid, never a launcher's), `--headless`, `--shot VB FILE`, `--shot-every N`, `--watch SECONDS`, `--disc CUE`, `--image FILE`,
@@ -275,7 +275,7 @@ README.md "Launcher contract".
 |---|---|
 | `--disc IMAGE` | The disc image (`.cue` or `.gdi`) |
 | `--seconds N` | The watchdog: the run ends after N seconds with exit code 2 (0: none) |
-| `--dreamcast-menu` | Show the Dreamcast startup and interactive menu before handing Play to the loaded game. Requires a build with [the optional Dreamcast frontend](dreamcast/frontend/README.md) and a live interactive window. |
+| `--dreamcast-menu` | Show the Dreamcast startup and interactive menu before handing Play to the loaded game. Requires a build with [the optional Dreamcast frontend](../console%20frontends/dreamcast/README.md) and a live interactive window. |
 | `--headless` | No window and no sound device: a check run |
 | `--no-window` | A play run that opens nothing: no window, no crash dialog, no real input, no sound device; the play run's settings, game log and real-clock pacing stay (a launcher proves its path with it) |
 | `--live-input on\|off` | Whether the real keyboard and gamepads are read; off by default for `--input`, `--replay`, `--lockstep*`, `--headless`, `--no-window`, `--fixed-clock` and `--fast-until` runs, whose windows also cannot take the focus |

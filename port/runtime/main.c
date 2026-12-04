@@ -38,7 +38,7 @@
 #include <windows.h>
 #include "port.h"
 #ifdef PORT_DREAMCAST_FRONTEND
-#include "../dreamcast/frontend/port_host.h"
+#include "port_host.h"
 #endif
 #include "platform.h"
 #include "gfx/gfx.h"

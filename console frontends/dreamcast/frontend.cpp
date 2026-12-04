@@ -1,5 +1,5 @@
 #include "frontend.h"
-#include "../../base/d3d_device.h"
+#include "d3d_device.h"
 #include "menu/canvas.hpp"
 #include "menu/renderer.hpp"
 #include "startup/splash.hpp"

@@ -218,8 +218,9 @@ add_executable(port ${PORT_HOST} ${PORT_RUNTIME} ${PORT_TX_RUNTIME} ${PORT_SDK_S
 # Console-specific, opt-in frontend. Its local artwork lives in a separate DLL.
 option(PORT_DREAMCAST_FRONTEND "Build the Dreamcast startup and interactive system menu" OFF)
 if(PORT_DREAMCAST_FRONTEND)
-  add_subdirectory(dreamcast/frontend)
-  target_sources(port PRIVATE dreamcast/frontend/port_host.c)
+  set(dc_frontend "${CMAKE_CURRENT_SOURCE_DIR}/../console frontends/dreamcast")
+  add_subdirectory("${dc_frontend}" dreamcast_frontend)
+  target_sources(port PRIVATE "${dc_frontend}/port_host.c")
   target_compile_definitions(port PRIVATE PORT_DREAMCAST_FRONTEND=1)
   target_link_libraries(port PRIVATE dreamcast_frontend)
   set_target_properties(dreamcast_frontend PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")

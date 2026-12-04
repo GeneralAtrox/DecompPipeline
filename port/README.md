@@ -3,7 +3,7 @@
 A game-free kit that turns a pipeline workspace's judged C (the translator's, and readable C where a function has it)
 into a native 32-bit x86 Windows program. It boots from the user's own disc image: it maps guest RAM at its Dreamcast
 addresses, loads the boot file, compiles that C at `/W4 /WX`, and runs the game's own start-up. SDK and engine functions
-with no C stay logging stubs until a platform-layer replacement takes over. Toy Commander's port is built from it. Dreamcast ports can include the [startup animation and interactive system menu](dreamcast/frontend/README.md). Saturn ports can include the [PAL startup and CD player HUD](saturn/frontend/README.md).
+with no C stay logging stubs until a platform-layer replacement takes over. Toy Commander's port is built from it. Dreamcast ports can include the [startup animation and interactive system menu](../console%20frontends/dreamcast/README.md). Saturn ports can include the [PAL startup and CD player HUD](../console%20frontends/saturn/README.md).
 
 The kit holds no game code. Each game keeps a `game.json`, its own sources and its notes in its own repository
 (next to the decomp workspace). `tools/merge_check.py` refuses a merge if a guest code address, a game name or a

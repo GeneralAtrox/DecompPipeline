@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.21)
 project(SaturnCDPlayer LANGUAGES C)
 add_executable(SaturnCDPlayer WIN32 tools/desktop.c tools/desktop_audio.c pal.c pal_draw.c pal_hd.c startup/pal_audio.c menu/pal_ship.c startup/pal_intro.c startup/startup.c canvas.c menu/flight.c
-    menu/lcd.c menu/labels.c menu/editors.c menu/menu.c menu/overlay.c menu/player.c menu/player_dsp.c menu/settings.c sound.c ../sat_disc.c ../sat_backup_store.c)
-target_include_directories(SaturnCDPlayer PRIVATE . menu .. ../../base)
+    menu/lcd.c menu/labels.c menu/editors.c menu/menu.c menu/overlay.c menu/player.c menu/player_dsp.c menu/settings.c sound.c ../../port/saturn/sat_disc.c ../../port/saturn/sat_backup_store.c)
+target_include_directories(SaturnCDPlayer PRIVATE . menu ../../port/saturn ../../port/base)
 target_compile_definitions(SaturnCDPlayer PRIVATE SATURN_STANDALONE PORT_SATURN_FRONTEND UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
 target_compile_options(SaturnCDPlayer PRIVATE /W4 /WX /utf-8 /Gy)
 set_property(TARGET SaturnCDPlayer PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")

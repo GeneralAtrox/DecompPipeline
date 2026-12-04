@@ -31,7 +31,7 @@ foreach(stage vs ps)
 endforeach()
 add_library(dreamcast_frontend SHARED frontend.cpp menu/canvas.cpp ${menu_shaders} menu/renderer.cpp menu/submenus.cpp startup/splash.cpp
             "${CMAKE_CURRENT_BINARY_DIR}/resources.rc")
-target_include_directories(dreamcast_frontend PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(dreamcast_frontend PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../port/base")
 target_compile_features(dreamcast_frontend PRIVATE cxx_std_17)
 target_compile_definitions(dreamcast_frontend PRIVATE DC_FRONTEND_BUILD UNICODE _UNICODE NOMINMAX)
 target_link_libraries(dreamcast_frontend PRIVATE d3d11 cabinet)

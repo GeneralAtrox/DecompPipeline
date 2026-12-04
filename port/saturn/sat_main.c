@@ -44,7 +44,9 @@
 #include "sat_cd.h"
 #include "sat_disc.h"
 #include "sat_part.h"
-#include "frontend/startup.h"
+#ifdef PORT_SATURN_FRONTEND
+#include "startup.h"
+#endif
 #include "sat_game.h"
 #include "sat_scsp.h"
 #include "sat_m68k.h"

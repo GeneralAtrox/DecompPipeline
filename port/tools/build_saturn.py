@@ -87,7 +87,7 @@ def run(gen, exe, check, jobs, asan=False, game_src=None, extra_src=(), o1=False
     rc.write_text(exe_version.rc_text(exe_version.game_name(gen, "SAT_GAME_NAME") or "Saturn game", exe.name), encoding="utf-8")
     rcline = "" if check else subprocess.list2cmdline(["rc", "/nologo", "/fo", str(res), str(rc)]) + "\r\nif errorlevel 1 exit /b 1\r\n"
     if frontend:
-        frontend_dir = KIT / "frontend"
+        frontend_dir = PIPELINE / "console frontends" / "saturn"
         kit += [str(frontend_dir / name) for name in ("canvas.c", "embedded.c", "pal.c", "pal_draw.c", "pal_hd.c", "sound.c")]
         for part in ("startup", "menu"):
             kit += sorted(str(p) for p in (frontend_dir / part).glob("*.c"))

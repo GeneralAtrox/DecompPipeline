@@ -8,6 +8,7 @@ C into a native port.
   No particular agent program is needed: without one, each fix is a job folder any agent or person can take.
 - **Targets:** Dreamcast SH-4, Saturn SH-2, GameCube PowerPC, Xbox 360 PowerPC (`targets/`).
 - **Port kit:** `port/` builds a game's C as a native program ([port/README.md](port/README.md)).
+- [Console frontends](console%20frontends/) contains the Dreamcast and Saturn startup animations and interactive menus.
 - **No game data here.** Each game is its own workspace folder.
 
 This repository is run by agents. Everything they need, and the full reference, is in **[AGENTS.md](AGENTS.md)**.

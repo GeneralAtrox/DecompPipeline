@@ -21,7 +21,7 @@
 #include "present_cpu.h"
 #include "sat_screen.h"
 #ifdef PORT_SATURN_FRONTEND
-#include "frontend/startup.h"
+#include "startup.h"
 #endif
 #include "sat_cd.h"
 #include "sat_gpu.h"
