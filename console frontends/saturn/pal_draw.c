@@ -223,19 +223,26 @@ int pal_editor_text(const char *text, int japanese, int x, int y, u32 color, int
     }
     return x-start;
 }
+static void caption_plate(u32 *pixels, int scale, int center, int y, int width)
+{
+    int half = (width + 4) / 2;
+    int left = scene_max(5, center - half) * scale;
+    int right = scene_min(325, center + half + 1) * scale;
+    for (int row = scene_max(0, y - 2) * scale; row < scene_min(SCENE_H, y + 19) * scale; ++row)
+        for (int col = left; col < right; ++col) {
+            u32 *dst = pixels + row * SCENE_W * scale + col;
+            *dst = half_rgb(*dst, 0xf8f8f8);
+        }
+}
+
 void pal_time_caption(u32 *hd, int language, int remaining, int y)
 {
-    int id=PAL_TIME_CAPTION+2*language+(remaining>=2);
-    int width=pal_sprites[id].width, half=(width+4)/2, scale=hd?MENU_HD_SCALE:1;
-    u32 *pixels=hd?hd:scene_draw_pixels();
-    for (int j=scene_max(0,y-2)*scale;j<scene_min(SCENE_H,y+19)*scale;++j)
-        for (int x=(165-half)*scale;x<(166+half)*scale;++x) {
-            u32 *dst=&pixels[j*SCENE_W*scale+x];
-            *dst=half_rgb(*dst,0xf8f8f8);
-        }
+    int id = PAL_TIME_CAPTION + 2 * language + (remaining >= 2);
+    int width = pal_sprites[id].width;
+    caption_plate(hd ? hd : scene_draw_pixels(), hd ? MENU_HD_SCALE : 1, 165, y, width);
     pal_lcd_sprite(hd,id,165-width/2,y);
 }
-int pal_text(const char *text, int center, int y, u32 color, int plate)
+int pal_text(u32 *hd, const char *text, int center, int y, u32 color, int plate)
 {
     if (!pal_boot_audio() || !*text)
         return 0;
@@ -247,14 +254,9 @@ int pal_text(const char *text, int center, int y, u32 color, int plate)
     }
     int x = center - width / 2;
     u32 *out = scene_draw_pixels();
-    if (plate) {
-        int half = (width + 4) / 2;
-        for (int row = scene_max(0, y - 2); row < scene_min(SCENE_H, y + 19); ++row)
-            for (int col = scene_max(5, center - half); col < scene_min(325, center + half + 1); ++col) {
-                u32 *d = out + row * SCENE_W + col;
-                *d = half_rgb(*d, 0xf8f8f8);
-            }
-    }
+    if (plate)
+        caption_plate(hd ? hd : out, hd ? MENU_HD_SCALE : 1, center, y, width);
+    /* The HD compositor smooths this same ink mask over the full-resolution plate. */
     for (; *text; ++text) {
         int c = (unsigned char)*text - 32;
         for (int row = scene_max(0, -y); row < scene_min(16, SCENE_H - y); ++row) {

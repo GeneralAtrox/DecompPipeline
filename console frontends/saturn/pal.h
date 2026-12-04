@@ -43,7 +43,7 @@ int pal_ship_load(const u8 *data, size_t size);
 void pal_ship(float time);
 void pal_ship_at(float time, u32 *out, int scale);
 void pal_space_hd(float angle, u32 *out);
-int pal_text(const char *text, int center, int y, u32 color, int plate);
+int pal_text(u32 *hd, const char *text, int center, int y, u32 color, int plate);
 unsigned pal_panel_frames(int show);
 const s16 *pal_panel_pcm(int sequence);
 void pal_shadow_row(u32 *hd, int spacing, int top, int middle);

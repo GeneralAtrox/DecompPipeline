@@ -36,7 +36,7 @@ static void cockpit(int field, int view, u32 *hd, int hd_cockpit)
         return;
     if (!sat_disc_present())
         {
-            if (!prefs.language) pal_text("Drive empty",165,63-top,0xffffe8,0);
+            if (!prefs.language) pal_text(hd,"Drive empty",165,63-top,0xffffe8,0);
             else scene_text(165, 71 - top, 13, 0x72ff9d, menu_label(39));
         }
     else if (cd.state != STOPPED && pal_has_editors()) {
@@ -239,9 +239,10 @@ static void buttons(int view, float time, int field, int hiding, u32 *hd, const 
         if (view == 19 && cd.remaining)
             label = cd.remaining == 1 ? 35 : cd.remaining == 2 ? 48 : 49;
         if (view==19 && pal_has_editors()) pal_time_caption(hd,prefs.language,cd.remaining,232+y);
-        else if (hd) scene_caption(165, 231 + y, 14, 0x15202f, menu_label(label));
-        else if (!pal_text(menu_label(label), 165, 232 + y, 0, 1))
-            scene_text(165, 231 + y, 14, 0x15202f, menu_label(label));
+        else if (!pal_text(hd, menu_label(label), 165, 232 + y, 0, 1)) {
+            if (hd) scene_caption(165, 231 + y, 14, 0x15202f, menu_label(label));
+            else scene_text(165, 231 + y, 14, 0x15202f, menu_label(label));
+        }
     }
     if (reset) return;
     char status[128] = "";
