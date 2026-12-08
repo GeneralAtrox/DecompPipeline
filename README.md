@@ -6,10 +6,15 @@ C into a native port.
 - **Translator first.** Each CPU's translator writes C for every function. A judge runs the original code in an
   emulator and the C on the same inputs, and gives one verdict: PASS or FAIL. Locked-down agents only fix what fails.
   No particular agent program is needed: without one, each fix is a job folder any agent or person can take.
-- **Targets:** Dreamcast SH-4, Saturn SH-2, GameCube PowerPC, Xbox 360 PowerPC (`targets/`).
+- **Targets:** Dreamcast SH-4, Saturn SH-2, GameCube PowerPC, Original Xbox x86, Xbox 360 PowerPC (`targets/`).
 - **Port kit:** `port/` builds a game's C as a native program ([port/README.md](port/README.md)).
-- [Console frontends](console%20frontends/) contains the Dreamcast and Saturn startup animations and interactive menus.
 - **No game data here.** Each game is its own workspace folder.
+
+### Extra tooling
+- **Game Monitor (`tools/GameMonitor/`):** local web UI for multi-machine and cloud Linux batch queues, S3 disc/result sync, cost guards, and idle auto-stop.
+- **AutoOnboard (`tools/AutoOnboard/`):** end-to-end disc-to-C onboarding (`autoonboard.py`), remote Linux/Windows worker setup (`machine_setup.py`), and coverage-only batch runs.
+- **Ghidra Query (`tools/ghidra_query.py`):** paged JSON queries (`info`, `funcs`, `callers`, `callees`, `xrefs`, `strings`, `decompile`) against a warm `TcServe` Ghidra server.
+- **Repo hygiene (`tools/wt_tidy.py`, `tools/sizes.py`):** trunk-first worktree checks and file-size tracking (full index: [docs/TOOLS.md](docs/TOOLS.md)).
 
 This repository is run by agents. Everything they need, and the full reference, is in **[AGENTS.md](AGENTS.md)**.
 A new game, from disc to port: [docs/NEW_GAME.md](docs/NEW_GAME.md). Progress at a glance: run `Dashboard.bat`
