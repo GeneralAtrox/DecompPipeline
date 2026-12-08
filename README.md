@@ -11,6 +11,7 @@ C into a native port.
 - **No game data here.** Each game is its own workspace folder.
 
 ### Extra tooling
+- **Console frontends (`console frontends/`):** standalone Dreamcast and Saturn BIOS/system menu frontends ([console frontends/README.md](console%20frontends/README.md)).
 - **Game Monitor (`tools/GameMonitor/`):** local web UI for multi-machine and cloud Linux batch queues, S3 disc/result sync, cost guards, and idle auto-stop.
 - **AutoOnboard (`tools/AutoOnboard/`):** end-to-end disc-to-C onboarding (`autoonboard.py`), remote Linux/Windows worker setup (`machine_setup.py`), and coverage-only batch runs.
 - **Ghidra Query (`tools/ghidra_query.py`):** paged JSON queries (`info`, `funcs`, `callers`, `callees`, `xrefs`, `strings`, `decompile`) against a warm `TcServe` Ghidra server.
