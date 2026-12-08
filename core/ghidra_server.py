@@ -83,7 +83,7 @@ def command(cfg, project, scripts):
     """The server's command line: headless Ghidra on the read-only project, TcServe as its only script."""
     exe = os.path.join(toolcfg.need(cfg, "ghidra_home"), "support",
                        "analyzeHeadless.bat" if os.name == "nt" else "analyzeHeadless")
-    cmd = [exe, str(project), paths.GHIDRA_NAME, "-process", paths.config()["binary_path"].name, "-noanalysis",
+    cmd = [exe, ghidra_env.safe_project_dir(project), paths.GHIDRA_NAME, "-process", paths.config()["binary_path"].name, "-noanalysis",
            "-readOnly", "-scriptPath", f"{scripts};{SERVE_DIR}", "-postScript", "TcServe.java"]
     if os.name == "nt":  # analyzeHeadless.bat splits an unquoted argument at ";": quote the script path
         cmd = subprocess.list2cmdline(cmd[:-3]) + f' "{cmd[-3]}" ' + subprocess.list2cmdline(cmd[-2:])

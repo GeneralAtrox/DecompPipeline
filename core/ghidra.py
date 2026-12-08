@@ -34,7 +34,7 @@ def whole_timeout(cfg):
 
 def _headless(cfg, args, log_name, on_line=None, stop_flag=None, project=None, timeout=None, clock=None):
     exe = os.path.join(toolcfg.need(cfg, "ghidra_home"), "support", "analyzeHeadless.bat" if os.name == "nt" else "analyzeHeadless")
-    cmd = setup_phases.command([exe, str(project or paths.GHIDRA_PROJECT), paths.GHIDRA_NAME] + args)  # ";" lists quoted
+    cmd = setup_phases.command([exe, ghidra_env.safe_project_dir(project or paths.GHIDRA_PROJECT), paths.GHIDRA_NAME] + args)  # ";" lists quoted
     # a machine-wide token, unless held (slot); on a served slot (no token) in the slot's prio, e.g. a staged prepare
     with ghidra_broker.ensure(cfg, ghidra_broker.current_prio(), log_name, stop_flag):
         rc, out, reason = paths.run_bounded(cmd, timeout or ghidra_server.kill_timeout(cfg), env=_env(cfg), on_line=on_line, stop_flag=stop_flag)
