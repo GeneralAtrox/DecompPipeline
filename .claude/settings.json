@@ -8,6 +8,11 @@
             "type": "command",
             "command": "py -3.12 \"$CLAUDE_PROJECT_DIR/tools/jobreg.py\" hook --mode warn 2>/dev/null || true",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "py -3.12 \"$CLAUDE_PROJECT_DIR/tools/wt_tidy.py\" hook 2>/dev/null || true",
+            "timeout": 5
           }
         ]
       }

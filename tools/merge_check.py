@@ -2,7 +2,7 @@
 
 The user (2026-11-25): "Shouldnt a fault be a assert instead of a test case, then its always guarded, not tested for?"
 These are the rules nothing else enforces, each a scan of the tracked files:
-  size    no file of the kinds read whole (.py .java .c .h .html .md) over 400 lines (tools/sizes.py)
+  size    no file of the kinds read whole (.py .java .c .h .html .md) over 800 lines (soft target 400; tools/sizes.py)
   game    the port kit (port/) holds no game material: a guest code address (P1 8c..., P0 0c...; the bases allowed),
           a game's name or entry, or a runtime file including game.h
   drift   no console kit does what the port base owns: a window, pad read, log, menu, audio device, presenter, clock
@@ -278,7 +278,7 @@ def refusals(counts, allow, base_allow):
         if n > allow.get(k, 0):
             c, p, w = k
             was = allow.get(k, 0)
-            bad.append(f"{c}: {p}" + (f" ({w})" if w else "") + (f": {n} lines, over the 400-line cap" if c == "size" else
+            bad.append(f"{c}: {p}" + (f" ({w})" if w else "") + (f": {n} lines, over the {sizes.CAP}-line cap" if c == "size" else
                        f": {n} hit(s)") + (f", {was} allowed" if was else ""))
     if base_allow is not None:
         for k, n in sorted(allow.items()):
@@ -320,6 +320,19 @@ def main(argv=None):
         print(f"{ALLOW}: {len(allow) - len(left)} line(s) dropped, {sum(allow.values()) - sum(left.values())} fewer")
     print(f"merge_check: {'REFUSED, ' + str(len(bad)) + ' finding(s)' if bad else 'pass'}; {len(counts)} known "
           f"hit(s) allowed by {ALLOW}; {time.time() - t0:.1f}s")
+    try:
+        soft = sizes.over_soft(sizes.tracked(root) or [])
+        if soft:
+            print(f"NOTE size: {len(soft)} file(s) between {sizes.SOFT_CAP} and {sizes.CAP} lines (soft target {sizes.SOFT_CAP}, advisory only)")
+    except Exception:
+        pass
+    try:
+        import wt_tidy
+        note = wt_tidy.summary(root)
+        if note:
+            print("NOTE", note)
+    except Exception:
+        pass
     return 1 if bad else 0
 
 

@@ -168,11 +168,16 @@ public class TcPrepare extends TcVectors {
             proto.unsupported = hwWhy;
         }
         callWide |= proto.fpuState;  // TcOracle: the 57-field call record (r0..r3, r8..r14, then the FPU)
-        DecompileResults dres = di.decompileFunction(fn, 60, monitor);
-        String cText = dres.decompileCompleted() ? dres.getDecompiledFunction().getC()
-            : "/* Ghidra's decompiler failed on this function (" + esc(String.valueOf(dres.getErrorMessage()).trim())
-                + "). There is no decompiler output: translate asm.txt directly. The signature comes from the\n"
-                + "   registers the code reads before writing them. */\n";
+        String cText = "1".equals(System.getenv("DP_SKIP_GHIDRA_C"))
+            ? "/* ghidra.c skipped (coverage mode: DP_SKIP_GHIDRA_C=1) */\n"
+            : null;
+        if (cText == null) {
+            DecompileResults dres = di.decompileFunction(fn, 60, monitor);
+            cText = dres.decompileCompleted() ? dres.getDecompiledFunction().getC()
+                : "/* Ghidra's decompiler failed on this function (" + esc(String.valueOf(dres.getErrorMessage()).trim())
+                    + "). There is no decompiler output: translate asm.txt directly. The signature comes from the\n"
+                    + "   registers the code reads before writing them. */\n";
+        }
         Files.write(packet.resolve("ghidra.c"), cText.getBytes("UTF-8"));
 
         // callees: registers that carry their parameters (compared at each call)

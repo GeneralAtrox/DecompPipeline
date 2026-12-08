@@ -50,3 +50,12 @@ Waste has been fixed several times in this pipeline and keeps coming back (see `
 - **A hook watches every Bash and PowerShell command** (`.claude/settings.json`) and tells you when a heavy job starts outside the registry. It warns for now; it may later refuse.
 - **New files in `tools/` and `core/` need a docstring with a line** `Nearest existing: <tool or module> - <why it doesn't fit>`. `tools/merge_check.py` refuses a merge without it. A new `docs/proofs/*/` script without that line gets a warning.
 - **`tools/scorecard.py` reports per day:** jobs run, reuses and refusals (with the hours saved), cross-checks, and heavy jobs started outside the registry.
+
+## Work straight on the main branch — no stray branches or worktrees
+
+This is a single-developer repo: do not create branches or worktrees for normal work.
+
+- **Commit straight to the active main branch** (`join4` / `master`). If something breaks, fix it forward or `git revert` it — do not leave feature branches behind.
+- **Only create a temporary worktree** (`.work/<short-name>`) when two agents are editing the same repository at the same time and would otherwise collide.
+- **Clean up immediately when done:** remove any temporary worktree (`git worktree remove`) and delete its local branch (`git branch -d`) as soon as its change lands.
+- **Cleanup & soft guardrail:** run `py -3.12 tools/wt_tidy.py` to list merged/stale worktrees (`--apply` safely removes only clean, already-merged ones). A warn-only hook (`.claude/settings.json`) reminds agents on branch/worktree creation without blocking work.

@@ -66,8 +66,8 @@ def serves(cfg, slot_index, staging):
     return bool(s["enabled"]) and slot_index > 0 and (not staging or bool(s["staged"]))
 
 
-from .ghidra_env import (CTX_CAP, DECODE_MEMO, JVM_OPTS, SERVE_HOLD, SERVE_PROTO, SMALL_MEMO, SOFT, STEP_MEMO,  # noqa: F401
-                         TAIL_MEMO, jvm_env)
+from .ghidra_env import (CTX_CAP, DECODE_MEMO, JVM_OPTS, SERVE_HOLD, SERVE_PROTO, SKIP_GHIDRA_C, SMALL_MEMO, SOFT,  # noqa: F401
+                         STEP_MEMO, TAIL_MEMO, jvm_env)
 
 
 def key_of(project, scripts, stamp, env=None):
@@ -76,7 +76,7 @@ def key_of(project, scripts, stamp, env=None):
     e = env or {}
     # a server keeps its JVM's switches
     return (str(project), str(scripts), files, stamp, e.get(CTX_CAP), e.get(STEP_MEMO), e.get(TAIL_MEMO),
-            e.get(SMALL_MEMO), e.get(SERVE_HOLD), e.get(SERVE_PROTO), e.get(SOFT), e.get(DECODE_MEMO))
+            e.get(SMALL_MEMO), e.get(SERVE_HOLD), e.get(SERVE_PROTO), e.get(SOFT), e.get(DECODE_MEMO), e.get(SKIP_GHIDRA_C))
 
 
 def command(cfg, project, scripts):

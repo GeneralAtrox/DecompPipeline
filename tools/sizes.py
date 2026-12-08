@@ -1,10 +1,11 @@
-"""sizes.py: the files over the 400-line cap (AGENTS.md "Layout"), and the ratchet that keeps it from drifting again.
+"""sizes.py: the files over the 800-line hard cap (soft target 400, AGENTS.md "Layout"), and the ratchet that keeps it from drifting.
 
 The cap counts the kinds an agent reads whole (.py .java .c .h .html .md); data and proof json are exempt, and so is
-vendored code (any path through a third_party/ folder, e.g. port/imgtool's stb headers: not ours to split). DP had 65
-such files over the cap when this landed (the four translators' translate.py the largest), so the cap is a ratchet:
-tools/merge_allow.txt lists each file over it ("size" lines) with its line count, and tools/merge_check.py refuses a
-merge when a file not in the list goes over the cap or a listed file grows. A split shrinks the list: merge_check.py --ratchet.
+vendored code (any path through a third_party/ folder, e.g. port/imgtool's stb headers: not ours to split). 400 lines
+is the soft target (advisory only so cohesive modules do not get artificially fractured); 800 lines is the hard cap.
+tools/merge_allow.txt lists each file over the hard cap ("size" lines) with its line count, and tools/merge_check.py
+refuses a merge when a file not in the list goes over the hard cap or a listed file grows. A split shrinks the list:
+merge_check.py --ratchet.
 
     python tools/sizes.py              the files of this DP checkout over the cap, and any ratchet breach
 decomp.py sizes runs this without --project; with --project it lists that project's own files with over_cap.
@@ -18,7 +19,8 @@ import subprocess
 import sys
 
 TOOL = pathlib.Path(__file__).resolve().parents[1]
-CAP = 400
+SOFT_CAP = 400
+CAP = 800
 EXTS = {".py", ".java", ".c", ".h", ".html", ".md"}
 BASELINE = TOOL / "tools" / "merge_allow.txt"  # its "size" lines (tools/merge_check.py)
 
@@ -31,6 +33,12 @@ def over_cap(files, cap=CAP):
     """[(line count, path)] of the files over the cap, largest first."""
     return sorted(((n, p) for p in files if pathlib.Path(p).suffix in EXTS and "third_party" not in pathlib.Path(p).parts
                    and (n := lines(p)) > cap), reverse=True)
+
+
+def over_soft(files, soft=SOFT_CAP, hard=CAP):
+    """[(line count, path)] of the files above the soft target (400) up to the hard cap (800), largest first."""
+    return sorted(((n, p) for p in files if pathlib.Path(p).suffix in EXTS and "third_party" not in pathlib.Path(p).parts
+                   and soft < (n := lines(p)) <= hard), reverse=True)
 
 
 def tracked(root=TOOL):
@@ -84,7 +92,10 @@ def main(argv=None):
     bad = breaches(over, base)
     for b in bad:
         print("RATCHET:", b)
-    print(f"{len(over)} file(s) over {CAP} lines, {sum(n - CAP for n in over.values())} lines beyond the cap")
+    print(f"{len(over)} file(s) over {CAP}-line hard cap, {sum(n - CAP for n in over.values())} lines beyond the cap")
+    soft = over_soft(tracked() or [])
+    if soft:
+        print(f"({len(soft)} file(s) between {SOFT_CAP} and {CAP} lines — soft target is {SOFT_CAP}, advisory only)")
     return 1 if bad else 0
 
 

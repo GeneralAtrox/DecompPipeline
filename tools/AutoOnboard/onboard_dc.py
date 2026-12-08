@@ -22,14 +22,16 @@ import onboard_stages as S
 # so they enter only that game's oracle stamps (target.json stamp_scopes) and judge stamp, once, while it has no
 # harness or kept verdict to restamp. config.json keeps them off: there they would move every game's stamps. A
 # workspace that already exists is left as it is.
-SWITCHES = ("ghidra_ctx_cap", "oracle_step_memo", "oracle_tail_memo", "oracle_small_memo", "oracle_decode_memo")
+SWITCHES = ("ghidra_ctx_cap", "oracle_step_memo", "oracle_tail_memo", "oracle_small_memo", "oracle_decode_memo",
+            "serve_keep_decompiler")
 
 
-def switches_on(ws):
-    """Sets SWITCHES true in ws/project.json (a key the project already holds is kept); returns the keys written."""
+def switches_on(ws, coverage=False):
+    """Sets SWITCHES true in ws/project.json (plus skip_ghidra_c on coverage runs; existing keys kept); returns keys written."""
     pj = ws / "project.json"
     cfg = json.loads(pj.read_text(encoding="utf-8"))
-    new = [k for k in SWITCHES if k not in cfg]
+    want = SWITCHES + (("skip_ghidra_c",) if coverage else ())
+    new = [k for k in want if k not in cfg]
     if new:
         cfg.update(dict.fromkeys(new, True))
         pj.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8", newline="\n")
@@ -156,7 +158,7 @@ class Extract(S.Built):
             if rc:
                 raise S.StageError(f"game_setup.py setup exited {rc}: {' | '.join(tail[-3:])}",
                                  ["a workspace from game_setup.py"], f"read {S.log_path(ctx, 'extract')}")
-            switches_on(ws)
+            switches_on(ws, coverage=bool(getattr(ctx, "coverage", False)))
         total = sum(s for _, _, s in files)
         if total > S.ASSET_LIMIT:
             raise S.StageError(f"the disc's files are {total / 2**30:.1f} GB, over the 5 GB output limit",

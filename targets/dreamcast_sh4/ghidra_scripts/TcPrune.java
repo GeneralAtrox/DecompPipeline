@@ -48,11 +48,23 @@ public class TcPrune extends GhidraScript {
         return currentProgram.getMemory().getShort(a) & 0xffff;
     }
 
+    int wordOrNeg(Address a) {
+        try {
+            return currentProgram.getMemory().getShort(a) & 0xffff;
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
     /** A word that folds into main RAM (P0..P2 mirrors): a pointer, as pool words are. */
-    boolean ramPointer(Address a) throws Exception {
-        if (!currentProgram.getMemory().contains(a.add(3))) return false;
-        long v = currentProgram.getMemory().getInt(a) & 0x1fffffffL;
-        return v >= 0x0c010000L && v < 0x0d000000L;
+    boolean ramPointer(Address a) {
+        try {
+            if (!currentProgram.getMemory().contains(a.add(3))) return false;
+            long v = currentProgram.getMemory().getInt(a) & 0x1fffffffL;
+            return v >= 0x0c010000L && v < 0x0d000000L;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /** {mova target: the mova} for every mova whose target lies past its own function's body (a literal pool). */
@@ -60,8 +72,8 @@ public class TcPrune extends GhidraScript {
         Map<Long, Address> out = new HashMap<>();
         FunctionManager fm = currentProgram.getFunctionManager();
         for (Instruction in : currentProgram.getListing().getInstructions(true)) {
-            int op = word(in.getAddress());
-            if (op >> 8 != 0xc7) continue;
+            int op = wordOrNeg(in.getAddress());
+            if (op < 0 || op >> 8 != 0xc7) continue;
             long t = ((in.getAddress().getOffset() & ~3L) + 4) + (op & 0xff) * 4L;
             Function own = fm.getFunctionContaining(in.getAddress());
             if (own != null && !own.getBody().contains(in.getAddress().getNewAddress(t))) out.put(t, in.getAddress());
@@ -79,7 +91,8 @@ public class TcPrune extends GhidraScript {
             // to read, and add(1) overflows there (Saturn Bomberman with H2HLIBUS at 06002f00)
             if (!from.isMemoryAddress() || !currentProgram.getMemory().contains(from)) continue;
             if (!currentProgram.getMemory().contains(from.add(1))) continue;
-            int op = word(from);
+            int op = wordOrNeg(from);
+            if (op < 0) continue;
             long t = op >> 12 == 0xd ? ((from.getOffset() & ~3L) + 4) + (op & 0xff) * 4L
                 : op >> 12 == 0x9 ? from.getOffset() + 4 + (op & 0xff) * 2L : -1;
             if (t == e.getOffset()) return "read by the PC-relative load at " + from;
@@ -121,9 +134,8 @@ public class TcPrune extends GhidraScript {
                 if (bad == null && pool == null) continue;
                 StringBuilder words = new StringBuilder();
                 for (int i = 0; i < 16; i++) {
-                    Address a = e.add(2L * i);
-                    words.append(currentProgram.getMemory().contains(a.add(1))
-                        ? String.format("%04x ", currentProgram.getMemory().getShort(a) & 0xffff) : "---- ");
+                    int w = wordOrNeg(e.add(2L * i));
+                    words.append(w >= 0 ? String.format("%04x ", w) : "---- ");
                 }
                 StringBuilder ins = new StringBuilder();
                 Address end = bad != null ? bad : f.getBody().getMaxAddress().add(1);

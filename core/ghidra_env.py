@@ -8,6 +8,7 @@ STEP_MEMO = "DP_ORACLE_STEP_MEMO"
 TAIL_MEMO = "DP_ORACLE_TAIL_MEMO"
 SMALL_MEMO = "DP_ORACLE_SMALL_MEMO"
 DECODE_MEMO = "DP_ORACLE_DECODE_MEMO"
+SKIP_GHIDRA_C = "DP_SKIP_GHIDRA_C"
 SERVE_HOLD, SERVE_PROTO = "DP_SERVE_HOLD", "DP_SERVE_PROTO"
 JVM_OPTS = "GHIDRA_HEADLESS_JAVA_OPTIONS"
 
@@ -41,7 +42,7 @@ def jvm_env(cfg, env):
     every G1 run; harnesses 58 of 58 equal); it changes no harness byte, so it is in no stamp."""
     on = {k: "1" for c, k in (("ghidra_ctx_cap", CTX_CAP), ("oracle_step_memo", STEP_MEMO),
                               ("oracle_tail_memo", TAIL_MEMO), ("oracle_small_memo", SMALL_MEMO),
-                              ("oracle_decode_memo", DECODE_MEMO),
+                              ("oracle_decode_memo", DECODE_MEMO), ("skip_ghidra_c", SKIP_GHIDRA_C),
                               ("serve_hold_prepare", SERVE_HOLD), ("serve_hold_proto", SERVE_PROTO),
                               ("serve_soft_timeout", SOFT)) if cfg.get(c)}
     if cfg.get("ghidra_jvm_options") and JVM_OPTS not in env:

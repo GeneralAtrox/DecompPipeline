@@ -77,6 +77,19 @@ public class TcServe extends GhidraScript {
         int n = 0;
         for (String line; (line = in.readLine()) != null; ) {
             if (line.equals("QUIT")) break;
+            if (line.startsWith("QUERY ")) {
+                String[] p = line.substring(6).split("\t", -1);
+                String id = p[0];
+                String[] qargs = Arrays.copyOfRange(p, 1, p.length);
+                println("TcServe: begin " + id);
+                try {
+                    println("TcQuery: " + id + " " + TcQuery.handle(currentProgram, monitor, qargs));
+                    println("TcServe: done " + id + " ok " + ((rt.totalMemory() - rt.freeMemory()) >> 20));
+                } catch (Throwable e) {
+                    println("TcServe: done " + id + " error " + String.valueOf(e).replace('\n', ' ').replace('\r', ' '));
+                }
+                continue;
+            }
             if (!line.startsWith("REQ ")) continue;
             String[] p = line.substring(4).split("\t", -1);
             String id = p[0];
@@ -105,7 +118,7 @@ public class TcServe extends GhidraScript {
                 println("TcServe: heap " + n + " " + ((rt.totalMemory() - rt.freeMemory()) >> 20));
             }
         }
-        println("TcServe: quit after " + n + proto.report());
+        println("TcServe: quit after " + n + proto.report() + TcQuery.drop());
     }
 
     /** TcPrepare with args. Without the sampler, the hold or TcProto: runScript. Else what runScript(name, args) does in

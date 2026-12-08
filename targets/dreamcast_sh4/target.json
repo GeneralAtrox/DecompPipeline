@@ -38,6 +38,9 @@
   },
   "shared_scripts": ["emu", "decode"],
   "stamp_scopes": [
+    {"scope": "skip_ghidra_c", "flags": ["skip_ghidra_c"],
+     "why": "DP_SKIP_GHIDRA_C=1 (project.json skip_ghidra_c, set on coverage runs by onboard_dc) skips the second di.decompileFunction call that only writes packet/ghidra.c. While off it changes no harness or packet byte; while on harness bytes are still unchanged and packet/ghidra.c holds a stub comment",
+     "scripts": {"TcPrepare.java": ["2373fe80ae463bc2b51b0946f29c015eacc1ebd2b171db74463d65d7fdbb7786", "8e2742179c04938eccabfcdddbce7413cb18463df1d1cf16d8ae23e8cab51288"]}},
     {"scope": "oracle_decode_memo", "flags": ["oracle_decode_memo"],
      "why": "TcDecode (core/ghidra_shared/decode, called from TcStrict.of) changes no harness byte while oracle_decode_memo is off: without DP_ORACLE_DECODE_MEMO=1 on() returns at once and each emulator keeps Ghidra's own disassembler, and the config key is what sets it (core/ghidra_server.jvm_env). With it on, every function by design: a code address's decoded block and p-code are kept with the bytes they came from and given back only while those bytes are unchanged, the same p-code runs and every emulator read and write is the old one; first, so the scopes below still name their changes' hashes",
      "scripts": {"TcDecode.java": [null, "4aef3f72301b1badf0d2b2ef3f25d2dc294944abfa309d58a30cd731862a876e"], "TcStrict.java": ["9ba8b9d313ac8b1d6b4f93043e9aa27053bd543d4eb93a7adf6bae9d546bad95", "fe8526c390168ae37a0c5500722f8d0eb182fdc33cd0c7ad92412a2b871f3bd2"]}},
