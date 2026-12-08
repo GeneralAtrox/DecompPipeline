@@ -48,3 +48,31 @@ def jvm_env(cfg, env):
     if cfg.get("ghidra_jvm_options") and JVM_OPTS not in env:
         on[JVM_OPTS] = str(cfg["ghidra_jvm_options"])
     return {**env, **on} if on else env
+
+
+def safe_project_dir(project):
+    """Path Ghidra's ProjectLocator accepts: if any path component holds a character Ghidra's NamingUtilities rejects
+    (e.g. apostrophe, commas, &, accented chars), return a deterministic symlink/junction in temp pointing to it."""
+    import hashlib
+    import os
+    import pathlib
+    import re
+    import subprocess
+    import tempfile
+    s = str(project)
+    tail = s[3:] if len(s) > 2 and s[1] == ":" else s
+    if not re.search(r"[^A-Za-z0-9 _.\-/\\]", tail):
+        return s
+    p = pathlib.Path(s).resolve()
+    p.mkdir(parents=True, exist_ok=True)
+    link = pathlib.Path(tempfile.gettempdir()) / ("dp-gproj-" + hashlib.sha1(str(p).encode("utf-8")).hexdigest()[:12])
+    if link.exists() or link.is_symlink():
+        return str(link)
+    try:
+        if os.name == "nt":
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(p)], capture_output=True, check=True)
+        else:
+            os.symlink(str(p), str(link))
+        return str(link)
+    except OSError:
+        return s
