@@ -134,6 +134,9 @@ def main():
     if a.cmd in DRIVERS:
         oplog.begin(f"decomp.py {a.cmd}", [paths.ROOT])
 
+    if a.cmd == "seed" and not cfg.get("seed_functions"):  # opted out (as at setup): TcSeed is not part of this project
+        print('seed: nothing to seed: project.json has no "seed_functions"; Ghidra was not run, the catalog is as it was')
+        sys.exit(0)
     if a.cmd in ("setup", "catalog", "seed"):
         before = {f["addr"] for f in (paths.read_json(paths.CATALOG) or {}).get("functions", [])}
         before_bodies = joined.read_bodies(paths.FUNCTION_BODIES.read_text(encoding="utf-8")
@@ -146,6 +149,8 @@ def main():
         after = {f["addr"] for f in cat["functions"]}
         print(f"catalog: {len(after)} functions ({len(after - before)} new, {len(before - after)} gone)"
               + (f"; FPSCR loads: {cat['fpscr_loads'][:12]}" if a.cmd == "setup" and cat.get("fpscr_loads") else ""))
+        if a.cmd == "seed" and after == before:
+            print("seed: nothing new to seed; the function list is as it was")
         requeue_joined(paths.ROOT, a.cmd, before, before_bodies)  # before retire: it reads the parents' matched C
         retire_removed(paths.ROOT, f"decomp.py {a.cmd}: no longer in the catalog")
     elif a.cmd == "serve":

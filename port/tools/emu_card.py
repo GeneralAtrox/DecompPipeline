@@ -9,7 +9,12 @@ made before sdk/vmu_flash.c wrote its root block as the BIOS does gets that bloc
 vmfs_fix_root does when the port loads one): Flycast's game finds no save on it otherwise.
 """
 import pathlib
+import re
 import shutil
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tools"))
+from disc_sheet import read_sheet_text  # noqa: E402
 
 IP_MAGIC = b"SEGA SEGAKATANA "
 PRODUCT = slice(0x40, 0x4a)
@@ -21,12 +26,12 @@ FLYCAST_BAD = ' /\\:*?|<>"'     # characters Flycast turns into '_' in the card'
 def first_hd_track(disc):
     """(file, sector size) of the high-density area's first track: a .gdi's track 3, or a .cue's third FILE."""
     disc = pathlib.Path(disc)
-    lines = disc.read_text(errors="replace").splitlines()
+    lines = read_sheet_text(disc).splitlines()
     if disc.suffix.lower() == ".gdi":
         for line in lines[1:]:
-            f = line.split()
-            if len(f) >= 5 and f[0] == "3":
-                return disc.parent / f[4].strip('"'), int(f[3])
+            m = re.match(r'\s*3\s+\d+\s+\d+\s+(\d+)\s+(?:"([^"]+)"|(\S+))', line)  # a quoted track name may hold spaces
+            if m:
+                return disc.parent / (m.group(2) or m.group(3)), int(m.group(1))
     else:
         files = [line.split('"')[1] for line in lines if line.strip().startswith("FILE") and '"' in line]
         sizes = [2352 if "/2352" in line else 2048 for line in lines if line.strip().startswith("TRACK")]

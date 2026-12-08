@@ -56,6 +56,8 @@ f32 tc_callf(u32 target, const TcArgs *args); /* returns the callee's fr0 */
  * tc_call when it is a callee that never returns. It does not return; the test run reports HALT there. */
 #if defined(_MSC_VER)
 __declspec(noreturn)
+#elif defined(__GNUC__)
+__attribute__((noreturn))
 #endif
 void tc_halt(void);
 
@@ -65,6 +67,17 @@ void tc_halt(void);
  * functions calls it last in its body: `while (vbl < end) { tc_call(poll, &a); tc_spin(); }` (TcSpin proves such a
  * loop never ends and halts after the first pass, its calls compared). The test run reports HALT SPIN there; the port waits for the next vertical blank and the loop tests its condition again. */
 void tc_spin(void);
+
+/* A call to a setjmp (an SH-4 function shaped like one: translator jmpshape.py), as the translator writes it:
+ * `if (tc_setjmp_site(env, r15)) { r15 = tc_setjmp_sp(); r0 = tc_setjmp_back(); } else r0 = tc_call(setjmp, &a);`.
+ * The site is a host setjmp in the caller's own frame, so a guest longjmp(env, value) can come back to it: the port's
+ * longjmp (port/runtime/tx/tx_jmp.c) sets r8..r14 to what they were at the site, and tc_setjmp_sp and tc_setjmp_back
+ * give r15 and the value. The test run never comes back: the call is a mocked one, as any other. */
+#include <setjmp.h>
+jmp_buf *tc_jmp_arm(u32 env, u32 sp);
+u32 tc_setjmp_sp(void);
+u32 tc_setjmp_back(void);
+#define tc_setjmp_site(env, sp) setjmp(*tc_jmp_arm((env), (sp)))
 
 /* SH-4 instruction helpers, bit-exact with the reference model. */
 s32 sh4_ftrc(f32 x);                                  /* ftrc FRm,FPUL (float -> int conversion) */
@@ -134,6 +147,10 @@ void sh4_ldc_sr(u32 value);                           /* ldc Rm,sr */
 u32 tc_hw_read32(u32 reg);                            /* mov.l @Rn,Rm from a listed hardware register */
 u32 sh4_stc_gbr(void);                                /* stc gbr,Rn */
 void sh4_ldc_gbr(u32 value);                          /* ldc Rm,gbr */
+/* VBR (stc vbr / ldc vbr): state, 0x8c00f400 at entry (where IP.BIN's bootstrap leaves it, sh4_rt.c), compared at
+ * exit where the oracle's automatic listing has it (TcHw); the port keeps the game's own (sh4_rt.c). */
+u32 sh4_stc_vbr(void);                                /* stc vbr,Rn */
+void sh4_ldc_vbr(u32 value);                          /* ldc Rm,vbr */
 /* A store to a listed hardware register is tc_hw_write32(register, value) (mov.l) or tc_hw_write16 (mov.w): the test
  * run compares it as a memory write. Listed cache block ops are sh4_ocbi / sh4_ocbp / sh4_ocbwb(address), where the
  * original has them: they do nothing in the test run (memory is coherent there). */
@@ -142,5 +159,6 @@ void tc_hw_write16(u32 reg, u16 value);               /* mov.w Rm,@Rn to a liste
 void sh4_ocbi(u32 addr);                              /* ocbi @Rn */
 void sh4_ocbp(u32 addr);                              /* ocbp @Rn */
 void sh4_ocbwb(u32 addr);                             /* ocbwb @Rn */
+void sh4_trapa(u32 imm, u32 addr);                    /* trapa #imm at addr: goes on after it (no vector reaches it) */
 
 #endif

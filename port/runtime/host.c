@@ -12,6 +12,7 @@
 #include "prof.h"
 #include "play_stats.h"
 #include "work_count.h"
+#include "path_utf8.h"
 
 #define VBLANK_TASKS 8
 static u32 g_vblanks;
@@ -132,7 +133,7 @@ int host_flash_read(void *buf, u32 size)
     if (ok == -2) {
         ok = 0;
         if (path) {
-            f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+            f = port_create_file(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
             ok = -1;
             if (f != INVALID_HANDLE_VALUE) {
                 if (GetFileSizeEx(f, &len) && len.QuadPart == size && ReadFile(f, buf, size, &got, NULL) &&

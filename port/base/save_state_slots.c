@@ -17,6 +17,7 @@
 #include "game_log.h"
 #include "session.h"
 #include "perf.h"
+#include "path_utf8.h"
 #pragma comment(lib, "cabinet.lib")
 
 const char *host_online_locked(void); /* host_online.cpp: why a match locks the entries that change the game, or NULL */
@@ -55,7 +56,7 @@ static void slot_path(int slot, char *out, size_t cap, int make_dir)
 {
     const char *data = host_data_folder();
     snprintf(out, cap, "%s\\states", data && *data ? data : ".");
-    if (make_dir) CreateDirectoryA(out, NULL);
+    if (make_dir) port_create_directory(out, NULL);
     size_t n = strlen(out);
     snprintf(out + n, cap - n, "\\slot%d.state", slot + 1);
 }
@@ -80,8 +81,8 @@ static u32 write_state(const char *path, const u8 *data, u32 size, int zip)
     if (fopen_s(&f, tmp, "wb")) f = NULL;
     int ok = f && fwrite(data, 1, size, f) == size;
     if (f) ok = fclose(f) == 0 && ok;
-    ok = ok && MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
-    if (!ok) DeleteFileA(tmp);
+    ok = ok && port_move_file(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    if (!ok) port_delete_file(tmp);
     free(z);
     return ok ? size : 0u;
 }
@@ -174,7 +175,7 @@ static int do_load(int slot)
     if (file) strcpy_s(path, sizeof path, g_file[1]), snprintf(name, sizeof name, "%s", path);
     else slot_path(slot, path, sizeof path, 0), snprintf(name, sizeof name, "slot %d", slot + 1);
     char s[160];
-    if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) {
+    if (port_file_attributes(path) == INVALID_FILE_ATTRIBUTES) {
         snprintf(s, sizeof s, "Slot %d is empty: nothing to load", slot + 1);
         say(file ? NULL : s, file ? "state: %s is not there" : "state: %s is empty", name);
         return 0;

@@ -1,12 +1,6 @@
 # The game contract
 
-Contract version: 2.22.0
-
-2.22.0 adds the optional interactive Saturn CD control screen.
-
-2.21.0 adds optional native Saturn startup playback for interactive launches.
-
-2.20.0 adds the optional Dreamcast startup and system menu for interactive launches.
+Contract version: 2.19.0
 
 2.19.0: game.json `media`, the clips a game's movies and streams play with (the Core media library, `base/media`, moved there from `runtime/media` behind `PgMediaKit`; `tools/media_table.py` writes them into the build's `port_media.c`, `--media-table on|off`): rate, volume, loop and skip from data, and a clip's `decoder` (`"core"`, the default, or `"game"`: the game plays the file with its own player and hands the kit its pictures, converted on the graphics card with the same bytes, `--movie-convert gpu|cpu|plant`); `port_movie_open(file)` (platform.h: `port_movie_native` with the movie's clip in the log); the Core video interface (`base/media/video.h`: `pg_video_play`, stop, skip, query and the events FINISHED, SKIPPED, FAILED, STOPPED to listeners); `port_movie_end(skipped)`, which a game's own movie player calls as its movie ends; and `port_movie_skip_pressed()`, the Core's skip rule (any button of any pad newly down) for a game's own skip check. (The side line that made these numbered them 2.17.0 to 2.19.0; master's 2.17.0 and 2.18.0 are other keys, so a game on that line states 2.19.0.) Added, nothing a game used changed (no `media` key: every file plays as before).
 
@@ -79,6 +73,12 @@ call removed or changed in meaning is major; one added is minor; a wording fix i
 5. **The script form** of `tools/regress.py` (`seconds`, `frames`, `input`, `args`) and `--input`'s press syntax.
 6. **The exit codes** below.
 7. **The enhancements** below: their ids, defaults, settings names, and that each is off in a check run.
+8. **Paths are UTF-8.** The base takes the command line wide and hands every option on as UTF-8 (a disc, a data or save
+   folder, a log, a recording), and the C library's narrow opens (`fopen`, `fopen_s`, `std::filesystem`) read UTF-8. A
+   Windows file call goes through `base/path_utf8.h` (`port_fopen`, `port_create_file` and the others, the ANSI calls'
+   arguments made wide), never an `...A` call, so a path outside the ANSI code page (a Japanese disc name on an English
+   Windows) opens. A disc sheet's track names are read as UTF-8, else Shift-JIS, else the ANSI code page
+   (`port_sheet_path`). Logs are UTF-8.
 
 Not in the contract: the kit's other files and functions (`runtime/*.c` internals, `pvr_int.h`, the tools' Python
 functions), log text other than the classes `regress.py` counts (`TODO`, `STUB #`, `ta: list`), and the generated
@@ -128,7 +128,7 @@ In the game's port folder; paths are relative to it.
 | `lockstep_sample_pcs` | Optional: up to 8 guest addresses where the port's vertical blank comes (the SDK's render and vsync-wait entries); `tools/lockstep_emu.lua` samples Flycast there |
 | `lockstep_rtc_pcs` | Optional: the guest addresses where the game reads the RTC; a lockstep frame that reads it drives the port with what it read (up to 8 with the sample PCs) |
 | `lockstep_scene_pcs` | Optional: the guest addresses where a scene begins (Kamui's `kmBeginScene`), so lockstep frames count as the port's do (up to 8 with the other PCs) |
-| `translator_c` | Optional: `{"dir": the judged translator C folder, "mode": "mix" or "only"}` (`tools/tx_port.py`); absent, the port compiles readable C and logging stubs only |
+| `translator_c` | Optional: `{"dir": the judged translator C folder, "mode": "mix" or "only", "unproven": true or false}` (`tools/tx_port.py`); absent, the port compiles readable C and logging stubs only. `"unproven": true` also compiles the functions the judge could not test (FAIL with no test that disagreed, or no judge row because the oracle made no test inputs, `tools/tx_unproven.py`), each logging `UNPROVEN ADDR` at its first call; AutoOnboard sets it for the Dreamcast games it sets up. Default false: PASS only |
 | `tx_first` | Optional: guest addresses of functions whose readable C yields to their judged translator C (mix mode) |
 | `spin_words` | Optional, needs `translator_c`: up to 4 guest addresses of 32-bit words the game busy-waits on until an interrupt changes them (a vsync counter). A readable global at one is read through `port_rd_spin` (`runtime/tx/tx_spin.c`), so a readable wait loop lets the next vertical blank come, as translator C's `rd32` does; the per-function judge cannot see this (its vectors never change the word) |
 | `not_code` | Optional: `{addr: evidence}`, catalog entries that are data, not code: no dispatch row, so no thunk is written over the data |
@@ -213,8 +213,6 @@ not apply). Paths and addresses are strings (`"0x06000000"`).
 | `heads` | Optional, needs `part_choice`: new head types after the game's own, from part_choice's versions (the game's `sat_heads.c`, `--new-heads`; `tools/gen_saturn_heads.py` `heads_h`) |
 <!-- end generated: saturn-keys -->
 
-A [Saturn frontend build](../console%20frontends/saturn/README.md) accepts `--saturn-intro` for the procedural startup and `--saturn-menu` for the native CD controls. Both are self-contained.
-
 Options of the built program: `--frames N` (stop after N vertical blanks), `--fast` (no wait for the real clock: a test
 aid, never a launcher's), `--headless`, `--shot VB FILE`, `--shot-every N`, `--watch SECONDS`, `--disc CUE`, `--image FILE`,
 `--log FILE`, `--input`, `--bind-NAME`, `--volume N`, `--audio on|off`, `--scene-dump-at V`, `--dump-frames`, `--settings`, `--profile`, `--trace N`, `--trace-from ADDR N`, `--trace-vb VB N`, `--work-counts FILE`, `--work-from BLANK` (README, "Work counters"). Exit codes: those of every console (Exit codes, below).
@@ -229,10 +227,11 @@ header comment of each module lists what it needs. A module whose names the game
 | SDK module | Replaces | Needs from the game's headers |
 |------|------|------|
 | `sy_heap` | `syMallocInit`, `syMalloc`, `syFree`, `syMallocFinish`; the guest C library's `malloc`, `free` (Shinobi's, on the same allocator) as `sy_guest_malloc`, `sy_guest_free` | only those names |
-| `sy_sys` | Shinobi system services: cable (VGA), config, RTC (host time), TMU timer | `SYE_CBL_VGA`, `SYS_RTC_DATE`; game.json `console` |
+| `sy_sys` | Shinobi system services: cable (VGA), config, RTC (host time), TMU timer. Added without a hand step when the registry names one and game.json has `console` (`port/tools/sdk_auto.py`) | none (its own cable value and date record); game.json `console` |
+| `sy_g2` | Shinobi's G2 bus FIFO checks (`syG2FifoIsEmpty`, `syG2AicaFifoIsEmpty`) and the waits on them: the port has no FIFO, so it is always empty. Added without a hand step when the registry names one (`port/tools/sdk_auto.py`) | none |
 | `sy_chain` | Shinobi's interrupt chain (`syChainAddHandler`, `syChainDeleteHandler`): the vertical blank event runs; the others are kept, logged, never run | `SYCHAIN`, `SyChainFunc` |
-| `gdfs` | gdFs over the disc image, synchronous; CD-DA status only | `GDFS`, `GDFS_DIRREC`, `GDD_DRVSTAT_*`, `GDD_SEEK_*`, `SdkProc` |
-| `adxf` | CRI's ADX file system (ADXF) over the `gdfs` module, synchronous reads | `ADXF`, `GDFS`; the `gdfs` module in `sdk` |
+| `gdfs` | gdFs over the disc image, synchronous; CD-DA status only. Added without a hand step when the registry names one (`port/tools/sdk_auto.py`) | none (`GDFS`, `GDFS_DIRREC`, `GDD_DRVSTAT_*`, `GDD_SEEK_*`, `SdkProc` from the game's headers, else `sdk/sdk_types.h` through game.h) |
+| `adxf` | CRI's ADX file system (ADXF) over the `gdfs` module, synchronous reads; AFS partitions (`ADXF_LoadPartition`, `ADXF_OpenAfs`). Added with `gdfs` without a hand step when the registry names one (`port/tools/sdk_auto.py`) | none (`ADXF`, `GDFS` as for `gdfs`) |
 | `am_heap` | `amHeapAlloc`, `amHeapFree` in a host-backed sound RAM | `SdkProc` |
 | `am_sys` | Audio64's AM start-up (1.x): driver choice, file and memory callbacks, `amInit` loading the driver image into sound RAM (nothing runs it) | the registry names in its header |
 | `ac_digi` | Audio64's AC layer (1.x): digital ports and CD input on the kit's AICA voices, set directly instead of queued | the registry names in its header |
@@ -275,7 +274,6 @@ README.md "Launcher contract".
 |---|---|
 | `--disc IMAGE` | The disc image (`.cue` or `.gdi`) |
 | `--seconds N` | The watchdog: the run ends after N seconds with exit code 2 (0: none) |
-| `--dreamcast-menu` | Show the Dreamcast startup and interactive menu before handing Play to the loaded game. Requires a build with [the optional Dreamcast frontend](../console%20frontends/dreamcast/README.md) and a live interactive window. |
 | `--headless` | No window and no sound device: a check run |
 | `--no-window` | A play run that opens nothing: no window, no crash dialog, no real input, no sound device; the play run's settings, game log and real-clock pacing stay (a launcher proves its path with it) |
 | `--live-input on\|off` | Whether the real keyboard and gamepads are read; off by default for `--input`, `--replay`, `--lockstep*`, `--headless`, `--no-window`, `--fixed-clock` and `--fast-until` runs, whose windows also cannot take the focus |
@@ -327,6 +325,15 @@ The same on every console: `base/exit_codes.h`, which both kits include.
 | 7 | Online play (Saturn) could not start: the network did not start, no host answered in 60 s, or the host runs a different copy of the game |
 <!-- end generated: exit-codes -->
 
+**The window stays when the game stops (2026-12-03).** In an interactive windowed run (no `--headless`, `--no-window`,
+`--no-dialog`, fixed clock or replay) an end the player did not ask for keeps the window open on the base's stopped screen
+(`base/host_stopped*.cpp`): one plain sentence, the technical reason, and Copy agent prompt, Open the log, Try again and
+Close. That is any non-zero exit above, a crash, and the game's entry function returning (exit code 0 on Dreamcast, 1 on
+Saturn). The process ends only when the player closes that screen, and then with the same exit code as before; the log
+gains `STOPPED:` lines after its `END:` line. No exit code was added or changed: a launcher waiting on the process simply
+gets the code later. Try again starts the game again on the same command line, as File > Restart does (the old process
+ends with its own code). A kit reports its end through `host_stopped()` (`base/host.h`) and nothing else.
+
 ## Enhancements
 
 Each is off by default where marked, switched at run time (the Display menu writes `settings.txt`), and off in a
@@ -337,7 +344,6 @@ check run as these are.
 
 | Id | Option | Default in a play run | In a check run | Menu (Display) | settings.txt |
 |---|---|---|---|---|---|
-| `dreamcast_menu` | `--dreamcast-menu` | off | off | none | none |
 | `interp` | `--present tick\|interp\|auto` | `auto` (the host adds it): on while the frame-rate cap, or no cap, is above the rate the game is rendering at now, which is measured, since it can change from screen to screen | off: the host adds nothing and the tools pass `--present tick` | none: it follows Frame-rate cap | none (a saved `present` is ignored) |
 | `aspect` | `--aspect fit\|4:3\|16:9\|21:9\|W:H` (a decimal ratio too; `--widescreen on\|off` is `fit` and `4:3`) | `fit` (the window's shape) for a game with game.json `widescreen`, else `4:3` | `4:3` unless given | Aspect: Fit window, 4:3, 16:9, 21:9 | `aspect` |
 | `texture_pack` | `--texture-pack NAME\|DIR\|on\|off` | on for a game with game.json `texture_pack` | off unless `--texture-pack on`, `NAME` or `DIR` | Texture pack | `texture-pack` |

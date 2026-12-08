@@ -12,7 +12,16 @@ master held db.3.gbf and db.4.gbf. Nothing else is left out (index, .prp, change
 
 Built-in check: after the copy, each .db folder of the master must have its newest db.N.gbf in the slot at the same
 size. If not, the slot is deleted and copied in full, with an error line on stderr: never a slot run on a broken copy.
+
+Linked database files (config "ghidra_slot_link": default on Linux, off on Windows; true/false forces it): each
+db.N.gbf is a hard link to the master's instead of a copy (review round 2, K6: a 64-core server ramping its slots copied
+every database serially under the master). Ghidra never writes a version file in place: a save writes db.N+1.gbf and
+removes db.N.gbf (Database.scanFiles above), which on a link removes only that folder's name; a slot server opens the
+project -readOnly. Everything else (index, .prp, change and lock files Ghidra rewrites at open) is still copied. A link
+that fails (another file system) is a copy. Off on Windows: a JVM keeps a version file open without delete sharing, so
+the master's save could not remove a version a slot JVM reads.
 """
+import os
 import pathlib
 import re
 import shutil
@@ -24,6 +33,21 @@ _DB = re.compile(r"db\.(\d+)\.gbf$")
 
 def on(cfg):
     return bool((cfg or {}).get("ghidra_slot_current_only", True))
+
+
+def linked(cfg):
+    v = (cfg or {}).get("ghidra_slot_link")
+    return os.name != "nt" if v is None else bool(v)
+
+
+def _link_or_copy(src, dst):
+    if _DB.match(os.path.basename(src)):
+        try:
+            os.link(src, dst)
+            return dst
+        except OSError:
+            pass
+    return shutil.copy2(src, dst)
 
 
 def _versions(names):
@@ -56,10 +80,11 @@ def _check(src, dst):
 
 def copy(src, dst, cfg=None):
     """shutil.copytree of the master into a slot; with the switch on, without superseded db.N.gbf files."""
+    fn = _link_or_copy if linked(cfg) else shutil.copy2
     if not on(cfg):
-        shutil.copytree(src, dst, ignore=LOCKS)
+        shutil.copytree(src, dst, ignore=LOCKS, copy_function=fn)
         return
-    shutil.copytree(src, dst, ignore=_ignore)
+    shutil.copytree(src, dst, ignore=_ignore, copy_function=fn)
     bad = _check(src, dst)
     if bad:
         print(f"ghidra_slot_current_only: slot copy {dst} failed its check ({bad}); copying it in full",

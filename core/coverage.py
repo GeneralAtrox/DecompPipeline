@@ -30,9 +30,8 @@ def excluded_functions():
     cat = paths.read_json(paths.CATALOG) or {}
     led = (paths.read_json(paths.LEDGER) or {}).get("functions") or {}
     listed = hw_ops.listed(paths.config())  # project.json "hw_ops": a listed function is judged on the rest
-    return {e["addr"] for e in (cat.get("functions", []) if isinstance(cat, dict) else cat) if (e.get("hw_refs") or
-            e.get("sys_ops")) and (led.get(e["addr"]) or {}).get("status") != "matched"
-            and not hw_ops.covered(listed.get(e["addr"]), e)}
+    return {e["addr"] for e in (cat.get("functions", []) if isinstance(cat, dict) else cat)
+            if hw_ops.excluded(e, listed) and (led.get(e["addr"]) or {}).get("status") != "matched"}
 
 
 def report(cfg, targets, log=print, facts=None):

@@ -11,6 +11,7 @@ import sys
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import census  # noqa: E402
 import ppcscan  # noqa: E402
 import xex  # noqa: E402
 import xiso  # noqa: E402
@@ -53,12 +54,12 @@ def main(argv):
     t = time.time()
     try:
         cat = build(argv[1], argv[2])
-    except (xex.XexError, xiso.DiscError) as e:
+    except (xex.XexError, xiso.DiscError, census.CensusFault) as e:
         print(f"catalog_inputs: {e}")
         return 1
     print(json.dumps(cat["stats"], indent=1))
-    print(f"helpers: {sum(1 for k in cat['helpers'] if not k.endswith('ambiguous'))} entries; "
-          f"{time.time() - t:.1f} s")
+    print("census check: " + json.dumps(cat["census_check"]))
+    print(f"helpers: {len(cat['helpers'])} entries; {time.time() - t:.1f} s")
     return 0
 
 

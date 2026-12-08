@@ -46,7 +46,8 @@ usage: python tools/wave.py run --game WS [--slots N] [--jobs N] [--workers 3] [
               translated first, then those of them killed at under --fn-seconds-late get that longer try at
               once, not after the whole pass (AutoOnboard's boot path: the entry and what it calls)
   --late-max N  the late pass tries at most N of those functions (the first N of the scope; a later run, with the
-             tried ones now prepared or killed at L, takes the next N)
+             tried ones now prepared or killed at L, takes the next N). --deadline T (s from this start): no more than its
+             slots can end at L by then; a pass so cut stops there, its step not done, for the next run (tx_aside.late_take)
   --retry-late  run the translate step again although wave_game.json says it is done: its late pass and the
              NOVECTORS pass (below) take what is left. Nothing is edited by hand in the state file
   NOVECTORS  a function whose harness has fewer than min_valid_vectors valid vectors per set is not left with a message
@@ -97,13 +98,19 @@ import time
 TOOL = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOL))
 from core import filelock, proof, wave_ctl  # noqa: E402  (none reads core.paths: safe before DECOMP_PROJECT is set)
+sys.path.insert(1, str(TOOL / "tools"))
+import prepare_halt  # noqa: E402  (core imported lazily inside)
+import tx_aside  # noqa: E402  (a stuck slice's functions set aside; their last try)
+import tx_retry  # noqa: E402  (a translator change: the rows it may turn, judged again)
 
 PY = [sys.executable, "-B"]
 BELOW_NORMAL = 0x00004000  # Windows BELOW_NORMAL_PRIORITY_CLASS (subprocess has it on Windows only)
 NOVEC_DEV_X, NOVEC_SEED = 4, 1  # the NOVECTORS re-prepare: dev vectors x4, seed offset (core/ghidra.vector_seed)
+# CHUNK_S, TRANSLATE_S: from a child's last new row (pool's follow); Linux server 2026-12-06: 2-hour kills of preparing chunks
 CHUNK_S, TRANSLATE_S, AGENT_S, RD_CHUNK_S, POLL_S = 7200, 7200, 10800, 14400, 2.0
 STREAM_S, FEED_S = 86400, 1.0  # the streamed judge's bound (it ends at END; the run's outer bound is the real one), feed poll
 START_LOCK = threading.Lock()
+ENDED = threading.local()  # .log: the log of the child pool() last saw end, in the calling thread (one(): that command's)
 RAM_WAIT_S = 10  # between RAM readings while waiting out a guard kill (wave.py's levels)
 WHOLE_CHUNK = 5  # --tx-chunk: a chunk this size or more with no prepare at all stops the run instead of being recorded as done
 LEDGER_DONE = ("matched", "failed", "skipped")  # the main ledger's final statuses (core/orch), none of core/proof's
@@ -169,11 +176,13 @@ class Run:
         return subprocess.Popen([str(c) for c in cmd], cwd=TOOL, env=self.env(), stdout=out,
                                 stderr=subprocess.STDOUT, creationflags=flags), out
 
-    def pool(self, cmds, limit, width):
+    def pool(self, cmds, limit, width, follow=None):
         """Run cmds, `width` at a time, each bounded by `limit` s. A STOP kills them all (exit 3); RAM at wave.py's
-        KILL_AT kills the newest (its function stays to do: the next run takes it). [rc] in cmds' order."""
+        guard_pct kills the newest (its function stays to do: the next run takes it). [rc] in cmds' order. follow: a file
+        (a rows file) whose growth restarts every child's `limit`, so only a child that adds no row for `limit` s is killed."""
         w, todo, live, rcs = wave(), list(enumerate(cmds)), {}, [None] * len(cmds)
         ended = threading.Event()  # set by a child's exit: the next one starts at once, not up to POLL_S later
+        grew = [prepare_halt.size(follow) if follow else 0, time.monotonic()]  # the followed file's size, when it last grew
 
         def watch(p):
             p.wait()
@@ -186,10 +195,12 @@ class Run:
                 threading.Thread(target=watch, args=(p,), daemon=True, name="wave_game-exit").start()
             ended.wait(POLL_S)  # STOP, RAM and the limit are still read every POLL_S
             ended.clear()
-            stop, ram = self.stopped(), w.ram()
+            stop, ram, kill_at = self.stopped(), w.ram(), __import__("core.admit").admit.guard_pct(w.KILL_AT)
+            if follow and prepare_halt.size(follow) != grew[0]:
+                grew[:] = [prepare_halt.size(follow), time.monotonic()]
             for i, (p, out, t0) in sorted(live.items(), key=lambda x: -x[1][2]):
-                why = "stop" if stop else 124 if time.monotonic() - t0 > limit else (
-                    "guard" if ram >= w.KILL_AT and p.poll() is None else None)
+                why = "stop" if stop else 124 if time.monotonic() - max(t0, grew[1] if follow else t0) > limit else (
+                    "guard" if ram >= kill_at and p.poll() is None else None)
                 if why is not None and p.poll() is None:
                     self.log(f"killing child {p.pid} ({why}, RAM {ram:.1f}%)")
                     w.kill_tree(p.pid)
@@ -197,6 +208,7 @@ class Run:
                     ram = 0.0 if why == "guard" else ram  # one kill per reading
                 if p.poll() is not None:
                     out.close()
+                    ENDED.log = out.name
                     rcs[i] = why if why is not None else p.returncode
                     del live[i]
             if stop:
@@ -206,7 +218,7 @@ class Run:
         return rcs
 
     def wait_ram(self):
-        """After a RAM guard kill: wave.py's RESUME_READINGS readings in a row under RESUME_UNDER (another job's
+        """After a RAM guard kill: wave.py's RESUME_READINGS readings in a row under admit.resume_pct (another job's
         memory on a shared box), so the run goes on instead of ending. Bounded by the run's outer bound; STOP exits 3."""
         w, ok = wave(), 0
         while ok < w.RESUME_READINGS:
@@ -214,12 +226,12 @@ class Run:
                 self.save()
                 self.log("STOP while waiting for RAM: state saved; run again to resume")
                 sys.exit(3)
-            ok = ok + 1 if w.ram() < w.RESUME_UNDER else 0
+            ok = ok + 1 if w.ram() < __import__("core.admit").admit.resume_pct(w.RESUME_UNDER) else 0
             if ok < w.RESUME_READINGS:
                 time.sleep(RAM_WAIT_S)
 
-    def one(self, cmd, limit):
-        return self.pool([cmd], limit, 1)[0]
+    def one(self, cmd, limit, follow=None):
+        return self.pool([cmd], limit, 1, follow)[0]
 
     def ask(self, what, *args):
         """This module's internal command `what` in a child (core reads DECOMP_PROJECT at import): its JSON answer."""
@@ -256,7 +268,7 @@ class Run:
         self.st.pop("stuck", None)
         fn()
         self.st["hours"][name] = round(self.st["hours"].get(name, 0) + (time.time() - t0) / 3600, 3)
-        if not self.st.get("stuck"):  # a stuck step is not done: the next start tries it again
+        if not self.st.get("stuck") and not getattr(self, "cut", None):  # a stuck or cut step is not done: tried again
             self.st["steps"][name] = time.time()
         self.save()
 
@@ -314,7 +326,7 @@ class Run:
                 return self._sized
             cfg = json.loads((TOOL / "config.json").read_text(encoding="utf-8"))
             for tries in (1, 2):
-                p = machine_size.plan(cfg, slots=got["slots"], jobs=got["jobs"], overlap=both, own=os.getpid())
+                p = machine_size.plan(cfg, slots=got["slots"], jobs=got["jobs"], overlap=both, own=os.getpid(), gated=True)
                 if p["slots"] and p["jobs"]:
                     break
                 if tries == 2:
@@ -339,23 +351,27 @@ class Run:
             out = {a: v for a, v in out.items() if a not in slow or a in late}
         return out
 
-    def prepare(self, funcs, fn_s=None, slow=(), slow_s=0):
+    def prepare(self, funcs, fn_s=None, slow=(), slow_s=0, cur=None):
         """prepare_list.py --serve over those of funcs without a current harness, in CHUNK_S-bounded runs, until one
         exits 0 or two running prepare nothing new. Returns how many of funcs are left without one. Each function's
         result goes to state/wave_game_prepare.tsv as it ends; one given up (given_up) is not tried again. slow,
-        slow_s: those functions (the slow class) are killed at slow_s (prepare_list --kill-s-slow)."""
+        slow_s: those functions (the slow class) are killed at slow_s (prepare_list --kill-s-slow). cur: the caller's own
+        current set made just before (stream), so the first loop does not scan the whole list again."""
         idle = 0
         fn_s = self.fn_seconds() if fn_s is None else fn_s
+        rows_file = self.ws / "state" / PREPARE_ROWS
         while True:
-            cur, gone = self.current(funcs), self.gone(fn_s, slow, slow_s)
+            cur, gone = (self.current(funcs) if cur is None else cur), self.gone(fn_s, slow, slow_s)
             todo = [a for a in funcs if a not in cur and a not in gone]
             if not todo:
                 return sum(1 for a in funcs if a not in cur)
+            mark = prepare_halt.size(rows_file)
             rc = self.one(PY + ["tools/prepare_list.py", "--project", self.ws, f"@{self.listfile('prepare', todo)}",
-                                "--serve", "--slots", self.slots(), "--rows", self.ws / "state" / PREPARE_ROWS]
+                                "--serve", "--slots", self.slots(), "--rows", self.ws / "state" / PREPARE_ROWS,
+                                "--started", self.ws / "state" / tx_aside.STARTED]
                           + (["--kill-s", fn_s] if fn_s else [])
                           + (["--kill-s-slow", slow_s] if slow and slow_s else []),
-                          CHUNK_S)
+                          CHUNK_S, follow=rows_file)
             if rc == "guard" and getattr(self.o, "tx_chunk", 0):  # another job's memory: wait, then the rest
                 self.log("prepare: killed by the RAM guard; waiting for RAM, then the functions not yet done")
                 self.wait_ram()
@@ -363,14 +379,33 @@ class Run:
             now = self.current(funcs)
             left = sum(1 for a in funcs if a not in now)
             self.log(f"prepare chunk: rc {rc}, {len(todo) - left} prepared, {left} without a current harness")
+            why = prepare_halt.halted(rows_file, mark)  # the run's fault: the pass stops, not recorded, none given up
+            if why:
+                self.log(msg := prepare_halt.broke(len(todo) - left, why))
+                raise SystemExit(msg)
             idle = idle + 1 if left == len(todo) else 0
             if rc == 0 or idle >= 2 or rc not in (124, "guard"):
                 return left
+            cur = self.sized(again=True) and None  # the next round scans again, its pools sized to the games running now
 
     def translate(self):
+        """The translate step, timed: state/run_timing.json (tools/run_timing.py: where its minutes went)."""
+        import run_timing
+        tm = run_timing.start(self.ws)
+        try:
+            self.translate_all()
+        finally:
+            run_timing.finish(tm, self.log)
+
+    def translate_all(self):
         per = getattr(self.o, "tx_chunk", 0)
+        # The translator-change retry (tx_retry) re-judges recorded rows only; the pass below takes unrecorded ones only,
+        # so the two never share a function. It used to run first, holding every Ghidra slot idle for its translate and
+        # judge (Dynamite Cop, 2026-12-03: 62 s, 04:50:43 to 04:51:45 in state/wave_game.log); now the new functions start
+        # at once and it runs after them. Its stamp is written only when it ends, so a slice cut short retries next start.
         done = recorded(self.ws, self.st, self.fn_seconds()) if per else set(self.st.get("translated", []))
-        left = [a for a in self.st["scope"] if a not in done]
+        aside = set(tx_aside.aside(self.ws))  # stuck in a slice that recorded nothing: after everything else (tx_aside.py)
+        left = [a for a in self.st["scope"] if a not in done and a not in aside]
         late = int(getattr(self.o, "fn_seconds_late", 0) or 0)
         first = only_list(self.o.first) if getattr(self.o, "first", None) else set()
         if first:  # --first: its unrecorded functions, then its timeouts' longer try, before everything else
@@ -395,11 +430,15 @@ class Run:
             slow = [a for a in self.st["scope"] if a in rows and rows[a][0] == "timeout" and rows[a][1] is not None
                     and rows[a][1] < late]
             self.log(f"translate: late pass, {len(slow)} function(s) killed at under {late} s are prepared again at {late} s")
-            cap = int(getattr(self.o, "late_max", 0) or 0)
-            if cap and len(slow) > cap:
-                self.log(f"translate: --late-max {cap}: the first {cap} of {len(slow)} are tried; a later run takes the rest")
-                slow = slow[:cap]
+            slow = tx_aside.late_take(self, slow, late)  # --late-max, --deadline: the rest wait for a later run
             self.chunks(slow, per, late, set())
+            if getattr(self, "cut", None):  # the run's deadline: nothing more starts, and the step is not done
+                return
+        if aside:  # their last try; one stuck again gets its final STUCK row from the slice that ends (tx_aside.set_aside)
+            again = [a for a in self.st["scope"] if a in aside and a not in recorded(self.ws, self.st, self.fn_seconds())]
+            self.log(f"translate: {len(again)} set-aside function(s) get their last try at {late or self.fn_seconds()} s")
+            self.chunks(again, per, late or self.fn_seconds(), set())
+        tx_retry.retry(self, per, self.fn_seconds())
         if per:
             self.novectors(per, late or self.fn_seconds())
 
@@ -483,13 +522,14 @@ class Run:
         feed.put([a for a in left if a in cur])
         failed = None
         try:
-            failed = self.prepare(left, fn_s, slow, slow_s)
+            failed = self.prepare(left, fn_s, slow, slow_s, cur=cur)
             self.whole_check(left, failed, fn_s, slow, slow_s)
         finally:  # a prepare that stops the run still lets what was fed be judged and its rows kept
             rc = feed.end()
-        self.log(f"translate: rc {rc}, {len(left)} function(s) streamed, {len(feed.fed)} judged")
+        why = prepare_halt.said(getattr(feed, "log", None)) if rc != 0 else ""
+        self.log(f"translate: rc {rc}, {len(left)} function(s) streamed, {len(feed.fed)} judged" + why)
         if rc != 0:
-            raise SystemExit(f"translate_backlog.py ended rc {rc}: see {self.log_file}")
+            raise SystemExit(f"translate_backlog.py ended rc {rc}{why}: see {self.log_file}")
         self.st.setdefault("translated", []).extend(left)
         self.st["prepare_failed"] = self.st.get("prepare_failed", 0) + failed
         self.save()
@@ -499,7 +539,9 @@ class Run:
         wait, then the fed functions with no verdict yet. Its rc."""
         while True:
             rc = self.one(PY + ["tools/translate_backlog.py", "--project", self.ws, "--follow", feed.file,
-                                "--jobs", self.jobs(), "--record", "--rows", self.ws / "state" / TRANSLATE_ROWS], STREAM_S)
+                                "--jobs", self.jobs(), "--record", "--rows", self.ws / "state" / TRANSLATE_ROWS], STREAM_S,
+                          follow=self.ws / "state" / TRANSLATE_ROWS)
+            feed.log = getattr(ENDED, "log", None)  # its own log: the reason of a non-zero end (prepare_halt.said)
             if rc != "guard":
                 return rc
             self.log("translate: killed by the RAM guard; waiting for RAM, then the fed functions not yet judged")
@@ -512,7 +554,7 @@ class Run:
         while True:
             rc = self.one(PY + ["tools/translate_backlog.py", "--project", self.ws, "--only",
                                 f"@{self.listfile('translate', todo)}", "--jobs", self.jobs(), "--record", "--rows",
-                                self.ws / "state" / TRANSLATE_ROWS], TRANSLATE_S)
+                                self.ws / "state" / TRANSLATE_ROWS], TRANSLATE_S, follow=self.ws / "state" / TRANSLATE_ROWS)
             if rc != "guard" or not per:
                 return rc
             got = recorded(self.ws, {}, fn_s)  # the rows written before the kill are kept
@@ -605,7 +647,8 @@ class Run:
                                and (rd.get(a) or {}).get("verified")),
                "no_harness": self.st.get("no_harness", []), "agent_rc": self.st.get("agent_rc"),
                "prepare_given_up": dict(collections.Counter(s for s, _ in given_up(self.ws, None).values())),
-               "hours": self.st["hours"], "stuck": self.st.get("stuck"), "run": os.environ.get("DP_RUN")}
+               "hours": self.st["hours"], "stuck": self.st.get("stuck"), "run": os.environ.get("DP_RUN"),
+               "tx_retry": self.st.get("tx_retry")}
         filelock.write_json(self.ws / "state" / "wave_game_summary.json", out, indent=1)
         self.log("summary: " + json.dumps({k: v for k, v in out.items() if k != "no_harness"}))
         return out
@@ -624,10 +667,12 @@ class Run:
         wave_ctl.started(wave().STOP_FILE)  # a STOP there now was for the waves before this start: ignored, kept
         if getattr(self.o, "retry_late", False):  # the translate step runs again: its late and NOVECTORS passes
             self.st["steps"].pop("translate", None)
-        for name, fn in (("scope", self.scope), ("prepare", self.prepare_step), ("translate", self.translate),
+        tx_retry.reopen(self)
+        self.log(f"toolchain caches before any stamp is held: {self.ask('toolchain')}")  # prepare_halt.warm
+        for name, fn in (("scope", self.scope), ("prepare", self.prepare_step), ("translate", __import__("tx_share").scoped(self, self.translate)),
                          ("agent", self.agent), ("readable", self.readable_step), ("verify", self.verify)):
             self.step(name, fn)
-            if self.st.get("stuck"):  # a later step must not clear it (step pops it): the start ends stuck
+            if self.st.get("stuck") or getattr(self, "cut", None):  # stuck: a later step must not clear it; cut: deadline
                 break
             if name == getattr(self.o, "stop_after", None):
                 self.log(f"--stop-after {name}: the run ends here; a run without it goes on at the next step")
@@ -644,6 +689,8 @@ def internal(cmd, ws, extra):
         return sorted(a for a, tier in t.items() if tier != "excluded")
     if cmd == "_reuse":
         return bool(paths.config().get("harness_reuse"))
+    if cmd == "_toolchain":
+        return prepare_halt.warm()
     if cmd == "_widen":  # {addr: dev vectors} after raising each listed function's count to factor x config vectors_dev
         from core import ghidra
         cfg, f = paths.config(), paths.STATE / "vectors.json"
@@ -662,6 +709,7 @@ def internal(cmd, ws, extra):
 
 
 PREPARE_ROWS, TRANSLATE_ROWS = "wave_game_prepare.tsv", "wave_game_translate.tsv"
+
 
 
 def prepare_rows(ws):
@@ -694,9 +742,9 @@ def translate_rows(ws):
 
 def short_rows(ws, items):
     """Append NEEDS_INPUTS lines (addr, reason) to the translate rows, in translate_backlog's columns."""
-    with open(pathlib.Path(ws) / "state" / TRANSLATE_ROWS, "a", encoding="utf-8", newline="\n") as f:
-        for a, why in items:
-            f.write("\t".join([a, "NEEDS_INPUTS", "", "current", " ".join(why.split())[:300]]) + "\n")
+    import rows_check  # one write under the cross-process lock: a second appending process cannot overwrite it
+    rows_check.append(pathlib.Path(ws) / "state" / TRANSLATE_ROWS, "".join(
+        "\t".join([a, "NEEDS_INPUTS", "", "current", " ".join(why.split())[:300]]) + "\n" for a, why in items))
 
 
 def given_up(ws, fn_s):
@@ -706,7 +754,7 @@ def given_up(ws, fn_s):
     and the functions not tried after it are not the functions' own failure: never given up."""
     out = {}
     for a, (state, lim, detail) in prepare_rows(ws).items():
-        if state == "error" and not detail.startswith(("StartError", "not tried")):
+        if state == "error" and not detail.startswith(prepare_halt.NOT_OWN):  # a run-wide stop is not theirs
             out[a] = ("error", f"prepare failed: {detail[:200]}")
         elif state == "timeout" and (fn_s is None or lim is None or (fn_s and fn_s <= lim)):
             out[a] = ("timeout", f"prepare killed at its limit ({lim or 'config'} s): not tried again at that limit")
@@ -854,7 +902,7 @@ def only_list(arg):
 def main(cmd, game, rest):
     """wave.py's `run --game WS [options]`."""
     ap = argparse.ArgumentParser(prog="wave.py run --game WS", description=__doc__.splitlines()[0])
-    for k, v in (("--slots", 0), ("--jobs", 0), ("--workers", 3), ("--readable-workers", 4), ("--rd-chunk", 60)):
+    for k, v in (("--slots", 0), ("--jobs", 0), ("--workers", 3), ("--readable-workers", 4), ("--rd-chunk", 60), ("--deadline", 0)):
         ap.add_argument(k, type=int, default=v)
     ap.add_argument("--no-overlap", action="store_true")
     ap.add_argument("--draft", choices=("off", "adopt", "start"))

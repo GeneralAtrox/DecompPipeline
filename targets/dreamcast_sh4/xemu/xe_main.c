@@ -16,8 +16,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <xmmintrin.h>
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include "tc_plat.h" /* RaiseException, GetEnvironmentVariableA, fopen_s, strtok_s, __argc/__argv on Linux */
+#endif
 #include "tc_rt_internal.h"
 #include "xe.h"
 #define STEP_LIMIT 4000000L /* instructions; the oracle stops at 500000 steps (TcBase.STEP_LIMIT) */
@@ -238,6 +242,7 @@ void tc_thunk(const u32 *r, const f32 *fr, u32 *out_r0, f32 *out_fr0)
     }
     for (int i = 8; i < 15; i++) x.r[i] = sh4_r(i);
     x.gbr = sh4_stc_gbr(); /* line b (0 without it) */
+    x.vbr = sh4_stc_vbr(); /* 0x8c00f400 (tc_p4.c) */
     x.r[15] = TCRT_SP;
     x.pr = XE_SENTINEL;
     for (int i = 0; i < 16; i++) {

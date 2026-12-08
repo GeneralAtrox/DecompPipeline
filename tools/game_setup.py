@@ -9,7 +9,7 @@ every function Ghidra found (tools/decode_check.py), through the Ghidra broker l
       --target. The disc step writes the binary and a record of where it came from (never over an existing
       project.json):
       - Dreamcast: the boot file IP.BIN names, extracted to <workspace>/disc/ (gdrom.py), with disc/disc.json; a boot
-        file linked at 0x0c... (P0) gets "seed_functions" (gdrom.py scan's rule);
+        file gets "seed_functions" (P0 or P1 link);
       - Saturn: binary/image.bin, a work RAM high image (overlay_image.py) of the first-read file at its IP.BIN
         address, plus each --file (to decompile) and --context file (callees and globals only) at its load
         address, with binary/image.json; project.json gets its image_gaps and game_ranges. --no-first leaves the
@@ -31,7 +31,8 @@ every function Ghidra found (tools/decode_check.py), through the Ghidra broker l
       and game name filled in. What is left is the machine: tools/merge_check.py (drift) refuses a merge until the kit's
       files hold none of the base's parts (a window, pad reads, a log, a menu).
   ghidra <workspace>
-      `decomp.py setup` (import, analysis, TcSetup, the catalog fixups, TcCatalog), then `check`.
+      `decomp.py setup` (import, analysis, TcSetup, the catalog fixups, TcCatalog), tools/symbol_seeds.py when
+      project.json holds a matching "symbol_set" (the decode check then has its own launch), then `check`.
   check <workspace>
       tools/ghidra_tools/TcDecodeCheck.java over every function of the master project (read-only), then
       tools/decode_check.py on its output: every instruction is the binary's bytes, decoded, and the target's own
@@ -59,6 +60,7 @@ sys.path.insert(0, str(TOOL / "tools"))
 for _t in ("dreamcast_sh4", "saturn_sh2", "gamecube_ppc"):
     sys.path.insert(0, str(TOOL / "targets" / _t / "tools"))
 import decode_check  # noqa: E402
+import symbol_seeds  # noqa: E402
 from core import locations  # noqa: E402
 
 PORT_BASE = {"dreamcast_sh4": 8600, "saturn_sh2": 8900, "gamecube_ppc": 8800}  # gcdisc.py's own rule for GameCube
@@ -112,6 +114,8 @@ def dreamcast(image, ws, name):
     disc = gdrom.Disc(image)
     ip = disc.ip()
     boot = ip["boot_file"]
+    if gdrom.wince(ip):  # the boot file is Microsoft's kernel: the workspace takes the main game PE (wince_pe.py)
+        return __import__("wince_pe").setup_cfg(disc, ws, name or title_name(ip["title"]), common_fields)
     found = [(p, lba, size) for p, lba, size in disc.walk() if p == boot or p.split("/")[-1] == boot]
     if not found:
         raise SystemExit(f"{image}: the boot file {boot} is not on the disc")
@@ -129,8 +133,7 @@ def dreamcast(image, ws, name):
     # Default scope: the whole boot file (load address to its end), so game_ranges() is never empty and decomp.py setup
     # never meets a missing game_end. Narrow it once step 4 of docs/NEW_GAME.md finds where the SDK code starts.
     cfg["game_end"] = f"{0x8C010000 + len(data):08x}"
-    if p0 > 4 * max(p1, 1):  # linked at 0x0c... (gdrom.py scan): TcSeed finds the functions
-        cfg["seed_functions"] = True
+    cfg["seed_functions"] = True  # every Dreamcast game: TcSeed finds the functions the census does not (P0 and P1, 2026-12-05)
     print(f"{out}: {p} ({size} bytes) from {ip['title']} ({ip['product']} {ip['version']})")
     return cfg
 
@@ -299,23 +302,26 @@ def timing(ws, step, seconds, **more):
     f.write_text(json.dumps(rec, indent=1) + "\n", encoding="utf-8", newline="\n")
 
 
-def ghidra_step(ws):
-    """decomp.py setup, then the decode check; ghidra_setup "phases" holds the launch's phase seconds (core/setup_phases,
+def ghidra_step(ws, force=False):
+    """decomp.py setup (force: rebuild an existing Ghidra project), then the decode check; ghidra_setup "phases" holds the launch's phase seconds (core/setup_phases,
     DP_SETUP_PHASES=0 off)."""
     ws = pathlib.Path(ws).resolve()
     phases_f = ws / "state" / "ghidra_setup_phases.json"
     phases_f.unlink(missing_ok=True)
-    env, dec = dict(os.environ), os.environ.get("DP_SETUP_DECODE", "1") != "0"  # the decode check inside the launch
+    seeds = symbol_seeds.wanted(ws) is not None  # a matching symbol set: its soft seeds come before the decode check
+    env, dec = dict(os.environ), os.environ.get("DP_SETUP_DECODE", "1") != "0" and not seeds  # the check in the launch
     if dec:
         (ws / "state" / "decode_check.tsv").unlink(missing_ok=True)
         env["DP_SETUP_DECODE_OUT"] = str(ws / "state" / "decode_check.tsv")
     t = time.perf_counter()
-    rc = subprocess.run([sys.executable, str(TOOL / "decomp.py"), "--project", str(ws), "setup"], env=env).returncode
+    rc = subprocess.run([sys.executable, str(TOOL / "decomp.py"), "--project", str(ws), "setup", *(["--force"] if force else [])], env=env).returncode
     phases = json.loads(phases_f.read_text(encoding="utf-8")) if phases_f.exists() else None
     timing(ws, "ghidra_setup", time.perf_counter() - t, rc=rc, **({"phases": phases} if phases else {}))
     if rc:
         print(f"decomp.py setup failed (exit {rc}): no decode check")
         return rc
+    if seeds:
+        symbol_seeds.run(ws)
     return check_step(ws, in_setup=(phases or {}) if dec else None)
 
 
@@ -368,7 +374,7 @@ def main(argv):
     c.add_argument("name")
     c.add_argument("game")
     c.add_argument("--dir")
-    for c in ("ghidra", "check", "locations"):
+    for c in ("ghidra", "reghidra", "check", "locations"):
         sub.add_parser(c).add_argument("workspace")
     a = ap.parse_args(argv[1:])
     if a.cmd == "setup":
@@ -384,6 +390,8 @@ def main(argv):
         cfg = json.loads((pathlib.Path(a.workspace) / "project.json").read_text(encoding="utf-8"))
         write_locations(a.workspace, cfg["name"])
         return 0
+    if a.cmd == "reghidra":  # the project was built by scripts whose check failed: build it again with today's
+        return ghidra_step(a.workspace, force=True)
     return (ghidra_step if a.cmd == "ghidra" else check_step)(a.workspace)
 
 

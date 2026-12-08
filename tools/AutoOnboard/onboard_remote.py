@@ -24,17 +24,22 @@ import pathlib
 import posixpath
 import re
 import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from disc_sheet import read_sheet_text  # noqa: E402
 
 MARK = "ONBOARD-RESULT "
 FREE_GB = 4
-
 
 
 def busy():
     """Process ids of any -benchmark process here (not this check's own shell): heavy jobs wait for them."""
     if os.name == "nt":
         ps = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*-benchmark*' -and "
-              "$_.ProcessId -ne $PID } | ForEach-Object { $_.ProcessId }")
+              "$_.ProcessId -ne $PID -and $_.CommandLine -notlike '*Win32_Process*' } | ForEach-Object { $_.ProcessId }")
         r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=120)
     else:
         r = subprocess.run(["sh", "-c", "ps -eo pid,args | grep -e '-benchmark' | grep -v grep"],
@@ -70,7 +75,7 @@ cmd = [sys.executable, str(dp / "tools" / "bounded.py"), str(P["seconds"]), "--"
 with open(log, "a", encoding="utf-8", errors="replace") as f:
     f.write("\n$ " + subprocess.list2cmdline(cmd) + "\n")
     f.flush()
-    rc = subprocess.run(cmd, cwd=dp, stdout=f, stderr=subprocess.STDOUT, timeout=P["seconds"] + 300).returncode
+    rc = subprocess.run(cmd, cwd=dp, stdout=f, stderr=subprocess.STDOUT, timeout=P["seconds"] + 300, env=dict(os.environ, PYTHONUTF8="1")).returncode  # UTF-8: a Japanese --disc path in its log
 verdicts = {}
 for v in sorted(state.glob("*.json")):
     try:
@@ -97,21 +102,32 @@ def remote_dp(host, given, tool):
 
 
 def script(host, dp, project, args, seconds, free_gb=FREE_GB):
-    params = {"host": host, "dp": dp, "project": project, "args": list(args), "seconds": seconds, "free_gb": free_gb}
+    args = list(args) + (["--dedicated"] if os.environ.get("DP_DEDICATED") == "1" and "--dedicated" not in args else [])
+    params = {"host": host, "dp": dp, "project": project, "args": args, "seconds": seconds, "free_gb": free_gb}
     body = PREFLIGHT.replace("pids = busy()", inspect.getsource(busy) + "pids = busy()")
     return f"PARAMS = {json.dumps(json.dumps(params))}\n" + body
 
 
+def ssh_opts(host):
+    """GM_SSH_OPTS ({nickname: [ssh -o options]}): set by the Game Monitor for a rented server whose address changes at every start
+    (GameMonitor/app/gm_cloud.py: HostName, its own known-hosts file). Nothing for any other machine."""
+    try:
+        return list(json.loads(os.environ.get("GM_SSH_OPTS") or "{}").get(str(host or "").lower()) or [])
+    except (ValueError, AttributeError):
+        return []
+
+
 def command(host):
     over = os.environ.get("ONBOARD_SSH")
-    return json.loads(over) if over else ["ssh", host, "py -3.12 -I -"]
+    import remote_os  # GM_REMOTE_OS: a Linux server runs the script with its venv's python
+    return json.loads(over) if over else ["ssh", *ssh_opts(host), host, remote_os.py_cmd(host)]
 
 
 def run(host, dp, project, args, seconds):
     """The remote result: {"rc", "verdicts", "log", "tail"} or {"error", "missing", "supply"}. One ssh call."""
     try:
         r = subprocess.run(command(host), input=script(host, dp, project, args, seconds), capture_output=True,
-                           text=True, timeout=seconds + 600)
+                           text=True, encoding="utf-8", errors="replace", timeout=seconds + 600)
     except subprocess.TimeoutExpired:
         return {"error": f"ssh {host}: no answer within {seconds + 600} s", "missing": [f"an answer from {host}"],
                 "supply": f"look at {project}/.work/onboard/remote.log on {host}"}
@@ -188,6 +204,9 @@ try:
                         seeds.append(f)
                 except (OSError, ValueError):
                     pass
+        f = os.path.join(root, "config.local.json")  # a Linux server (machine_setup.sh) keeps the machine's file here, beside .work/gm
+        try: seeds += [f] if not seeds and os.path.abspath(f) != os.path.abspath(own) and json.load(open(f, encoding="utf-8")).get("ghidra_home") else []
+        except (OSError, ValueError): pass
         if seeds:
             src = max(seeds, key=os.path.getmtime)
             shutil.copyfile(src, own)
@@ -203,16 +222,16 @@ print("ONBOARD-SYNC " + json.dumps(res))
 """
 
 
-def scp_command():
+def scp_command(host=None):
     over = os.environ.get("ONBOARD_SCP")
-    return json.loads(over) if over else ["scp", "-q"]
+    return json.loads(over) if over else ["scp", "-q", *ssh_opts(host)]
 
 
 def _ssh(host, body, params, mark, seconds=300):
     """One ssh call: body over stdin with PARAMS; the JSON after `mark` comes back, or {"_fail": text}."""
     src = f"PARAMS = {json.dumps(json.dumps(params))}\n" + body
     try:
-        r = subprocess.run(command(host), input=src, capture_output=True, text=True, timeout=seconds)
+        r = subprocess.run(command(host), input=src, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=seconds)
     except subprocess.TimeoutExpired:
         return {"_fail": f"ssh {host}: no answer within {seconds} s"}
     except OSError as e:
@@ -228,8 +247,8 @@ def _scp(host, sources, dest, seconds):
     """One scp call of every source into the remote folder `dest` (a plain path under ONBOARD_SCP)."""
     target = dest if os.environ.get("ONBOARD_SCP") else f"{host}:{dest}"
     try:
-        r = subprocess.run([*scp_command(), *map(str, sources), target], capture_output=True, text=True,
-                           timeout=seconds)
+        r = subprocess.run([*scp_command(host), *map(str, sources), target], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=seconds)
     except subprocess.TimeoutExpired:
         return f"scp to {host}: no end within {seconds} s"
     except OSError as e:
@@ -246,7 +265,7 @@ def fetch(host, remote_dir, names, local_dir, seconds=900):
     pre = "" if os.environ.get("ONBOARD_SCP") else f"{host}:"
     src = [pre + posixpath.join(str(remote_dir).replace("\\", "/"), n) for n in names]
     try:
-        r = subprocess.run([*scp_command(), *src, str(local_dir)], capture_output=True, text=True, timeout=seconds)
+        r = subprocess.run([*scp_command(host), *src, str(local_dir)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=seconds)
     except subprocess.TimeoutExpired:
         return f"scp from {host}: no end within {seconds} s"
     except OSError as e:
@@ -274,13 +293,13 @@ def disc_files(project, disc, suffixes):
         if len(found) != 1:
             return []  # none or several: the remote stage names the problem itself
         image = found[0]
-    files = [image]
+    files = [image] + (sorted(p for p in image.parent.iterdir() if p.suffix.lower() == ".map") if image.suffix.lower() in (".xbe", ".xex") else [])  # a loose executable's linker maps
     if image.suffix.lower() in (".cue", ".gdi"):
-        text = image.read_text(encoding="utf-8", errors="replace")
+        text = read_sheet_text(image)
         if image.suffix.lower() == ".cue":
             names = [q or bare for q, bare in re.findall(r'^\s*FILE\s+(?:"([^"]+)"|(\S+))', text, re.I | re.M)]
         else:
-            names = re.findall(r'"([^"]+)"', text)
+            names = [q or bare for q, bare in re.findall(r'^[ \t]*\d+[ \t]+\d+[ \t]+\d+[ \t]+\d+[ \t]+(?:"([^"]+)"|(\S+))', text, re.M)]
         for n in names:
             f = image.parent / n
             if not f.is_file():
@@ -297,20 +316,19 @@ def _local_git(dp, *a):
     return r.stdout.strip()
 
 
-def sync(host, local_dp, remote_dp_dir, local_project, remote_project, disc, suffixes, seconds=1800, refs=(), game_src=None):
+def sync(host, local_dp, remote_dp_dir, local_project, remote_project, disc, suffixes, seconds=1800, refs=(), game_src=None, pin=None):
     """Bring the remote DecompPipeline to the local commit and the disc files to the remote project root.
     refs: local symbol-set files (the symbols stage's folders here) that go to the remote project's reference/, which
     the symbols stage reads first: the build box has no Integrations console folder (Saturn Bomberman's were
     copied there by hand).
     game_src: the local project's game_src/*.c (the game's own native code), or None to leave the remote folder alone; a
-    list empties the remote project's game_src/ and sends these.
+    list empties the remote project's game_src/ and sends these. pin: (commit, a local ref naming it) sent instead of HEAD (a queue's kit pin).
     {"disc": remote path of the image or None, "notes": [...]} or {"error", "missing", "supply"}."""
     def fail(msg, missing, supply):
         return {"error": msg, "missing": missing, "supply": supply}
     try:
         files = disc_files(local_project, disc, suffixes)
-        sha = _local_git(local_dp, "rev-parse", "HEAD")
-        branch = _local_git(local_dp, "rev-parse", "--abbrev-ref", "HEAD")
+        sha, branch = pin or (_local_git(local_dp, "rev-parse", "HEAD"), _local_git(local_dp, "rev-parse", "--abbrev-ref", "HEAD"))
     except (LookupError, RuntimeError, OSError, subprocess.TimeoutExpired) as e:
         return fail(f"sync to {host}: {e}", ["the local disc files or git state"], "fix that, or pass --no-sync")
     if os.environ.get("ONBOARD_SSH") and not os.environ.get("ONBOARD_SCP"):
@@ -335,8 +353,15 @@ def sync(host, local_dp, remote_dp_dir, local_project, remote_project, disc, suf
         local_bundle = bundle_dir / f"onboard-sync-{sha[:12]}.bundle"
         rbundle = f"{posixpath.dirname(dp)}/onboard-sync-{sha[:12]}.bundle"
         ref = branch if branch != "HEAD" else "HEAD"
+        t_up = time.monotonic()
+        try:  # only the commits the build box lacks when its head is in this history (a 33 MB whole bundle otherwise)
+            _local_git(local_dp, "merge-base", "--is-ancestor", chk["head"], sha) if chk["head"] else None
+            since = [f"^{chk['head']}"] if chk["head"] else []
+        except (RuntimeError, OSError, subprocess.TimeoutExpired):
+            since = []
         try:
-            _local_git(local_dp, "bundle", "create", str(local_bundle), ref)
+            _local_git(local_dp, "bundle", "create", str(local_bundle), ref, *since)
+            mb = local_bundle.stat().st_size / 2**20
             err = _scp(host, [local_bundle], posixpath.dirname(dp) + "/", seconds)
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
             err = str(e)
@@ -349,13 +374,17 @@ def sync(host, local_dp, remote_dp_dir, local_project, remote_project, disc, suf
         if "_fail" in up or "error" in up:
             return fail(f"updating {dp} on {host}: {up.get('_fail') or up['error']}", [f"{dp} at {sha[:12]}"],
                         "fix that checkout by hand once, or pass --no-sync")
-        notes.append(f"DecompPipeline on {host}: {str(chk['head'] or 'none')[:12]} -> {sha[:12]}")
+        notes.append(f"DecompPipeline on {host}: {str(chk['head'] or 'none')[:12]} -> {sha[:12]} "
+                     f"({'new commits only' if since else 'whole history'}, {mb:.1f} MB, {time.monotonic() - t_up:.0f} s)")
+    disc_s = None  # seconds the disc copy took (None: nothing needed copying)
     need = [f for f in files if chk["sizes"].get(f.name) != f.stat().st_size]
     if need:
+        t_disc = time.monotonic()
         err = _scp(host, need, rproj + "/", seconds)
         if err:
             return fail(f"disc files to {host}: {err}", [f"{n.name} in {rproj}" for n in need], "scp working")
-        notes.append("disc files copied: " + ", ".join(f.name for f in need))
+        disc_s = round(time.monotonic() - t_disc)
+        notes.append("disc files copied: " + ", ".join(f.name for f in need) + f" ({disc_s} s)")
     need = [r for r in refs if chk["sizes"].get("reference/" + r.name) != r.stat().st_size]
     if need:
         err = _scp(host, need, rproj + "/reference/", seconds)
@@ -367,4 +396,4 @@ def sync(host, local_dp, remote_dp_dir, local_project, remote_project, disc, suf
         if err:
             return fail(f"game source to {host}: {err}", [f"game_src/ in {rproj}"], "scp working")
         notes.append("game source copied: " + ", ".join(pathlib.Path(f).name for f in game_src))
-    return {"disc": f"{rproj}/{files[0].name}" if files else None, "notes": notes}
+    return {"disc": f"{rproj}/{files[0].name}" if files else None, "notes": notes, "disc_s": disc_s}

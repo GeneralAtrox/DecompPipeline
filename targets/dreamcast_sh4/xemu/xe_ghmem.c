@@ -11,6 +11,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include "tc_plat.h" /* fopen_s, sscanf_s, __argc/__argv on Linux */
+#endif
 #include "xe.h"
 #include "tc_rt_internal.h"
 

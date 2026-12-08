@@ -162,7 +162,7 @@ static void ab_issue(int sf, HostShader *vs, HostShader *ps, const XbShader *psd
             if (!dumped && i < 4 && getenv("XB_DRAW_AB_DIR")) {
                 char p[600];
                 dumped = 1;
-                CreateDirectoryA(getenv("XB_DRAW_AB_DIR"), NULL);
+                port_create_directory(getenv("XB_DRAW_AB_DIR"), NULL);
                 sprintf_s(p, sizeof p, "%s\\old.bmp", getenv("XB_DRAW_AB_DIR")), dump_tex(res[i], p);
                 sprintf_s(p, sizeof p, "%s\\new.bmp", getenv("XB_DRAW_AB_DIR")), dump_tex(s_ab[i].made, p);
             }

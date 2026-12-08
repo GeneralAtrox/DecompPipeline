@@ -369,6 +369,10 @@ You are porting game X, and its XEX says XDK 6995. In the table:
 | umbra | Dragon Age 2, Mass Effect 2 |
 | wwise | Assassin's Creed - Revelations, Assassin's Creed 3, Assassin's Creed 4 Black Flag, Assassin's Creed Rogue, Batman Arkham City, Batman Arkham Origins, Burn, Devil's Third, Dragon Age 2, Driver - San Francisco, Fable Anniversary, Halo 2 Anniversary MP Alpha, Halo 4, Killer Instinct, Kinect Joyride, Marvel Ultimate Alliance 2, Mass Effect 2, Monopoly Streets, Ryse - Son of Rome, Skylanders - Spyro's Adventure, South Park - The Stick of Truth, Splatterhouse, Strider, The Saboteur, Thief, Too Human, Zone of the Enders HD Collection |
 
+## Kits we hold
+
+XDK kits (libraries, headers, system symbols) under `Tools/Xbox360/XDK-tools/<build>` in the Phangrade folder: 2099.11, 2417.4, 2638, 2920, 3215.1, 3424, 3529, 4025, 4314, 4929, 6534.4, 6995, 7645, 11164.3, 20353, 20764.6. Our games' kits: Kameo 2099, Full Auto 2417, Viva Pinata 3529, Soulcalibur IV 6534, Too Human 6995, Puzzle Quest 2 11164, Renegade Ops 20764 (exact kit held for each; Renegade Ops' LIBCPMT is 11886, not held); Prodigal 4929. Per library data: `docs/references/xdk/` and `docs/XDK_LIBRARY_MATCHING.md`.
+
 ## Our ports
 
 <!-- ports -->

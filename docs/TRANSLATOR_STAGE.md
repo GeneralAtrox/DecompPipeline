@@ -80,6 +80,15 @@ Agent attempt 1 starts with `work.c` = the translated C, and its task carries th
 differences (the usual "Previous attempt" text) and a note that a translator wrote it, so most of it is right. When an
 import or the function's earlier C also failed, the one with the better score seeds attempt 1 (the earlier on a tie).
 
+## Dreamcast hardware set-up functions (hw_auto)
+
+A function the catalog counts hardware ops in was excluded until project.json `hw_ops` listed them. On the Dreamcast
+(target.json `"hw_auto": true`) TcHw derives the listing from the body at prepare instead (`core/hw_ops.arg` gives
+`auto:`): reads of the registers target.json `hw_reads` names; the P4 and 0x005f register blocks as memory, in the oracle
+and the runner, stores compared as W lines; GBR and VBR as state (VBR starts where IP.BIN's bootstrap leaves it); ocbp
+and ocbwb as no-ops. Any other op keeps the function as before. Such functions are tier hard. The stamp scope
+`hw_auto_derive` moves only their oracle stamps: every other harness stays current.
+
 ## Backlog runs without Ghidra
 
 `tools/translate_backlog.py --project WS [--only ...] [--jobs N] [--record] [--json OUT]` runs the stage over the

@@ -15,6 +15,16 @@ extern "C" {
 /* host_phangrade.cpp: Phangrade's game volume (PHANGRADE_SETTINGS), before the sound device opens */
 void host_phangrade_start(void);
 
+/* host_stopped.cpp: a console kit's port_exit (and a guest fault's handler) reports its end here, after its log lines and
+ * before it ends the process. In an interactive windowed run an end the player did not ask for keeps the window open on
+ * the base's stopped screen until the player closes it; the process then ends as it would have. Elsewhere it does nothing.
+ * kind: HOST_STOPPED_AUTO (from the exit code; 0 is the player's own end), HOST_STOPPED_ENTRY (the game's entry function
+ * returned, whatever the code), HOST_STOPPED_CRASH (a fault in the game's code). */
+#define HOST_STOPPED_AUTO 0
+#define HOST_STOPPED_ENTRY 1
+#define HOST_STOPPED_CRASH 2
+void host_stopped(const char *why, int code, int kind);
+
 /* host_window.cpp: the SDL3 window (the console's presenter opens it unless --headless) and its menu bar
  * (host_menu.cpp). gfx_pump (gfx.h) is there too. Options: --window full|fit|Nx|WxH, --fps-counter on|off,
  * --pause-unfocused on|off, --mute-unfocused on|off. */

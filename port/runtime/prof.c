@@ -10,6 +10,7 @@
 #include "platform.h"
 #include "prof.h"
 #include "gfx/gfx.h"
+#include "path_utf8.h"
 
 int g_prof_on;
 
@@ -340,7 +341,7 @@ int prof_option(const char *arg, const char *value)
         return 2;
     }
     if (!strcmp(arg, "--prof-csv")) {
-        g_csv = CreateFileA(value, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        g_csv = port_create_file(value, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
         if (g_csv != INVALID_HANDLE_VALUE) {
             static const char head[] = "vblank,work_us,game,sound,arm,media,ta,d3d,done,present,xcopy,xdraw,read,wait,gpu,headers,triangles\n";
             DWORD put;

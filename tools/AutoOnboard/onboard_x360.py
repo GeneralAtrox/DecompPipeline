@@ -17,6 +17,7 @@ import pathlib
 import re
 
 import onboard_stages as S
+import onboard_x360pkg as PK
 
 T = "targets/xbox360_ppc"
 SUFFIXES = (".iso", ".xex")
@@ -42,9 +43,6 @@ def facts(ctx, xex_path):
         x = xex.Xex(pathlib.Path(xex_path).read_bytes())
     except xex.XexError as e:
         raise S.StageError(f"{name}: {e}", ["an XEX2 file xex.py reads"], "a good dump of the disc") from e
-    if x.compression == xex.COMP_NORMAL:
-        raise S.StageError(f"{name} is LZX-compressed, which xex.py does not expand yet",
-                           ["an XEX with no or basic compression"], f"a DP change ({T}/tools/xex.py, LZX)")
     ex = x.execution_info() or {}
     f.update(encryption=x.encryption, compression=x.compression, load_address=x.load_address,
              image_size=x.image_size, entry_point=x.entry_point(), title=ex.get("title_id"))
@@ -63,7 +61,8 @@ def same_title(f, desc):
 
 
 class Disc(S.Built):
-    tools = (f"{T}/tools/xiso.py", f"{T}/tools/xex.py", f"{T}/tools/pdb_readers.py")
+    local_inputs = staticmethod(lambda ctx: local_inputs(ctx))
+    tools = (f"{T}/tools/xiso.py", f"{T}/tools/xex.py", f"{T}/tools/lzx.py", f"{T}/tools/pdb_readers.py")
 
     def calls(self, ctx):
         return ["find the .iso/.xex in the project root", f"{T}/tools/xiso.py: every file, default.xex to "
@@ -71,22 +70,28 @@ class Disc(S.Built):
                 "the retail key: present or not (never printed); --inputs WS: its image.json against the header"]
 
     def run(self, ctx):
-        image = S.find_image(ctx, SUFFIXES)
+        image, kind = PK.find_input(ctx, SUFFIXES)
         S.import_tools(ctx, "xbox360_ppc")
         import xex
         import xiso
         state = ctx.project / S.STATE_DIR
-        files, xpath = [], image
-        if image.suffix.lower() == ".iso":
+        files, xpath, pkg = [], image, ""
+        if kind == "package" or image.suffix.lower() == ".iso":
             xpath = state / "default.xex"
             try:
-                with xiso.Disc(image) as d:
+                with (PK.Package(ctx, image) if kind == "package" else xiso.Disc(image)) as d:
                     files = [(p, n) for p, _s, n, is_dir in d.entries() if not is_dir]
+                    if kind == "package":
+                        pkg = f"STFS {d.magic}, "
+                        if len(d.executables()) != 1:
+                            raise S.StageError(f"{image.name} holds {len(d.executables())} executables: "
+                                               f"{', '.join(d.executables())}", ["one default.xex"], "a person looks")
                     d.extract("default.xex", xpath)
-            except (xiso.DiscError, OSError, ValueError) as e:
-                raise S.StageError(f"{image}: not a disc image xiso.py reads ({e})", [f"an Xbox 360 game disc image "
-                                   "(XDVDFS at offset 0, XGD1, XGD2 or XGD3) in the project root"],
-                                   "a full-disc .iso dump; Xbox Live Arcade packages (STFS) are not taken yet")
+            except (xiso.DiscError, PK.stfs_error(ctx), OSError, ValueError) as e:
+                raise S.StageError(f"{image}: not a disc image xiso.py or a package stfs.py reads ({e})",
+                                   ["an Xbox 360 game disc image (XDVDFS at offset 0, XGD1, XGD2 or XGD3) or an Xbox "
+                                    "Live Arcade STFS package (LIVE / PIRS / CON) in the project root"],
+                                   "a full-disc .iso dump, or the package file (also inside a .7z)")
         f, x = facts(ctx, xpath)
         needs, opened = x.encryption == xex.ENC_NORMAL, True
         have = needs and xex.retail_key(ctx.tool) is not None
@@ -122,12 +127,31 @@ class Disc(S.Built):
             where += f"; catalog inputs from {ws} (same title: {len(SAME)} header facts agree)"
         return {"numbers": {"title ID": f.get("title_id"), "version": f.get("version"),
                             "PE name": f.get("original_pe_name"), "SDK build": f.get("sdk_build"),
-                            "files": len(files), "GB": round(sum(n for _p, n in files) / 2**30, 2),
+                            "package": pkg.rstrip(", ") or "none (disc)", "files": len(files), "GB": round(sum(n for _p, n in files) / 2**30, 2),
                             "encryption": where, "compression": {0: "none", 1: "basic"}.get(x.compression, x.compression)},
                 "paths": {"image": str(image), "xex": str(xpath), **({"inputs": str(inputs)} if inputs else {})},
                 "message": f"{f.get('original_pe_name')} (title {f.get('title_id')}, SDK {f.get('sdk_build')}), "
-                           f"{len(files)} files; {where}",
+                           f"{pkg}{len(files)} files; {where}",
                 "next": []}
+
+
+def local_inputs(ctx):
+    """For a run of this game on another machine (the Game Monitor's server queue, gm_srvjob.prepare): the files of an --inputs
+    workspace made here, where the retail key is (x360setup setup --no-ghidra: the image opened once, its four catalog inputs, no
+    Ghidra), or None when this machine has no key either (the disc stage there then names what is missing). A rented server and
+    MAGNUS hold no key, and the queue had no way to pass --inputs: every retail Xbox 360 game stopped at its disc stage there."""
+    S.import_tools(ctx, "xbox360_ppc")
+    import xex
+    if xex.retail_key(ctx.tool) is None:
+        return None
+    image, _kind = PK.find_input(ctx, SUFFIXES)
+    ws = ctx.project / S.STATE_DIR / "inputs"
+    if not all((ws / n).is_file() for n in INPUTS):
+        rc, tail = S.run_tool(ctx, "inputs", [f"{T}/tools/x360setup.py", "setup", image, ws, "--no-ghidra", "--name", ctx.name], 1800)
+        if rc or not all((ws / n).is_file() for n in INPUTS):
+            raise S.StageError(f"x360setup.py setup exited {rc}: {' | '.join(tail[-3:])}", ["the catalog inputs made here"],
+                               f"read {S.log_path(ctx, 'inputs')}")
+    return [ws / n for n in INPUTS]
 
 
 class Extract(S.Built):
@@ -140,7 +164,8 @@ class Extract(S.Built):
 
     def run(self, ctx):
         dv = ctx.verdicts["disc"]
-        image, src = pathlib.Path(dv["paths"]["image"]), dv["paths"].get("inputs") or dv["paths"]["image"]
+        image = pathlib.Path(dv["paths"]["image"])
+        src = dv["paths"].get("inputs") or (dv["paths"]["xex"] if PK.sniff(image) else image)
         f, _x = facts(ctx, dv["paths"]["xex"])
         ws, reused = S.ws_of(ctx), []
         if (ws / "project.json").exists():
@@ -175,7 +200,8 @@ class Extract(S.Built):
 
     @staticmethod
     def game_data(ctx, image, data, n, total, reused):
-        if image.suffix.lower() != ".iso":
+        package = bool(PK.sniff(image))
+        if image.suffix.lower() != ".iso" and not package:
             return "none (a bare XEX)"
         if total > S.ASSET_LIMIT:
             return f"not extracted ({total / 2**30:.1f} GB, over the 5 GB limit)"
@@ -188,7 +214,7 @@ class Extract(S.Built):
                                [f"{data} removed"], f"delete {data} (disc data only), then run again")
         S.import_tools(ctx, "xbox360_ppc")
         import xiso
-        with xiso.Disc(image) as d:
+        with (PK.Package(ctx, image) if package else xiso.Disc(image)) as d:
             for p, _s, _n, is_dir in d.entries():
                 if not is_dir:
                     d.extract(p, data / p)
@@ -259,7 +285,7 @@ class Census(S.Built):
 class Boot(S.Built):
     """Contract only: the inputs a bounded bring-up try needs, each named with what supplies it. The try itself
     (gen_xbox.py bringup) is not wired: it builds the kit (MSVC, SDL3) and runs the translated game."""
-    tools = (f"{T}/port/tools/gen_xbox.py", f"{T}/port/boundary.json")
+    tools = (f"{T}/port/tools/gen_xbox.py",)  # the game's own port/boundary.json is read in run(); the kit has none of its own
 
     def calls(self, ctx):
         return ["check the bring-up's inputs: the project's Direct3D cut (port/boundary.json), the disc's files, MSVC, "

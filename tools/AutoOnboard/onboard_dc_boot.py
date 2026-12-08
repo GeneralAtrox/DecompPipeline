@@ -22,7 +22,12 @@ import sys
 import time
 
 import onboard_dc as DC
+import onboard_dc_entry as E
+from onboard_dc_entry import hardware, pick_entry, tail_jump  # noqa: F401 (moved there)
 import onboard_dc_bootsplit as BS
+import onboard_dclib as DCL
+import onboard_dc_rejudge as RJ  # the judge again, bounded, after the translator or judge changed
+import onboard_dc_survey as SV  # DP_BOOT_SURVEY=1: every missing piece in one run (off by default)
 from onboard_dc_bootsplit import BOOT_DIR, ERROR_LINE, EXIT_LINE, STUB_LINE, port_log_facts  # noqa: F401 (moved there)
 import onboard_sat as SAT
 import onboard_stages as S
@@ -33,12 +38,7 @@ rem holds logs, settings.txt and saves. The Dreamcast kit reads the game from th
 rem file). The build folder and the arguments are the ones the boot stage proved (its verdict's "launch"); arguments given
 rem to this file come after them (a check adds --headless).
 cd /d "%~dp0"
-if not exist "%~dp0{exe}" (
-  echo {name} is not built yet: run tools/AutoOnboard/autoonboard.py through its boot stage first.
-  pause
-  exit /b 1
-)
-set "CUE="
+{none}set "CUE="
 for %%c in ("%~dp0*.cue" "%~dp0*.gdi") do if not defined CUE set "CUE=%%~fc"
 {disc}if not defined CUE (
   echo No .cue or .gdi disc image beside Start Game.bat.
@@ -47,7 +47,7 @@ for %%c in ("%~dp0*.cue" "%~dp0*.gdi") do if not defined CUE set "CUE=%%~fc"
 )
 start "" "%~dp0{exe}" --disc "%CUE%" --data-directory "%~dp0data"{args} %*
 timeout /t 6 >nul
-"""
+{shell}"""
 DREAMCAST = SAT.Shape(START_BAT, "port.exe", f"port/build/{BOOT_DIR}", (".cue", ".gdi"), "Dreamcast", "DC")
 BOOT_S, BOOT_RUN_S, BOOT_TX_S = 1500, 20, 2400  # the build, a 20 s fixed-clock headless run (NEW_GAME.md 8.4), the judge
 DP_JUDGE = "targets/dreamcast_sh4/translator/tools/dp_judge.py"
@@ -84,6 +84,15 @@ class Project(S.Scaffold):
         return got
 
 
+def scripts_on_path():
+    """pip's ninja and cmake are beside this Python (Scripts); an ssh session's PATH can lack that folder: added for this run when so."""
+    d = pathlib.Path(sys.executable).parent / "Scripts"
+    if shutil.which("ninja") or not (d / "ninja.exe").is_file():
+        return False
+    os.environ["PATH"] = str(d) + os.pathsep + os.environ.get("PATH", "")
+    return True
+
+
 class Machine(S.Built):
     """This checkout's config.local.json has Ghidra, Java, 32-bit MSVC and vcpkg (SDL3 for the kit): taken from another
     checkout or a known place when missing (onboard_sat.machine_settings), and ninja is on PATH. No signature library:
@@ -98,8 +107,13 @@ class Machine(S.Built):
         sets, gone, notes = SAT.machine_settings(ctx.tool, ctx.project)
         if sets:
             S.set_config_local(ctx.tool, sets)
-        if not (shutil.which("ninja") or os.environ.get("NINJA")):
+        import onboard_coverage
+        builds = os.name == "nt" and not onboard_coverage.is_coverage(ctx.project) and getattr(ctx, "boot_prewarm", "") != "off"  # a Linux server and a coverage-only run build no kit (autoonboard sets boot_prewarm off for --coverage; the mark on disc is only written when a left-out stage was planned, so --until symbols has none)
+        if builds and not (scripts_on_path() or shutil.which("ninja") or os.environ.get("NINJA")):
             gone.append(("ninja", "ninja on PATH (the kit build)", "py -3.12 -m pip install ninja"))
+        did, how = DC.ghidra_lang(ctx.tool) if not gone else (None, None)
+        notes += [did] if did else []
+        gone += [("ninja", "the SH-4 tcfix language in Ghidra", how)] if how else []  # "ninja": a command to run, not a config key
         nums = {"settings written": len(sets), "missing": len(gone)}
         if gone:
             cfgf = ctx.tool / "config.local.json"
@@ -130,7 +144,7 @@ def starter(ctx, image):
             "decomp": "../decomp", "entry": {"name": None, "addr": None},
             "image_base": str(cfg.get("load_address") or "8c010000"), "boot_file": None, "disc": disc,
             "sdk": [], "sources": [], "hardware": {},
-            "translator_c": {"dir": f"../decomp/{TX_DIR}", "mode": "only"},
+            "translator_c": {"dir": f"../decomp/{TX_DIR}", "mode": "only", "unproven": True},
             "boot_sha256": [cfg["binary_sha256"]] if cfg.get("binary_sha256") else []}
 
 
@@ -150,53 +164,6 @@ def proto_name(proto):
     return m.group(1) if m else None
 
 
-def hardware(f):
-    """A catalog function the translate stage leaves out (core/orch.tier "excluded": hardware registers or system
-    instructions, before project.json "hw_ops" lists any)."""
-    return bool(f.get("hw_refs") or f.get("sys_ops"))
-
-
-def tail_jump(code, base, addr, size):
-    """Where the function at addr ends by jumping (its last jmp or jsr @Rn, Rn loaded by mov.l @(disp,PC),Rn: a
-    literal), or None. code is the boot file loaded at base. Any other instruction naming Rn in bits 8-11 forgets
-    it, except nop and the stores (mov.b/w/l Rm,@Rn), which leave Rn as it is."""
-    regs, to, off = {}, None, addr - base
-    for i in range(max(off, 0), min(off + size, len(code) - 1) & ~1, 2):
-        op = code[i] | code[i + 1] << 8
-        n = op >> 8 & 15
-        if op >> 12 == 0xD:
-            lit = ((base + i) & ~3) + 4 + (op & 0xFF) * 4 - base
-            if 0 <= lit <= len(code) - 4:
-                regs[n] = int.from_bytes(code[lit:lit + 4], "little")
-        elif op & 0xF0FF in (0x402B, 0x400B):
-            to = regs.get(n)
-        elif op != 0x0009 and not (op >> 12 == 2 and op & 15 in (0, 1, 2)):
-            regs.pop(n, None)
-    return f"{to:08x}" if to is not None else None
-
-
-def pick_entry(ws, cfg):
-    """The machine's entry: the catalog function at the boot file's load address (the code IP.BIN starts), else the
-    lowest catalog function. The kit calls it after its own set-up (runtime/main.c); the game's start-up code then does the
-    SDK's (Spawn's Game_Main is 8c010080, 128 bytes in; Toy Commander's and Power Stone 2's were chosen deeper by a person).
-    A start that touches hardware (hardware(): the translate stage never gives it C, so the run stopped at once on its
-    STUB line, PenPen 2026-11-24: 8c010000 sets the cache and jumps to 8c0100a0) is followed to where it jumps (tail_jump
-    in the boot file, project.json "binary"), at most 4 times. None when the catalog is empty."""
-    cat = {f["addr"]: f for f in json.loads((ws / "state" / "catalog.json").read_text(encoding="utf-8"))["functions"]}
-    load = str(cfg.get("load_address") or "8c010000").lower().removeprefix("0x").zfill(8)
-    addr = load if load in cat else (min(cat) if cat else None)
-    binf = ws / cfg["binary"] if cfg.get("binary") else None
-    code = binf.read_bytes() if binf and binf.is_file() else b""
-    for _ in range(4):
-        if not addr or not code or not hardware(cat[addr]):
-            break
-        to = tail_jump(code, int(load, 16), int(addr, 16), int(cat[addr].get("bytes") or 0))
-        if to not in cat or to == addr:
-            break
-        addr = to
-    return addr
-
-
 def set_entry(ctx, gj):
     """Fills game.json "entry" when a person has not: pick_entry's address, named from the registry when it holds a
     void(void) row there, else a machine row (readable/names/onboard.json, ENTRY_NAME). Returns what was done, or None."""
@@ -207,10 +174,13 @@ def set_entry(ctx, gj):
     machine = (mine.get("functions", {}).get(was.get("addr")) or {}).get("machine") == "autoonboard"
     if was.get("name") and was.get("addr") and not machine:
         return None  # a person's entry stays
-    addr = pick_entry(ws, json.loads((ws / "project.json").read_text(encoding="utf-8")))
+    start = E.start_of(ws, json.loads((ws / "project.json").read_text(encoding="utf-8")))
+    addr = start["addr"]
+    if start["gap"]:
+        start_gap(ctx, ws, start)
     if not addr or (machine and addr == was.get("addr")):
         return None
-    made = []
+    made = [f"start chain: {start['how']}"] if start["how"] else []
     if machine:  # the machine's earlier choice: its row goes (the boot stage chooses better now)
         del mine["functions"][was["addr"]]
         f.write_text(json.dumps(mine, indent=1) + "\n", encoding="utf-8", newline="\n")
@@ -228,7 +198,36 @@ def set_entry(ctx, gj):
     g["entry"] = {"name": proto_name(row.get("proto")), "addr": addr}
     gj.write_text(json.dumps(g, indent=1) + "\n", encoding="utf-8", newline="\n")
     return "; ".join(made + [f"entry {g['entry']['name']} {addr} (machine-chosen: the boot file's start, or where its "
-                             "hardware set-up jumps)"])
+                             "hardware set-up or loader hands over)"])
+
+
+CATALOG_S, PREPARE_S = 1800, 900
+
+
+def start_gap(ctx, ws, start):
+    """The game's start is no catalog function (only a loader's stored address reaches it): project.json
+    catalog_overrides "entry" gets it (as tools/data_funcs.py --add), the catalog is made again (decomp.py catalog) and
+    the function is prepared (tools/prepare_list.py; the translate stage's rows file records it), so the port-form judge
+    translates and judges it like the rest. Raises when the catalog still lacks it."""
+    sys.path.insert(0, str(ctx.tool / "tools"))
+    from common import write_project_json
+    a, pj = start["addr"], ws / "project.json"
+    raw = pj.read_bytes().decode("utf-8")
+    data = json.loads(raw)
+    entries = data.setdefault("catalog_overrides", {}).setdefault("entry", [])
+    if a not in entries:
+        entries.append(a)
+        write_project_json(pj, raw, data)
+    why = f"onboard boot of {ctx.name}: the game's start {a} made a function ({start['how']})"
+    S.run_tool(ctx, "boot", ["decomp.py", "--project", ws, "catalog"], CATALOG_S, why=why, changed=f"catalog_overrides entry {a}")
+    cat = {f["addr"] for f in json.loads((ws / "state" / "catalog.json").read_text(encoding="utf-8"))["functions"]}
+    if a not in cat:
+        raise S.StageError(f"the game's start {a} is not a function of the catalog after decomp.py catalog ({start['how']})",
+                           [f"a catalog function at {a}"], f"read {S.log_path(ctx, 'boot')} (the Ghidra catalog run)")
+    if not (ws / "harness" / a / "meta.json").is_file():
+        S.run_tool(ctx, "boot", ["tools/prepare_list.py", "--project", ws, a, "--slots", "1", "--kill-s", PREPARE_S,
+                                 "--rows", ws / "state" / "wave_game_prepare.tsv"], PREPARE_S + 300,
+                   why=f"onboard boot of {ctx.name}: prepare the game's start {a}", produces=ws / "harness" / a)
 
 
 def harnesses(ws):
@@ -267,7 +266,7 @@ def boot_inputs(ctx, gj):
                     "--sp-input --all (this stage runs it)"))
     if not game_config.vcvars32():
         out.append(("32-bit MSVC (vcvars32.bat)", 'Visual Studio 2022 C++ and config.local.json "vcvars"'))
-    if not (shutil.which("ninja") or os.environ.get("NINJA")):
+    if not (scripts_on_path() or shutil.which("ninja") or os.environ.get("NINJA")):
         out.append(("ninja on PATH", "py -3.12 -m pip install ninja"))
     return out
 
@@ -285,12 +284,13 @@ def judge_port_form(ctx, ws, txd):
         raise S.StageError(f"no Ghidra harnesses in {ws / 'harness'}: the Dreamcast translator works per prepared "
                            "function", ["the translate stage's harnesses"], "autoonboard.py --from translate")
     rc, tail = S.run_tool(ctx, "boot", [DP_JUDGE, "--ws", ws, "--out", txd, "--sp-input", "--all", "--memo",
-                                        txd / MEMO], BOOT_TX_S,
+                                        txd / MEMO, *RJ.keep_args(txd)], RJ.bound(ctx, BOOT_TX_S, RJ.BUILD_KEEP_S, "the judge"),
                           why=f"onboard boot of {ctx.name}: the translator's C in port form for {n} harness(es)",
-                          produces=txd, changed=f"{n} harnesses")
+                          produces=txd, changed=f"{n} harnesses, judge files {RJ.stamp(ctx.tool)}")
     if not DC.tx_count(txd):
         raise S.StageError(f"dp_judge.py exited {rc}, no C in {txd}: {' | '.join(tail[-3:])}",
                            ["the translator's C judged in port form"], f"read {S.log_path(ctx, 'boot')}")
+    RJ.record(ctx.tool, txd)
     return DC.tx_count(txd)
 
 
@@ -319,14 +319,16 @@ def step_seconds(steps, judge_s, reused):  # the port-form judge's seconds, then
 class Boot(S.Built):
     after = ("translate",)  # needs the translate stage's harnesses; a partial pass is enough (autoonboard.ordered)
     tools = ("port/tools/build.py", "port/tools/gen_port.py", "port/tools/game_config.py", DP_JUDGE, "tools/jobreg.py",
-             "tools/bounded.py")
+             "tools/bounded.py", "tools/data_funcs.py", *DCL.Symbols.tools)
 
     def calls(self, ctx):
-        return ["Start Game.bat and the catalogue entry (DREAMCAST shape)",
+        return ["the symbols stage's Dreamcast library naming first, when readable/names/library.json is missing or older "
+                "than its inputs (onboard_dclib.ensure)", "Start Game.bat and the catalogue entry (DREAMCAST shape)",
                 "port/game.json: a starter when there is none; the entry machine-chosen (the boot file's start) with a "
                 f"registry row readable/names/{REGISTRY} when a person has set none",
                 f"tools/jobreg.py run -- tools/bounded.py {BOOT_TX_S} -- {DP_JUDGE} --ws WS --out WS/{TX_DIR} --sp-input "
-                f"--all --memo WS/{TX_DIR}/{MEMO} (every harness the translate stage made; again when some are not judged)",
+                f"--all --memo WS/{TX_DIR}/{MEMO} --keep-pass RESULTS (again when some are not judged or the translator or "
+                "judge files changed: onboard_dc_rejudge.py)",
                 f"tools/jobreg.py run -- tools/bounded.py {BOOT_S} -- port/tools/build.py --game <project>/port "
                 f"--build-dir {BOOT_DIR} --no-build-gc --run --seconds {BOOT_RUN_S} -- --fixed-clock 1",
                 f"read port/build/{BOOT_DIR}_run/port.log: EXIT line, vertical blanks, STUB lines (missing functions)"
@@ -334,6 +336,7 @@ class Boot(S.Built):
 
     def run(self, ctx):
         port, made = ctx.project / "port", [m for m in launcher(ctx) if not m.startswith("kept ")]
+        made += [x for x in [DCL.ensure(ctx)] if x]  # the library names first when missing or out of date (symbols stage)
         gj, ws = port / "game.json", S.ws_of(ctx)
         if not gj.exists():
             port.mkdir(parents=True, exist_ok=True)
@@ -342,37 +345,43 @@ class Boot(S.Built):
             made.append(f"wrote a starter {gj}")
         got = set_entry(ctx, gj)
         made += [got] if got else []
+        made += [x for x in (E.unproven_on(ws, gj, REGISTRY), E.console_on(gj), E.auto_entries(ctx, ws),
+                             RJ.prepare_new(ctx, ws)) if x]  # prepare_new: catalog functions translate never prepared
         g = json.loads(gj.read_text(encoding="utf-8"))
         txd = (gj.parent / ((g.get("translator_c") or {}).get("dir") or f"../decomp/{TX_DIR}")).resolve()
         t0 = time.monotonic()
-        ntx = judge_port_form(ctx, ws, txd) if harnesses(ws) and (not DC.tx_count(txd) or unjudged(ws, txd)) \
+        redo = RJ.due(ctx.tool, txd)
+        made += [f"judged again: {redo}"] if redo and harnesses(ws) else []
+        ntx = judge_port_form(ctx, ws, txd) if harnesses(ws) and (not DC.tx_count(txd) or unjudged(ws, txd) or redo) \
             else DC.tx_count(txd)
-        judge_s = round(time.monotonic() - t0, 1)
+        judge_s, made = round(time.monotonic() - t0, 1), made + RJ.cut_notes(ctx)  # a job bounded to end in the press
         gone = boot_inputs(ctx, gj)
         if gone:
             lab = [label(w) for w, _ in gone]
             raise S.StageError("no build tried: " + "; ".join(made + [f"{len(gone)} input(s) missing: " + ", ".join(lab)]),
                                [w for w, _ in gone], " | ".join(f"{x}: {s}" for x, (_, s) in zip(lab, gone)))
-        BS.before_boot(port)  # DP_BOOT_SPLIT: an earlier gap boot ends first; off, its marker goes
+        t_try = BS.before_boot(port)  # DP_BOOT_SPLIT: an earlier gap boot ends first; off, its marker goes
         rc, tail = S.run_tool(ctx, "boot", ["port/tools/build.py", "--game", port, "--build-dir", BOOT_DIR,
                                             "--no-build-gc", "--run", "--seconds", BOOT_RUN_S, "--", "--fixed-clock",
-                                            "1", *BS.gate_args()], BOOT_S, why=f"onboard boot try of {ctx.name}: build and a "
+                                            "1", *(SV.port_args() or BS.gate_args())], RJ.bound(ctx, BOOT_S), why=f"onboard boot try of {ctx.name}: build and a "
                                                               f"{BOOT_RUN_S} s headless run",
                               changed=f"{ntx} translated; {DC.tx_key(ctx, gj, txd)}")
         bdir = port / "build" / BOOT_DIR
-        exe = bdir / "port.exe" if (bdir / "port.exe").is_file() else None
         reused = any(S.REUSED in ln for ln in tail)
-        plog = BS.after_gate(ctx, port, reused, BOOT_RUN_S, ["--fixed-clock", "1"]) if exe else BS.rdir(port) / "port.log"
+        exe = bdir / "port.exe" if (bdir / "port.exe").is_file() and BS.ran_now(port, t_try, reused) else None
+        plog = BS.after_gate(ctx, port, reused, BOOT_RUN_S, ["--fixed-clock", "1"]) if exe else pathlib.Path(BS.NO_RUN)
         f = port_log_facts(plog)
         nums = {"translated (port form)": ntx, "harnesses": harnesses(ws), "entry": g["entry"].get("addr"),
                 "built": bool(exe), "vertical blanks": f["vb"], "ended by": f["exit"] or f"no EXIT line (rc {rc})",
                 "scenes drawn": f["scenes"], "stubs hit": len(f["stubs"]),
                 "first stubs": ", ".join(f"{a} {n}" for _, a, n in f["stubs"][:5]) or "none",
-                **step_seconds(port / "build" / f"{BOOT_DIR}.steps.jsonl", judge_s, reused), **BS.pending_nums(port)}
+                **step_seconds(port / "build" / f"{BOOT_DIR}.steps.jsonl", judge_s, reused), **BS.pending_nums(port),
+                **(SV.write(ctx.project, plog) if SV.on() and exe else {})}
         if not exe or not SAT.ran_enough(f["exit"], f["vb"]):
             raise S.StageError(f"boot: {'built' if exe else 'not built'}, build.py exit {rc}, {f['vb']} vertical blanks, "
-                               f"ended by {f['exit'] or 'no EXIT line'}; {len(f['stubs'])} missing function(s) called; "
-                               f"first error: {f['first'] or ' | '.join(tail[-2:])}",
+                               f"ended by {f['exit'] or 'no EXIT line'}; {E.missing_text(ws, txd, f['stubs'], g['entry'])}"
+                               + (f"; first error: {f['first']}" if f["first"] else "" if exe else
+                                  f"; last lines: {' | '.join(tail[-2:])}"),
                                [f"a headless run that reaches {SAT.HEADLESS_MIN_VB} vertical blanks" if exe
                                 else "a port that builds"],
                                f"read {S.log_path(ctx, 'boot')} and {plog}; the STUB lines are the work list (GAPS.md)",

@@ -11,6 +11,7 @@
 #include "port_dispatch.h"
 #include "overlay.h"
 #include "game_log.h"
+#include "host.h"
 
 #define DISPATCH_TOP 40u
 
@@ -132,6 +133,7 @@ static void fatal(EXCEPTION_POINTERS *ep)
                       : "",
                   c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi, c->Ebp, c->Esp);
         game_log_end(how, 3, 1);
+        host_stopped(how, 3, HOST_STOPPED_CRASH); /* an interactive window stays, on the stopped screen */
     }
     ExitProcess(3);
 }
@@ -140,12 +142,14 @@ static void fatal(EXCEPTION_POINTERS *ep)
  * gets a jump to its host function (E9 rel32), and those pages become executable. A function shorter than the jump
  * gets a short jump (EB rel8) to a jump placed in the dead SH-4 bytes of a thunked neighbour (past its own jump,
  * within its first TRAMP_SPAN bytes), or ud2 if none is in reach (the handler takes that fault as a call). The
- * SH-4 bytes are code, which the port never reads as data. Thunked calls are not counted in dispatch_report.
+ * SH-4 bytes of a body are code, which the port never reads as data; a row's span stops at its body's end (bytes),
+ * since what follows may be data the translated C reads (an SHC block move's jump table). Thunked calls are not
+ * counted in dispatch_report.
  * --thunks off keeps them all on the fault. */
 #define TRAMP_SPAN 64u
 
 typedef struct {
-    u32 addr, end, free; /* free: the next byte a trampoline may use (end: none) */
+    u32 addr, end, free, lim; /* free: the next byte a trampoline may use (end: none); lim: the body's end (0 unknown) */
     PortFn fn;
 } Thunk;
 
@@ -178,8 +182,11 @@ void dispatch_thunks(u32 lo, u32 hi)
             if (r->addr < lo || r->addr >= hi || !r->fn || (r->addr & 1u)) continue;
             t[k].addr = r->addr;
             t[k].end = hi;
+            t[k].lim = r->bytes ? r->addr + r->bytes : 0u;
             t[k++].fn = r->fn;
         }
+    for (u32 i = 0; i < k; i++)
+        if (t[i].lim && t[i].lim < t[i].end) t[i].end = t[i].lim;
     for (u32 i = 0; i < k; i++) {
         u32 span = t[i].end - t[i].addr;
         t[i].free = t[i].end;

@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include "path_utf8.h" /* paths are UTF-8: port_fopen and the Windows calls made wide */
 #include "exit_codes.h" /* PORT_EXIT_*: the exit codes every console ends a run with */
 
 /* The kits' judged headers (rd_rt.h, tc_rt.h) declare these same names; an identical typedef is allowed twice in C11,
@@ -108,10 +109,6 @@ typedef struct HostPad {
     u8 l, r;   /* triggers, 0..255 */
     s8 x, y;   /* stick, -128..127; y is negative up */
 } HostPad;
-#if defined(PORT_DREAMCAST_FRONTEND) || defined(PORT_SATURN_FRONTEND)
-void host_frontend_pad(HostPad *pad); /* pre-game UI, through the host devices, without recording a tick */
-#endif
-
 u32 host_pads_read(HostPad pad[HOST_PADS]); /* samples the host now, once per game input poll; bit p of the result:
                                                player p + 1 has a controller (player 1 always), up to port_pads_max */
 /* After host_pads_read: player's right stick, -128..127 each way (y negative up), 0 at rest; recorded per player, so a

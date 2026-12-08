@@ -13,6 +13,7 @@
 //   --assets DIR                    the disc image is the .cue or .gdi in DIR (what --setup-only copied)
 //   --setup-only, --verify-assets   runtime/install.c, without a window or sound
 //   --no-dialog                     no message box, even for a crash
+#include <clocale>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -21,6 +22,7 @@
 #include <windows.h>
 #include "host.h"
 #include "host_internal.hpp"
+#include "path_utf8.h"
 
 // Hybrid laptops (an Intel or AMD integrated GPU beside an NVIDIA or AMD one): these two exports from the exe ask the
 // drivers to run the program on the discrete GPU. They live here, in the object that holds main(), so every Core-built
@@ -79,8 +81,16 @@ int install(int argc, char **argv, const char *data)
 
 } // namespace
 
-int main(int argc, char **argv)
+int main(int, char **)
 {
+    // Paths are UTF-8 (port/CONTRACT.md "Paths"): the command line is taken wide and handed on as UTF-8, and the C
+    // library's narrow opens read UTF-8, so a disc or folder outside the ANSI code page (a Japanese disc name on an
+    // English Windows) opens. LC_CTYPE only: numbers print and parse as before. Before anything opens a file.
+    const bool utf8_crt = std::setlocale(LC_CTYPE, ".UTF8") != nullptr;
+    int argc = 0;
+    char **argv = port_utf8_argv(&argc);
+    if (!utf8_crt)
+        port_log_early("paths: this C library has no UTF-8 locale; a path outside the ANSI code page may not open\n");
 #if defined(__SANITIZE_ADDRESS__)
     // An AddressSanitizer build's planted error (tools/build.py --asan, DP_ASAN_PLANT=1): one byte written past a heap block,
     // so a checked run proves that the build reports one before its silence is taken as clean.
@@ -97,6 +107,7 @@ int main(int argc, char **argv)
         std::printf("%s\n", port_console.version);
         return 0;
     }
+    if (has_flag(argc, argv, "--stopped-screen")) return host::stopped_screen_main(); // host_stopped.cpp started it
     bool installing = has_flag(argc, argv, "--setup-only") || has_flag(argc, argv, "--verify-assets");
     bool scripted = (fixed && std::strcmp(fixed, "0") != 0) || has_flag(argc, argv, "--headless") || installing;
     // --no-window is a play run (settings, defaults, game log, log rotation) that opens nothing: not scripted
@@ -146,6 +157,7 @@ int main(int argc, char **argv)
         char image[1024];
         if (!port_find_image(assets, image, sizeof image)) {
             std::fprintf(stderr, "error: no disc image (.cue or .gdi) in %s\n", assets);
+            host_stopped("no disc image (.cue or .gdi) in the --assets folder", 4, HOST_STOPPED_AUTO);
             return 4;
         }
         args.insert(args.end(), {"--disc", image});
@@ -154,5 +166,8 @@ int main(int argc, char **argv)
     std::vector<char *> list;
     for (std::string &a : args) list.push_back(a.data());
     list.push_back(nullptr);
-    return port_main(static_cast<int>(args.size()), list.data());
+    int code = port_main(static_cast<int>(args.size()), list.data());
+    // A start-up the kit gave up on (no disc, no device, no boot file): its log says why; the window says so too.
+    if (code) host_stopped("the start-up stopped before the game ran (the log above says why)", code, HOST_STOPPED_AUTO);
+    return code;
 }

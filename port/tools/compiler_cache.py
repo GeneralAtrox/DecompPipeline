@@ -48,12 +48,23 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 
 import build_steps
 
 MARKS = ("port_files.cmake", "CMakeCache.txt")  # a gen_port.py output folder, a build folder
 ON = os.environ.get("DP_COMPILER_CACHE", "auto").strip()
 BIN = pathlib.Path("sccache") / "bin" / "sccache.exe"
+DROPPED = re.compile(r"^sccache: error: .*$", re.M)
+DIAG = re.compile(r": (fatal )?error|\bLNK\d{4}\b|CMake Error", re.I)
+
+
+def client_fault(rc, out):
+    """True when a build failed only because a compile's sccache client lost its server: an 'sccache: error' line and no
+    compiler, linker or CMake error. On Windows a client that cannot reach the busy server starts one of its own on the
+    same port and fails ('Only one usage of each socket address', os error 10048), though the code is fine: the Game
+    Monitor's Dynamite Cop boot, 2026-12-07, lost 1 of 5,684 compiles that way and the build stopped."""
+    return bool(rc) and bool(DROPPED.search(out)) and not DIAG.search(DROPPED.sub("", out))
 
 
 def _found(kit):
@@ -153,6 +164,17 @@ class Cache:
             rc, out = run([str(self.exe), "--start-server"], 120, env=self.env)
             if rc:
                 raise SystemExit(f"sccache --start-server failed ({rc}): {out[-500:]}")
+
+    def again(self, go):
+        """go() is the build (rc, out); built once more when only the cache's client failed (client_fault): Ninja
+        compiles again just the objects that failed."""
+        rc, out = go()
+        if self.exe and client_fault(rc, out):
+            print("compiler cache: a compile failed only in sccache's client (no compiler error); building again once",
+                  flush=True)
+            rc, more = go()
+            out += "\ncompiler cache: built again once (sccache client fault)\n" + more
+        return rc, out
 
     def stop(self, run):
         """Stops this folder's server; returns its counts as one line for the build log ('' when off), and the refusal

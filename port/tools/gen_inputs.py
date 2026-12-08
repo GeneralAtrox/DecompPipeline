@@ -299,8 +299,9 @@ class GlueKeep:
             cache = getattr(paths.read_json, "cache", None)
             if cache is not None:  # DP_META_CACHE: the file's size and time stand for its content, no re-serialising
                 meta = cache.sig(mp, meta)
-            keys[a] = hashlib.sha256(json.dumps([a, prefix, src.as_posix(), DirStat.state(src), meta], sort_keys=True,
-                                                default=str).encode()).hexdigest()
+            unproven = None if prefix else tx_port.tx_unproven.CHOSEN.get(a)  # its glue's first-call line
+            keys[a] = hashlib.sha256(json.dumps([a, prefix, src.as_posix(), DirStat.state(src), meta, unproven],
+                                                sort_keys=True, default=str).encode()).hexdigest()
             row = self.old.get(a)
             if row and row[0] == keys[a]:
                 self.rows[a] = row

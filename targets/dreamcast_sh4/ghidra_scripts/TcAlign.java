@@ -39,7 +39,10 @@ final class TcAlign {
 
     // TcPrepare, after the reach and bound passes: per set, up to as many vectors as were left out, from a generator
     // of their own (ids after every other vector's), at most 8 tries each, within the first pass's budget. A try that
-    // is invalid or makes an address error again is dropped (no refusal), as is one writeVector leaves out.
+    // is invalid or makes an address error again is dropped (no refusal), as is one writeVector leaves out. A set
+    // still short of the checker's minValid when that budget ends gets oracleRescueS of work more, once (Dynamite Cop
+    // 8c0ebde0: 50 of 225 dev and 10 of 56 hidden written, 33 and 8 replaced when the first pass's budget ran out); a
+    // function both sets serve never gets it, so its vectors are unchanged.
     void replace(TcVectors t, TcBase.Proto proto, List<Long> globals, List<String> hints, long seed) {
         if (!any()) return;
         boolean[] lowPtr = new boolean[4];
@@ -51,11 +54,17 @@ final class TcAlign {
         List<Long> consts = t.facts.coverageInputs || t.rescued ? TcGuide.constants(t.listing, t.body, t::poolValue)
             : List.of();
         long end = TcBudget.of(t.facts, t.facts.oracleBudgetS);
-        int id = t.valid[0] + t.valid[1];
+        int id = Math.max(t.valid[0] + t.valid[1], t.idNext);  // idNext: after the extra passes' ids (TcRescue.extra)
+        boolean more = false;  // the extra budget given
         for (int s = 0; s < 2; s++) {
             t.rnd = new Random(seed * 31 + (s + 2) * 0x5bd1e995L);
             for (int want = dropped[s], tries = 0, idTry = 0; replaced[s] < want && tries < want * 8; tries++) {
-                if (TcBudget.over(t.work(), end)) return;
+                if (TcBudget.over(t.work(), end)) {
+                    if (more || t.facts.oracleRescueS <= 0 || t.facts.minValid <= 0) return;
+                    if (valid[s] + replaced[s] >= Math.min(t.facts.minValid, valid[s] + dropped[s])) break;  // this set has enough
+                    more = true;
+                    end = t.work() + TcBudget.of(t.facts, t.facts.oracleRescueS);
+                }
                 TcInputs.Vec[] box = {null};
                 TcOracle.Result r = t.attempt(proto, globals, hints, seed, id, idTry++, lowPtr, consts, t.rescued, box,
                                               new int[1]);

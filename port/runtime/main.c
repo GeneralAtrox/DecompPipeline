@@ -30,6 +30,7 @@
  *            [--hw-out FILE] [--hw-tex FILE] [--hw-strip L:S:V@F] [--hw-watch-ram A@F] [--hw-watch-vram A:N@F]
  *                                  (the hardware check, with --lockstep; hw_check.c)
  *            [--diag-skip FILE] [--diag-cover FILE]   (bring-up sweeps, tools/bu_sweep.py; diag.c)
+ *            [--survey 1]         (the boot survey: every missing piece in one run, bring-up only; survey.c)
  *            [--ssaa 2|4] [--aniso N]   (look-review prototypes, off by default: supersampling, anisotropic
  *                                  filtering; runtime/gfx/gfx_present.c, pvr/pvr_states.c)
  */
@@ -37,9 +38,6 @@
 #include <string.h>
 #include <windows.h>
 #include "port.h"
-#ifdef PORT_DREAMCAST_FRONTEND
-#include "port_host.h"
-#endif
 #include "platform.h"
 #include "gfx/gfx.h"
 #include "host.h"
@@ -51,11 +49,13 @@
 #include "play_stats.h"
 #include "frame_cost.h"
 #include "work_count.h"
+#include "survey.h"
 
 #ifdef PORT_CHECKED
 #include <rtcapi.h>
 #include <stdarg.h>
 #include <wchar.h>
+#include "path_utf8.h"
 #endif
 
 static HANDLE g_game_thread;
@@ -97,7 +97,7 @@ static void log_game_thread(void)
      * that a hang outside port.exe is not read as one in the last port.exe caller the scan below finds. */
     if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                            (LPCSTR)(uintptr_t)c.Eip, &in) && in)
-        GetModuleFileNameA(in, path, sizeof path);
+        port_module_file_name(in, path, sizeof path);
     const char *name = strrchr(path, '\\') ? strrchr(path, '\\') + 1 : path;
     port_log("game thread: eip %s+%08x (port.exe+%08x) esp %08lx\n", name, (u32)(c.Eip - (uintptr_t)in),
              (u32)(c.Eip - img), c.Esp);
@@ -131,6 +131,7 @@ static const char *end_words(const char *why, int code)
 void port_exit(const char *why, int code)
 {
     if (InterlockedExchange(&g_exiting, 1)) return;
+    survey_stop(); /* --survey 1 only */
     port_log("EXIT: %s after %u vertical blanks\n", why, port_vblank_count());
     play_stats_report();
     work_count_report();
@@ -145,6 +146,7 @@ void port_exit(const char *why, int code)
     prof_report();
     lockstep_close();
     port_log_flush();
+    host_stopped(why, code, !strcmp(why, "the entry function returned") ? HOST_STOPPED_ENTRY : HOST_STOPPED_AUTO);
     ExitProcess((UINT)code);
 }
 
@@ -180,6 +182,9 @@ static DWORD WINAPI watchdog(void *arg)
 
 /* 0 when the boot file is loaded, else the exit code: PORT_EXIT_DISC the disc is missing or unreadable,
  * PORT_EXIT_OTHER_GAME it has no boot file. */
+static u8 *g_boot_image;
+static u32 g_boot_size;
+
 static int load_boot(const char *image, const char *dump)
 {
     PortDisc *d = disc_open(image);
@@ -214,8 +219,17 @@ static int load_boot(const char *image, const char *dump)
             fclose(f);
         }
     }
-    free(data);
+    port_bios_init(); /* the boot ROM's system-call vectors, as it leaves them (bios_dc.c) */
+    g_boot_image = data; /* kept: the thunks overwrite function starts in guest RAM (port_boot_image) */
+    g_boot_size = size;
     return 0;
+}
+
+/* The boot file as the disc holds it, before any thunk was written over it: code a kit module reads (guest_ctx.c). */
+const u8 *port_boot_image(u32 *size)
+{
+    if (size) *size = g_boot_size;
+    return g_boot_image;
 }
 
 /* Called by the host's main (base/host_main.cpp) with the saved settings and the defaults before the command line. */
@@ -247,7 +261,7 @@ int port_main(int argc, char **argv)
                  (used = scene_dump_option(a, v)) == 0 && (used = game_log_option(a, v)) == 0 &&
                  (used = lockstep_option(a, v)) == 0 && (used = diag_option(a, v)) == 0 &&
                  (used = prof_option(a, v)) == 0 && (used = xcost_option(a, v)) == 0 && (used = play_stats_option(a, v)) == 0 && (used = work_count_option(a, v)) == 0 &&
-                 (used = pace_option(a, v)) == 0)
+                 (used = pace_option(a, v)) == 0 && (used = survey_option(a, v)) == 0)
             used = 1; /* unknown: skipped */
     }
     port_log_open(log);
@@ -273,11 +287,9 @@ int port_main(int argc, char **argv)
     }
     port_log("dispatch: %d guest functions\n", dispatch_count());
     diag_install();
+    survey_start(); /* --survey 1 only */
     int boot = load_boot(image, dump);
     if (boot) return boot;
-#ifdef PORT_DREAMCAST_FRONTEND
-    if (dc_menu_requested(argc, argv)) dc_menu_before_game();
-#endif
     DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &g_game_thread, 0, FALSE,
                     DUPLICATE_SAME_ACCESS);
     if (g_seconds) CreateThread(NULL, 0, watchdog, NULL, 0, NULL);

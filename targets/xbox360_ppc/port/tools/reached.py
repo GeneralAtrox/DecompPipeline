@@ -55,7 +55,7 @@ def main():
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     cat = json.loads((pathlib.Path(a.ws) / "catalog_inputs.json").read_text(encoding="utf-8"))
-    print(update(a.out, a.ws, {int(f["addr"], 16) for f in cat["functions"] if f["kind"] == "function"}))
+    print(update(a.out, a.ws, {int(f["addr"], 16) for f in cat["functions"] if f["kind"] in ("function", "funclet")}))
 
 
 if __name__ == "__main__":

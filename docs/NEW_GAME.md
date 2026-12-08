@@ -21,8 +21,7 @@ for a function picked for rewrite, or one someone must debug or change, not for 
   judged and translated as one unit (`tools/asm_modules.py`, `tools/mid_entries.py`); a callee's stores into the
   store queues; hints for callee results drawn from a range, run flags and mocked readers. Each change landed
   only on proof that the judge lost none of the mutants it killed before.
-- **Prepare:** `ghidra_kill_s` gives a slow machine more wall time without changing any stamp; a failed prepare
-  keeps the old harness. `tools/selective_restamp.py` refreshes only the harnesses a judge change touches.
+- **Prepare:** `ghidra_kill_s` gives a slow machine more time without changing any stamp; a failed prepare keeps the old harness. `tools/selective_restamp.py` refreshes only the harnesses a judge change touches.
 - **Port kit** (port/README.md lists every module; port/CONTRACT.md each SDK module and the game.json key that turns it on): Kamui 1, more of
   Kamui 2, ADX and Sofdec movies with sound, a game's own sound driver on an emulated AICA ARM7, the VMU screen,
   save file images, the console's heap layout, fibres, gdFs and ADXF, controllers set up without
@@ -70,7 +69,7 @@ also run on a partial pass (`--only gaps`, `--only boot`). When the job registry
 whose result this project lacks (a project made again), the stage runs it once more with `--changed` saying so.
 
 **Xbox 360** (`tools/AutoOnboard/onboard_x360.py`, `tools/AutoOnboard/onboard_symbols.py`): the disc is an `.iso` (XDVDFS: offset 0, XGD1,
-XGD2, XGD3) or a bare `.xex` in the game folder; title updates (delta patches) and LZX-compressed XEXes are refused. A
+XGD2, XGD3) or a bare `.xex` in the game folder; title updates (delta patches) are refused (LZX and basic compression are expanded). A
 retail-encrypted XEX needs the console's retail key on the build box (`"xex_retail_key"` in DecompPipeline's
 `config.local.json`, or `DP_XEX_RETAIL_KEY`; only the user supplies it, and no stage prints or copies it). Without it
 the disc stage stops naming it, unless `--inputs <workspace>` names a workspace of the same title made where the key
@@ -171,11 +170,12 @@ python targets/dreamcast_sh4/tools/gdrom.py scan <image.gdi|.cue> <disc_scan.tsv
 ```
 
 It scores every file as SH-4 code and lists the candidates. The boot file is the decomp's main binary. Any other
-candidate that is the game's own code (an overlay, as Spawn's 28 are) needs a workspace of its own; another
+candidate that is the game's own code (an overlay, as Spawn's 28 are) needs a workspace of its own (AutoOnboard's
+census makes one per program it can place, `<game>/decomp-<NAME>`: tools/AutoOnboard/onboard_dc_programs.py); another
 program (Power Stone 2's DreamPassport browser, the Sega loaders MAIGO/SG_DPLDR) is not the game. Small files
 can be false hits: look at a candidate before you act on it. For each candidate it also prints:
-- the link form: a boot file linked at `0x0c...` (the P0 mirror; Spawn and Power Stone 2 are) needs
-  `"seed_functions": true` in project.json, or Ghidra finds only a fraction of the functions;
+- the link form: a boot file linked at `0x0c...` (the P0 mirror; Spawn and Power Stone 2 are) finds 45%
+  of its functions without `"seed_functions": true` (Dynamite Cop 3,280 of 5,931), a `0x8c...` file 89% (PenPen 7,081 of 7,939); on for every game;
 - the library version strings (Kamui, Shinobi, the NAOMI LIBRARY, CRI, modem...): this is the library list you
   name in step 3.
 
@@ -192,9 +192,9 @@ A folder with `project.json`. Toy Commander's is the template; the fields a new 
 | `references` | 2-3 functions you decompile by hand first: the controls that prove the judge works (`[]` until setup) |
 | `broken_control` | one reference plus a deliberately wrong copy of it, which must FAIL |
 | `port` | the monitor UI's port (one per workspace that serves at the same time) |
-| `seed_functions` | `true` for a game linked at `0x0c...` (step 1's scan says so); harmless otherwise |
+| `seed_functions` | `true`, written by onboarding for every Dreamcast game |
 | `ghidra_timeout_s` | one function's prepare (default 900 s); setup, catalog, seed and graph get `ghidra_setup_timeout_s` (default 3600 s) |
-| `ghidra_kill_s` | the wall time before one function's prepare is killed (default: `ghidra_timeout_s`). The oracle budget in the facts still comes from `ghidra_timeout_s` (counted in work with `oracle_work_per_s`), so raising this lets a loaded or slower machine finish the same harness without changing any stamp; machine-local, e.g. in config.local.json |
+| `ghidra_kill_s` | the time before one function's prepare is killed (default: `ghidra_timeout_s`): wall time, and on a full machine also the worker's CPU time scaled to a quiet machine's, at most 3 limits of wall time (`core/kill_limit.py`). The oracle budget in the facts still comes from `ghidra_timeout_s` (counted in work with `oracle_work_per_s`), so raising this lets a loaded or slower machine finish the same harness without changing any stamp; machine-local, e.g. in config.local.json |
 | `sq_copy_callees` | block copies whose stores into the store queues the oracle must count: `{"callee": {"rK": "lo-hi"}}`, the register holding the queue offset and its range (Spawn's vertex copy 8c0d7b40). Only when a row that copies to the queue fails or draws nothing |
 
 Then, in this order (the references need the catalog and the disassembly):
@@ -349,7 +349,7 @@ The kit holds no game code; your game's repository holds a port folder with:
    `must_work` and `fsca_table`. port/CONTRACT.md lists every key.
 2. `sdk`: the kit modules whose function names your registry has. `python xproject.py --project <workspace>
    --from <earlier workspace> names` carries names over for byte-identical library functions; leave out a module
-   your registry lacks names for and write your own. With `sy_sys`, also `console` (country, language, broadcast).
+   your registry lacks names for and write your own. With `sy_sys`, also `console` (country, language, broadcast). A module that needs nothing from your headers (`sy_g2`; `sy_sys` once `console` is set) is added by the build when your registry names one of its functions (`port/tools/sdk_auto.py`); the Dreamcast symbols stage (`targets/dreamcast_sh4/tools/libmatch.py`) names the library functions from the named games and reference maps.
 3. `sources` and `hardware`: new C for your game-range hardware functions (game.json `hardware` names them, and
    the build checks the names against the registry) and for any SDK replacement bound to your own code.
 4. Build and run, always bounded and with `--seconds`:

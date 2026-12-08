@@ -8,9 +8,11 @@
  * 0x0c..0x0f), so a pointer a game derives with an other-copy bit (a game's 0x8e070d3e, a hook stored in the 0x0e copy)
  * is mapped too, in P0, P1 and P2 form, and so is each copy's P0 and P3 alias with other top three bits (the MMU is off:
  * 0x2c.., 0x4c.., 0x6c.., 0xcc..): best effort, a view that cannot be mapped is logged and left out. */
+#include <stdio.h>
 #include <string.h>
 #include <windows.h>
 #include "port.h"
+#include "aica_arm.h"
 
 static const u32 g_mirrors[] = {GUEST_MIRROR_BASE, GUEST_UNCACHED_BASE, GUEST_SQ_BASE,
                                  GUEST_SQ_BASE + GUEST_RAM_SIZE, GUEST_SQ_BASE + 2u * GUEST_RAM_SIZE,
@@ -29,6 +31,31 @@ static const u32 g_mirrors[] = {GUEST_MIRROR_BASE, GUEST_UNCACHED_BASE, GUEST_SQ
 #define OC_ADDR_ARRAY_SIZE 0x10000u
 
 static int map_view_as(HANDLE sec, u32 base, const char *what);
+static void p4_blocks_init(void);
+/* Video memory's 32-bit path (physical 0x05000000..0x057fffff, 8 MB) as plain storage in its P2 and P1 forms, bring-up
+ * only like the register block: a Kamui that runs as translated C (its kit module not set up for the game) clears and
+ * fills it there, which faulted. The kit's renderer keeps texture memory of its own (pvr/, the 64-bit window); nothing
+ * here reaches it, and no game that boots stores here. Pages are committed by the system as they are first written. */
+#define VRAM32_PHYS 0x05000000u
+#define VRAM64_PHYS 0x04000000u /* the 64-bit path too: Kamui 2's kmiCopyToFrameBuffer stores there (Dynamite Cop) */
+#define VRAM32_SIZE 0x00800000u
+static const u32 g_vram32[] = {0xa0000000u | VRAM32_PHYS, 0x80000000u | VRAM32_PHYS, 0xa0000000u | VRAM64_PHYS,
+                               0x80000000u | VRAM64_PHYS};
+
+static void vram32_init(void) /* a section per path, plain storage: the renderer reads neither (a later stop) */
+{
+    HANDLE sec = NULL;
+    for (u32 i = 0; i < sizeof g_vram32 / sizeof g_vram32[0]; i++) {
+        if (i % 2 == 0) sec = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, VRAM32_SIZE, NULL);
+        if (sec && MapViewOfFileEx(sec, FILE_MAP_ALL_ACCESS, 0, 0, VRAM32_SIZE, (void *)(uintptr_t)g_vram32[i])
+                       != (void *)(uintptr_t)g_vram32[i])
+            port_log("video memory (%s path): view at %08x left out (%lu)\n", i < 2 ? "32-bit" : "64-bit", g_vram32[i],
+                     GetLastError());
+    }
+}
+
+static void hw_regs_init(void);
+static void hw_regs_report(void);
 
 static int map_view(HANDLE sec, u32 base)
 {
@@ -119,16 +146,121 @@ int guest_mem_init(void)
         port_log("P4 registers: cannot map %08x (%lu)\n", GUEST_P4_CCN, GetLastError());
         return 0;
     }
+    /* QACR0/1 at area 3, so a send to RAM by a game that never sets them reaches RAM as on the console */
+    *(volatile u32 *)(uintptr_t)GUEST_P4_QACR0 = QACR_AREA3;
+    *(volatile u32 *)(uintptr_t)GUEST_P4_QACR1 = QACR_AREA3;
+    p4_blocks_init();
+    hw_regs_init();
+    aica_trap_init();
     return 1;
+}
+
+/* The SH-4's other on-chip modules in P4, 64 KB each, as plain read/write storage like CCN's: a system library the kit
+ * cannot name (an init that sets the DMA controller, the interrupt priorities or a timer: Dynamite Cop's) runs as
+ * translated C and stores here; the store lands and reads back instead of faulting. Nothing acts on a value, and a loop
+ * waiting for one to change (a timer count) waits forever: the boot report then names it. guest_p4_report lists the
+ * blocks written. Bring-up only (docs/RUNTIME_TARGET.md, emulated layers). */
+static const struct { u32 at; const char *name; } g_p4[] = {
+    {0xff200000u, "UBC"}, {0xff800000u, "BSC"}, {0xffa00000u, "DMAC"}, {0xffc00000u, "CPG"}, {0xffc80000u, "RTC"},
+    {0xffd00000u, "INTC"}, {0xffd80000u, "TMU"}, {0xffe00000u, "SCI"}, {0xffe80000u, "SCIF"},
+};
+#define P4_BLOCK 0x10000u
+
+static void p4_blocks_init(void)
+{
+    for (u32 i = 0; i < sizeof g_p4 / sizeof g_p4[0]; i++)
+        if (VirtualAlloc((void *)(uintptr_t)g_p4[i].at, P4_BLOCK, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)
+            != (void *)(uintptr_t)g_p4[i].at)
+            port_log("P4 registers: %s at %08x left out (%lu)\n", g_p4[i].name, g_p4[i].at, GetLastError());
+}
+
+static void p4_blocks_report(void)
+{
+    for (u32 i = 0; i < sizeof g_p4 / sizeof g_p4[0]; i++) {
+        const u32 *w = (const u32 *)(uintptr_t)g_p4[i].at;
+        MEMORY_BASIC_INFORMATION mi;
+        u32 n = 0, first = 0;
+        if (!VirtualQuery(w, &mi, sizeof mi) || mi.State != MEM_COMMIT) continue;
+        for (u32 k = 0; k < P4_BLOCK / 4u; k++)
+            if (w[k] && !n++) first = g_p4[i].at + k * 4u;
+        if (n) port_log("P4 registers: %s, %u word(s) set by translated C (first %08x)\n", g_p4[i].name, n, first);
+    }
+}
+
+/* The system bus, G1/G2 and PowerVR register block (physical 0x005f0000..0x005fffff) as plain read/write storage, one
+ * section seen in its P2 (uncached, the form library code keeps: a G2 DMA driver holds 0xa05f7800 in its context) and
+ * P1 forms. The port has no register-level model of this hardware: the kit's SDK modules and the game's hardware
+ * functions do what the registers drove, so on the games that boot no translated C reaches it. A library the kit
+ * cannot name (an SDK build no named game shares) runs as translated C and stores here: the store lands and reads
+ * back, instead of faulting. Nothing acts on a value; a loop waiting for the hardware to change one waits forever,
+ * and the boot report then names it. SB_SBREV reads as a retail console's (sh4_rt.c k_hw). */
+#define HW_REGS_PHYS 0x005f0000u
+#define HW_REGS_SIZE 0x10000u
+static const u32 g_hw_regs[] = {0xa0000000u | HW_REGS_PHYS, 0x80000000u | HW_REGS_PHYS};
+static u32 *g_hw_regs_at;
+static volatile u32 *g_hw_regs_kit; /* a third view, the kit's own: never guarded (survey.c), so kit reads are not seen as the game's */
+
+volatile u32 *guest_hw_regs(void) { return g_hw_regs_kit; }
+
+static void hw_regs_init(void)
+{
+    HANDLE sec = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, HW_REGS_SIZE, NULL);
+    for (u32 i = 0; sec && i < sizeof g_hw_regs / sizeof g_hw_regs[0]; i++) {
+        void *at = (void *)(uintptr_t)g_hw_regs[i];
+        if (MapViewOfFileEx(sec, FILE_MAP_ALL_ACCESS, 0, 0, HW_REGS_SIZE, at) != at)
+            port_log("hardware registers: view at %08x left out (%lu)\n", g_hw_regs[i], GetLastError());
+        else if (!g_hw_regs_at)
+            g_hw_regs_at = (u32 *)at;
+    }
+    if (g_hw_regs_at) g_hw_regs_at[0x689cu / 4u] = 0x0000000bu; /* SB_SBREV */
+    if (sec) g_hw_regs_kit = (volatile u32 *)MapViewOfFile(sec, FILE_MAP_ALL_ACCESS, 0, 0, HW_REGS_SIZE);
+    vram32_init();
+}
+
+/* At exit: how many register words translated C left set, and the first few (a boot that stores there ran library
+ * code the kit does not replace). */
+static void hw_regs_report(void)
+{
+    u32 n = 0, shown = 0;
+    char text[200] = "";
+    if (!g_hw_regs_at) return;
+    for (u32 i = 0; i < HW_REGS_SIZE / 4u; i++) {
+        if (!g_hw_regs_at[i] || i == 0x689cu / 4u) continue;
+        n++;
+        if (shown < 8) shown++, sprintf_s(text + strlen(text), sizeof text - strlen(text), " %08x", HW_REGS_PHYS + i * 4u);
+    }
+    if (n) port_log("hardware registers: %u word(s) set by translated C:%s%s\n", n, text, n > shown ? " ..." : "");
+}
+
+/* A store-queue send whose QACR names an area other than 3 (port/tools/tx_sqfast.py): area 4 goes to the TA's input
+ * when the build has one (sdk/kamui_ta.c sets it), anything else is dropped, as the console's boot ROM and an unwired
+ * area drop it; each area is logged once. a: the queue address; the 32 bytes the queue sent. */
+static PortSqSink g_sq_ta;
+static u32 g_sq_away_seen;
+
+void port_sq_set_ta(PortSqSink sink) { g_sq_ta = sink; }
+
+void port_sq_away(u32 a, u32 qacr, const u32 *block)
+{
+    u32 area = (qacr >> 2) & 7u, phys = area << 26 | (a & 0x03ffffe0u);
+    if (!(g_sq_away_seen & 1u << area)) {
+        g_sq_away_seen |= 1u << area;
+        port_log("store queues: first send to area %u (%08x, QACR %08x)%s\n", area, phys, qacr,
+                 area == 4u && g_sq_ta ? ": the TA's input" : ": no RAM, dropped");
+    }
+    if (area == 4u && g_sq_ta) g_sq_ta(phys, block);
 }
 
 void guest_p4_report(void)
 {
+    hw_regs_report();
+    p4_blocks_report();
+    aica_trap_report();
     u32 q0 = *(volatile u32 *)(uintptr_t)GUEST_P4_QACR0, q1 = *(volatile u32 *)(uintptr_t)GUEST_P4_QACR1;
-    if (!q0 && !q1) return; /* never written */
+    if (q0 == QACR_AREA3 && q1 == QACR_AREA3) return; /* as the port starts them */
     port_log("P4 QACR0 %08x QACR1 %08x%s\n", q0, q1,
              ((q0 >> 2) & 7u) == 3u && ((q1 >> 2) & 7u) == 3u ? " (area 3, as the store-queue window)"
-                                                            : ": not area 3; the store-queue window still writes area 3");
+                                                            : ": not area 3; translated sends honour it (port_sq_away)");
 }
 
 u32 guest_fold(u32 addr)

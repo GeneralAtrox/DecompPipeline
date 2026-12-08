@@ -1,6 +1,6 @@
 // The emulator oracle: runs the ORIGINAL code in Ghidra's p-code emulator (patched SuperH4:LE:32:tcfix
 // language) on inputs from TcInputs. LOCKED: the watcher agent may not change this file. Extended by TcVectors.
-// Helpers: TcFold (the RAM mirror), TcLoads (the load log and rule R8), TcFpu and TcRound (FPSCR.DN and RM), TcPair
+// Helpers: TcFold (the RAM mirror), TcMirror (code addresses through the other mirrors), TcSledRun (branch sleds), TcLoads (the load log and rule R8), TcFpu and TcRound (FPSCR.DN and RM), TcPair
 // (64-bit fmov pairs, TcFacts.fpuState), TcLive and TcSq (the callees' changes of r8..r14, the store queues), TcExit
 // (a run's results at its end, and the halt of an endless `bra .`), TcSpin (the halt of a wait loop nothing in it
 // ends), TcFpscr (FPSCR as state, for a body that reads or writes it), TcTrack (pointer-call arguments, float NaN words).
@@ -46,8 +46,9 @@ public abstract class TcOracle extends TcInputs {
         boolean callCapped;               // the run stopped at CALL_LIMIT calls (TcSentinel)
         boolean halted;                   // the run ended in an endless `bra .` (TcExit.halts), or spun (TcSpin)
         boolean spun; TcStrict strict; long misaligned = -1; boolean misWrite;  // TcSpin's wait loop; TcStrict's records; the first SH-4 address error, or -1 (TcAlign)
-        int imask = -1; long gbr = -1;    // SR.IMASK at exit for an SR access (TcSr); GBR, listed (TcHw); else -1
+        int imask = -1; long gbr = -1, vbr = -1;  // SR.IMASK at exit for an SR access (TcSr); GBR, VBR (TcHw); else -1
         List<long[]> watched; int watchCalls; long[] watchRegs; // at watchPc's first arrival: loads, calls, r0..r15
+        long[] sled; int cap;             // a branch sled reached with an index outside it (TcSledRun.past); the calls a capped run ended after (TcCap)
     }
 
     static final int LOAD_LOG = 64;
@@ -68,11 +69,12 @@ public abstract class TcOracle extends TcInputs {
     boolean callWide = false; Set<Long> floatRet = new HashSet<>(); // call records also carry r0..r3, r8..r14; f32 callees (TcFret)
     TcLoads loadView; TcFpu fpu;  // made at the first run
     int stepLimit = STEP_LIMIT; long workSteps, workRuns; // the overtime rescue lowers it; the work so far (TcBudget)
-    boolean countRepair = false; // TcVectors' overtime rescue: runs record what TcCount needs
+    boolean countRepair = false, capCount = false; // the overtime rescue (and the rescue's call-cap cut, TcRepair.capCut): runs record what TcCount needs
     // TcVectors' rescue pass (batch 29): a store outside RAM stops the run at the store (collect only sees it at the
     // end, after the epilogue's loads have filled the load log), with the store's base register value (TcProvenance).
     boolean storeFaults = false;
     long watchPc = -1;  // TcReach: record the load log at the first arrival there (Result.watched); -1: none
+    int capAt = -1;     // TcCap: a run ends, as a halt, when this many calls have been made and mocked; -1: no cap
 
     // Leaving `body` (TcPrepare: TcTail.extent, the function's body and the shared tails it runs) is a call only when a
     // call instruction (jsr, bsr, bsrf) did it, or a jump (a tail call) reached another function's entry: those are the
@@ -87,19 +89,6 @@ public abstract class TcOracle extends TcInputs {
         if (last == null || !last.getFlowType().isComputed() || !last.getFlowType().isJump()) return false;
         for (Reference r : last.getReferencesFrom()) if (r.getReferenceType().isFlow()) return false;
         return !currentProgram.getMemory().getLoadedAndInitializedAddressSet().contains(pca);
-    }
-
-    // A run leaving the body for an address that is no code of the program (no instruction byte in the code ranges, the
-    // C runner's R8 map, and no instruction Ghidra knows there), by a computed jump, a return, or the return to PR after
-    // a mocked call, to an address that is no constant of the body (a literal-pool word it loads, an address it names):
-    // the target came from the inputs (a handler table indexed past its end by an input opcode, a function pointer read
-    // from input memory, a saved PR an input-sized loop overwrote). The program crashes the same way on that input, so
-    // the vector is invalid, not the function. A target in code, or a constant one, still refuses it (entersCallee).
-    boolean inputJump(long prev, long pc) {
-        if (!facts.haveCode || facts.isCode(pc) || listing.getInstructionContaining(toAddr(pc)) != null) return false;
-        Instruction last = prev < 0 ? null : listing.getInstructionAt(toAddr(prev));
-        if (last != null && !last.getFlowType().isComputed() && !last.getFlowType().isTerminal()) return false;
-        return !bodyConsts().contains(pc);
     }
 
     Set<Long> bodyConsts = null;
@@ -210,14 +199,14 @@ public abstract class TcOracle extends TcInputs {
             emu.writeRegister("FPSCR_SZ", BigInteger.ZERO);
             emu.writeRegister("FPSCR_FR", BigInteger.ZERO);
         }
-        TcFpscr.Sz.enter(emu); if (sr != null) sr.enter(emu, v); TcLate.enter(emu, v);  // MD=1, RB=0, BL=0, the vector's IMASK (TcSr); GBR (TcLate)
+        TcFpscr.Sz.enter(emu); if (sr != null) sr.enter(emu, v); TcLate.enter(emu, v); TcHw.enter(emu);  // MD=1, RB=0, BL=0, the vector's IMASK (TcSr); GBR (TcLate); VBR (TcHw)
         emu.writeRegister(emu.getPCRegister(), u(fn.getEntryPoint().getOffset()));
     }
 
     Result runOracle(Vec v) {
         Result res = new Result();
         workRuns++;
-        res.count = countRepair ? new TcCount() : null; res.fs = TcFpscr.start(); res.tr = TcTrack.start();
+        res.count = countRepair || capCount ? new TcCount() : null; res.fs = TcFpscr.start(); res.tr = TcTrack.start();
         if (loadView == null) {
             loadView = new TcLoads(listing, facts);
             fpu = new TcFpu(loadView, facts);
@@ -263,8 +252,8 @@ public abstract class TcOracle extends TcInputs {
             long prev = -1;
             while (true) {
                 long pc = emu.getExecutionAddress().getOffset();
-                if (fold(pc) != pc) {  // a jump or call through a RAM mirror
-                    pc = fold(pc);
+                if (TcMirror.code(this, pc) != pc) {  // a jump or call through a RAM mirror (TcMirror)
+                    pc = TcMirror.code(this, pc);
                     emu.writeRegister(emu.getPCRegister(), u(pc));
                 }
                 if (dirs != null) dirs.hit(res.dirs, prev, pc); if (edges != null) edges.hit(res.edges, pc, ms::getValue);  // the direction the branch at prev took; the compare edges at pc
@@ -272,7 +261,7 @@ public abstract class TcOracle extends TcInputs {
                 Address pca = toAddr(pc);
                 if (!body.contains(pca)) {
                     if (!entersCallee(prev, pca)) {
-                        if (inputJump(prev, pc)) {  // an invalid vector, not a refusal
+                        if (TcMirror.inputJump(this, prev, pc)) {  // an invalid vector, not a refusal
                             res.reason = "jumps outside its body to " + hex(pc) + ", not code (a target from the inputs)";
                             return res;
                         }
@@ -308,6 +297,7 @@ public abstract class TcOracle extends TcInputs {
                     emu.writeRegister("fr0", u(rv));
                     emu.writeRegister(emu.getPCRegister(), u(reg(emu, "PR")));
                     prev = -1;
+                    if (calls == capAt) { res.halted = true; res.cap = calls; break; }  // compared here (TcCap)
                     continue;
                 }
                 Map.Entry<Long, Integer> b = blockIndex.floorEntry(pc);
@@ -321,13 +311,17 @@ public abstract class TcOracle extends TcInputs {
                     break;
                 }
                 if (pc == watchPc && res.watched == null) TcReach.snap(res, calls, emu);
+                if (TcSledRun.on != null && (res.sled = TcSledRun.on.past(this, emu, pc)) != null) {  // an invalid vector
+                    res.reason = TcSledRun.WHY;
+                    return res;
+                }
                 workSteps++;
                 if (++steps > stepLimit) {
                     res.reason = "step limit (possible infinite loop)";
                     res.stepLimited = true;
                     return res;
                 }
-                if (res.count != null && steps > stepLimit - TcCount.WINDOW) res.count.observe(emu, loadView.stepInstructions(pca));
+                if (res.count != null && (steps > stepLimit - TcCount.WINDOW || calls >= CALL_LIMIT - TcRepair.CAP_WINDOW)) res.count.observe(emu, loadView.stepInstructions(pca));
                 long code = loadView.codeRead(emu, pca);
                 if (code >= 0) {  // rule R8: the C runner fails any such read
                     res.reason = "fault: read machine code at " + hex(code) + " (R8)";

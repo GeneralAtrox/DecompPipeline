@@ -27,11 +27,11 @@ static void prune_crash_recordings(const char *dir)
     int n = 0;
     WIN32_FIND_DATAA fd;
     sprintf_s(pattern, sizeof pattern, "%s\\crash-*.ptrec", dir);
-    HANDLE h = FindFirstFileA(pattern, &fd);
+    HANDLE h = port_find_first_file(pattern, &fd);
     if (h == INVALID_HANDLE_VALUE) return;
     do {
         if (n < 32) strncpy_s(names[n++], 64, fd.cFileName, _TRUNCATE);
-    } while (FindNextFileA(h, &fd));
+    } while (port_find_next_file(h, &fd));
     FindClose(h);
     for (int pass = 0; n - pass > KEEP_CRASH; pass++) { /* the names sort by time: delete the oldest */
         int oldest = -1;
@@ -39,7 +39,7 @@ static void prune_crash_recordings(const char *dir)
             if (names[i][0] && (oldest < 0 || strcmp(names[i], names[oldest]) < 0)) oldest = i;
         char path[PATH_CAP];
         sprintf_s(path, sizeof path, "%s\\%s", dir, names[oldest]);
-        DeleteFileA(path);
+        port_delete_file(path);
         names[oldest][0] = 0;
     }
 }
@@ -117,7 +117,7 @@ void game_log_end(const char *how, int code, int save)
         if (gl_saved_at && autosave_path(path, sizeof path))
             end_line("recording: kept, the autosave of vertical blank %u is %s", gl_saved_at, path);
     } else if (code == 0) {
-        if (autosave_path(path, sizeof path)) DeleteFileA(path);
+        if (autosave_path(path, sizeof path)) port_delete_file(path);
     } else if (save) {
         __try {
             crash_save();
@@ -139,12 +139,14 @@ static void __cdecl on_invalid_parameter(const wchar_t *expr, const wchar_t *fn,
     (void)r;
     sprintf_s(how, sizeof how, "CRT invalid parameter in %ls (%ls)", fn ? fn : L"?", expr ? expr : L"?");
     game_log_end(how, 3, 1);
+    host_stopped(how, 3, HOST_STOPPED_CRASH);
     TerminateProcess(GetCurrentProcess(), 0xC000000Du);
 }
 
 static void __cdecl on_purecall(void)
 {
     game_log_end("CRT pure virtual call", 3, 1);
+    host_stopped("CRT pure virtual call", 3, HOST_STOPPED_CRASH);
     TerminateProcess(GetCurrentProcess(), 3u);
 }
 
@@ -152,6 +154,7 @@ static void on_abort(int sig)
 {
     (void)sig;
     game_log_end("abort() called", 3, 1);
+    host_stopped("abort() called", 3, HOST_STOPPED_CRASH);
     TerminateProcess(GetCurrentProcess(), 3u);
 }
 

@@ -1,0 +1,23 @@
+{
+ "_about": "How far the kit supports each console's onboarding route, read by the Game Monitor's steps (onboard_support.py) and by tools/route_check.py. An 'edge' is a stop the kit is known not to get past yet on that console: the step says 'Not supported yet on <console>: <gap>. This is kit work, not something to fix in your project.' with no Fix prompt. A stop that matches no edge is a fault and keeps its Fix prompt. 'when' matches the stage verdict's numbers (all keys equal). The card that moves an edge updates or removes its row here in the same merge.",
+ "dreamcast": {
+  "up_to": "builds the translated game, starts it headless and draws its scenes; they hold no polygons yet",
+  "edges": []
+ },
+ "saturn": {
+  "up_to": "builds the translated game and boots it headless to its title screen",
+  "edges": []
+ },
+ "gamecube": {
+  "up_to": "builds the translated game and runs it headless",
+  "edges": []
+ },
+ "xbox360": {
+  "up_to": "builds the translated game and runs it headless",
+  "edges": []
+ },
+ "xbox": {
+  "up_to": "onboards and translates; the boot check is not built for original Xbox games yet",
+  "edges": []
+ }
+}

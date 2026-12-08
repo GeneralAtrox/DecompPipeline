@@ -76,6 +76,8 @@ void tc_hw_write16(u32 reg, u16 value);               /* as a memory write; mov.
 void sh4_ocbi(u32 addr);                              /* listed cache block ops (tc_rt.h): no-ops in the test run */
 void sh4_ocbp(u32 addr);
 void sh4_ocbwb(u32 addr);
+u32 sh4_stc_vbr(void);                                /* VBR (tc_rt.h): stc vbr,Rn; ldc Rm,vbr */
+void sh4_ldc_vbr(u32 value);
 
 /* The original's endless loop (`bra .`, e.g. an error halt): call tc_halt() where the original reaches it, after the
  * call when it is a callee that never returns (TcExit). It does not return: the test run reports HALT there (as

@@ -119,9 +119,13 @@ def passes(cfg, tx_texts, out, write_if_changed, sq_fast=False):
     """gen_port's rewrites of the translated C's wrappers {addr: text}, in their order, each printing its counts.
     Returns the functions over tx_sqfast's size bar (DP_TX_HUGE_FN; [] when off)."""
     huge = [] if tx_sqfast.huge_on() else None
-    if sq_fast or cfg.get("sq_fast"):
-        keep = gen_gate.keep(out, "sq_fast", None)
-        print(f"sq_fast: {tx_sqfast.apply(tx_texts, out, write_if_changed, keep, huge)} translated functions with store queues")
+    sent = any(str(p).replace("\\", "/").rsplit("/", 1)[-1] in ("kamui_ta", "kamui_ta.c") for p in cfg.get("sdk") or [])
+    if sent:  # the game's own Kamui sends to the TA: a store into the window must not reach RAM (port_config.h)
+        cfg["sq_queue_only"] = True
+    if sq_fast or cfg.get("sq_fast") or sent:  # sent: the sends to the TA reach sdk/kamui_ta.c (tx_sqfast, port_sq_away)
+        keep = gen_gate.keep(out, "sq_fast_ta" if sent else "sq_fast", None)
+        n = tx_sqfast.apply(tx_texts, out, write_if_changed, keep, huge, sent)
+        print(f"sq_fast: {n} translated functions with store queues" + (", their sends to kamui_ta" if sent else ""))
         if huge is not None:
             print(f"{tx_sqfast.HUGE_ENV}: {tx_sqfast.HUGE_FLAG} on {', '.join(huge) or 'none'}")
     if cfg.get("tx_edits"):  # before move_tables: an edit is written with the original addresses

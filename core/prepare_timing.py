@@ -42,6 +42,7 @@ class Clock:
         self.addr, self.slot, self.staging = addr, slot, bool(staging)
         self.t0 = time.monotonic()
         self.marks = {"launch": 0.0}
+        self.wait_s = 0.0  # a cold served prepare's wait for its server's token (ghidra_server.waited): queue, not work
 
     def mark(self, name):
         self.marks.setdefault(name, round(time.monotonic() - self.t0, 3))
@@ -60,6 +61,11 @@ class Clock:
     def record(self, ok=True):
         phases = {name: round(self.marks[b] - self.marks[a], 3) for name, a, b in PHASES
                   if a in self.marks and b in self.marks}
+        if self.wait_s > 0:  # jvm and total are work only: they set chunk sizes, the order and kill limits (review
+            phases["wait"] = round(self.wait_s, 3)  # 2026-12-07: HydroThunder 11.34 of 12.95 prepare hours were waits)
+            for k in ("jvm", "total"):
+                if k in phases:
+                    phases[k] = round(max(0.0, phases[k] - self.wait_s), 3)
         return {"addr": self.addr, "slot": self.slot, "staging": self.staging, "at": round(time.time(), 1),
                 "ok": ok, "marks": dict(self.marks), "phases": phases}
 

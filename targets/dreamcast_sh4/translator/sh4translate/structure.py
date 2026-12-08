@@ -163,7 +163,7 @@ def summary(u, memo):
         for v in (u.a or []) + (u.b or []):
             ls, gs, b = summary(v, memo)
             labels |= ls
-            gotos += gs
+            gotos.update(gs)   # (not +=: Counter's += rescans the whole sum each time)
             brk = brk or b
         if u.kind in ("do", "loop", "while"):
             brk = False         # its breaks end it
@@ -172,12 +172,19 @@ def summary(u, memo):
     return r
 
 
+class OverBudget(Exception):
+    pass
+
+
 def region(us, memo):
+    WORK[0] += len(us)
+    if WORK[0] > WORK_LIMIT:
+        raise OverBudget
     labels, gotos, brk = set(), Counter(), False
     for u in us:
         ls, gs, b = summary(u, memo)
         labels |= ls
-        gotos += gs
+        gotos.update(gs)
         brk = brk or b
     return labels, gotos, brk
 
@@ -473,8 +480,22 @@ def render(us, ind, refs, out):
     return out
 
 
+WORK = [0]  # units region() has summed in this structure() call
+# past it the goto form stays: a huge body (Evolution 8c03a812 runs into its jump target's code) is O(n^2) per round
+WORK_LIMIT = 5_000_000
+
+
 def structure(lines):
-    """The body lines (4-space base indent, labels at column 0) with loops and if blocks for the goto shapes."""
+    """The body lines (4-space base indent, labels at column 0) with loops and if blocks for the goto shapes; the goto
+    form itself where that takes more than WORK_LIMIT."""
+    WORK[0] = 0
+    try:
+        return _structure(lines)
+    except OverBudget:
+        return lines
+
+
+def _structure(lines):
     try:
         us = parse(lines)
     except ValueError:

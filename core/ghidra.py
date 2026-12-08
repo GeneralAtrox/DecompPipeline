@@ -5,7 +5,7 @@ import shutil
 import contextlib
 import threading
 
-from . import (callee_drift, compare, fsca, ghidra_broker, ghidra_server, ghidra_slotcopy, hw_ops,
+from . import (callee_drift, catalog_fixups, compare, fsca, ghidra_broker, ghidra_bundle, ghidra_env, ghidra_server, ghidra_slotcopy, hw_ops, slot_gate,
                oracle_limits, oracle_stamp, paths, prepare_timing, ret_reg, setup_phases, sig_override, stack_uninit, strict_judge, sz_entry, target_hooks, toolcfg)
 from .packet_split import MAX_LINES, packet_files, split_packet, strip_status  # noqa: F401 (re-exported)
 
@@ -35,9 +35,17 @@ def whole_timeout(cfg):
 def _headless(cfg, args, log_name, on_line=None, stop_flag=None, project=None, timeout=None, clock=None):
     exe = os.path.join(toolcfg.need(cfg, "ghidra_home"), "support", "analyzeHeadless.bat" if os.name == "nt" else "analyzeHeadless")
     cmd = setup_phases.command([exe, ghidra_env.safe_project_dir(project or paths.GHIDRA_PROJECT), paths.GHIDRA_NAME] + args)  # ";" lists quoted
+    folders = str(args[args.index("-scriptPath") + 1]).split(";") if "-scriptPath" in args else []
     # a machine-wide token, unless held (slot); on a served slot (no token) in the slot's prio, e.g. a staged prepare
     with ghidra_broker.ensure(cfg, ghidra_broker.current_prio(), log_name, stop_flag):
-        rc, out, reason = paths.run_bounded(cmd, timeout or ghidra_server.kill_timeout(cfg), env=_env(cfg), on_line=on_line, stop_flag=stop_flag)
+        turn = ghidra_bundle.first_build(cfg, folders)  # a script bundle not built yet: one Ghidra builds it at a time
+        env, tmp = ghidra_env.tmp_env(_env(cfg), cfg)  # Linux: a temp folder of its own (core/ghidra_env.tmp_env)
+        try:
+            rc, out, reason = paths.run_bounded(cmd, timeout or ghidra_server.kill_timeout(cfg), env=env, on_line=on_line, stop_flag=stop_flag, cpu_limit=not timeout)
+        finally:
+            turn.done()
+            ghidra_env.drop_tmp(tmp)
+    ghidra_env.heap_check(out, cfg)  # out of Java heap: loud, naming the setting
     if clock:  # core/prepare_timing: the process has exited
         clock.mark("exit")
     paths.STATE.mkdir(parents=True, exist_ok=True)
@@ -47,7 +55,7 @@ def _headless(cfg, args, log_name, on_line=None, stop_flag=None, project=None, t
     if "LockException" in out or "Unable to lock project" in out:
         raise RuntimeError(f"Ghidra project {project or paths.GHIDRA_PROJECT} is locked by another Ghidra process "
                            "(the GUI, or a CLI command such as decomp.py catalog). Close it and retry.")
-    if rc != 0 or "SCRIPT ERROR" in out or "Script error" in out:
+    if rc != 0 or "SCRIPT ERROR" in out or "Script error" in out or "File error during save" in out:  # unsaved: lost
         tail = "\n".join(out.splitlines()[-25:])
         raise RuntimeError(f"Ghidra failed (rc={rc}): {_cause(out)}\n{tail}")
     return out
@@ -74,47 +82,7 @@ def write_fsca_table():
     paths.fsca_table()
 
 
-def _fixups():
-    """TcOverride: hand-checked corrections from project.json "catalog_overrides" ({"data"|"not_entry"|"entry":
-    [addr, ...], "entry_tables": [{"addr", "count"}]}, written to state/catalog_overrides.txt). TcPools: literal
-    pools decoded as functions are removed and the real code after them gets its own function
-    (state/pool_functions.tsv). TcDead: never-decoded dead functions (undefined bytes at a clean function boundary
-    that nothing refers to, decoding to a prologue, a balanced frame or a leaf) are disassembled and made functions
-    (state/dead_functions.tsv). TcRuns: unreferenced runs of hand-written code in the game range with no such signal
-    (whole spans between two functions that decode as routines ending in rts, plus their tail-jump stubs) become
-    functions (state/run_functions.tsv). TcOrphans:
-    functions for instructions in no function that are referenced from outside or start a prologue
-    (state/orphan_functions.tsv). TcJumpIn: a function reached only by `jmp` from one function whose frame it pops
-    (a jump-in continuation) joins that function (state/jumpin_functions.tsv). TcPrune: functions whose code runs into non-instructions, and literal-pool words that
-    decode as code, are data seeded as code, removed (state/pruned_functions.tsv lists them).
-    TcSwitch: switch cases (and the slots of a jump into an unrolled sled) Ghidra left outside their function become
-    part of it (state/switch_tables.tsv lists every table dispatch found). TcCont: the code a callee returns into after the function set PR to it before a tail jump
-    (a PR continuation) is decoded, and its part in no function joins the function's body (state/pr_continuations.tsv
-    lists every PR redirect). All run on the master before every TcCatalog, so slot copies refresh after them."""
-    over = paths.STATE / "catalog_overrides.txt"
-    paths.STATE.mkdir(parents=True, exist_ok=True)
-    rules = paths.PROJECT.get("catalog_overrides") or {}
-    over.write_text("".join(f"{kind} {paths.norm_addr(a)}\n" for kind, addrs in rules.items()
-                            if kind in ("data", "not_entry", "entry") for a in addrs)
-                    + "".join(f"table {paths.norm_addr(t['addr'])} {int(t['count'])}\n"
-                              for t in rules.get("entry_tables") or []), encoding="utf-8")
-    games = ",".join(f"{lo:x}-{hi:x}" for lo, hi in paths.game_ranges(paths.config()))
-    return ["-postScript", "TcOverride.java", str(over),
-            "-postScript", "TcPools.java", "fix", str(paths.STATE / "pool_functions.tsv"), str(over),
-            "-postScript", "TcDead.java", str(paths.STATE / "dead_functions.tsv"), str(over),
-            "-postScript", "TcRuns.java", str(paths.STATE / "run_functions.tsv"), str(over),
-            games,
-            "-postScript", "TcOrphans.java", str(paths.STATE / "orphan_functions.tsv"), str(over),
-            "-postScript", "TcJumpIn.java", str(paths.STATE / "jumpin_functions.tsv"), games, str(over),
-            "-postScript", "TcPrune.java", "fix", str(paths.STATE / "pruned_functions.tsv"),
-            "-postScript", "TcSwitch.java", "fix", str(paths.STATE / "switch_tables.tsv"),
-            "-postScript", "TcCont.java", str(paths.STATE / "pr_continuations.tsv"), games]
-
-
-def fixups(cfg):
-    """The catalog fixup scripts (_fixups) for targets that use them (target.json "catalog_fixups", default on: the
-    SH-4 literal-pool, dead-code and switch repairs; the PowerPC target has none)."""
-    return _fixups() if cfg.get("catalog_fixups", True) else []
+fixups = catalog_fixups.fixups  # the catalog fixup scripts before every TcCatalog (core/catalog_fixups.py)
 
 
 def import_args(cfg):
@@ -154,6 +122,7 @@ def setup(cfg, force=False):
         "-preScript", "TcSetup.java", *setup_script_args(cfg), *(["-postScript", "TcSeed.java"] if cfg.get("seed_functions") else []),
         *fixups(cfg), "-postScript", "TcCatalog.java", str(paths.CATALOG), str(paths.CODE_RANGES), str(paths.FUNCTION_BODIES),
     ], "ghidra_setup.log", timeout=whole_timeout(cfg))
+    catalog_fixups.require_settled(cfg)
 
 
 def catalog(cfg):
@@ -164,16 +133,26 @@ def catalog(cfg):
         "-process", cfg["binary_path"].name, "-noanalysis", "-scriptPath", str(paths.sync_scripts()),
         *fixups(cfg), "-postScript", "TcCatalog.java", str(paths.CATALOG), str(paths.CODE_RANGES), str(paths.FUNCTION_BODIES),
     ], "ghidra_setup.log", timeout=whole_timeout(cfg))
+    catalog_fixups.require_settled(cfg)
 
 
 def seed(cfg):
-    """Run TcSeed (function discovery: pointers, gaps after literal pools, the RAM mirror) on the existing project,
-    then rewrite the catalog. Only with the server stopped: it changes the master project."""
+    """TcSeed (function discovery: pointers, gaps after literal pools, the RAM mirror), the census and the catalog on the
+    existing project; for a project with "seed_functions" only (as setup), else False and nothing run. No new
+    auto-analysis (-noanalysis, as catalog): a whole second analysis of a settled census added functions of its own
+    (Dynamite Cop 2, PenPen 868, laptop2 2026-12-05); TcSeed analyses what it adds. With "catalog_settle" TcSeed is the
+    census's first script every round (core/catalog_fixups), so the run ends settled. Server stopped: it writes the master."""
+    if not cfg.get("seed_functions"):
+        return False
     ghidra_server.stop_all()
+    in_census = cfg.get("catalog_settle") and cfg.get("catalog_fixups", True)
     _headless(cfg, [
-        "-process", cfg["binary_path"].name, "-scriptPath", str(paths.sync_scripts()), "-postScript", "TcSeed.java",
+        "-process", cfg["binary_path"].name, "-noanalysis", "-scriptPath", str(paths.sync_scripts()),
+        *([] if in_census else ["-postScript", "TcSeed.java"]),
         *fixups(cfg), "-postScript", "TcCatalog.java", str(paths.CATALOG), str(paths.CODE_RANGES), str(paths.FUNCTION_BODIES),
     ], "ghidra_seed.log", timeout=whole_timeout(cfg))
+    catalog_fixups.require_settled(cfg)
+    return True
 
 
 def graph(cfg):
@@ -260,19 +239,11 @@ def slot(cfg, stop_flag=None, prio="tool", first=0):
     config "ghidra_broker" on, also a machine-wide token, in prio's turn (core/ghidra_broker), except on a served slot:
     its server holds a Lease for all its requests (core/ghidra_server.run takes one when the server starts).
     first=1: a read-only copy only (core/ghidra_server serves those; the queued marks wait for a master prepare)."""
-    n = max(1, int(cfg.get("ghidra_parallel", 1)))
-    # taken before _SLOT_COND: up() waits on ghidra_server's lock, which a server's start or close holds
-    warm = {i for i in range(1, n) if ghidra_server.up(i)} if ghidra_server.settings(cfg)["enabled"] else set()
-    with _SLOT_COND:
-        while True:
-            free = [i for i in range(first, n) if i not in _slots_busy]
-            if free and not _draining[0]:
-                break
-            if stop_flag is not None and stop_flag.is_set():
-                raise RuntimeError("stopped while waiting for a Ghidra slot")
-            _SLOT_COND.wait(1.0)
-        i = _order(cfg, free, warm)[0]
-        _slots_busy.add(i)
+    if target_hooks.get("prepare"):  # the target prepares without Ghidra (core/target_hooks): no project to hold
+        yield first
+        return
+    n = max(1, int(cfg.get("ghidra_parallel", 1)))  # a cold slot waits while enough of them wait for a token (slot_gate)
+    i = slot_gate.take(cfg, n, first, stop_flag, _SLOT_COND, _slots_busy, _draining, _order)
     try:
         while True:
             # a copy is refreshed under the master (slot 0) before the token, never while holding one: the master's
@@ -303,6 +274,7 @@ def slot(cfg, stop_flag=None, prio="tool", first=0):
     finally:
         with _SLOT_COND:
             _slots_busy.discard(i)
+            slot_gate.release(i)
             _SLOT_COND.notify_all()
 
 
@@ -375,6 +347,8 @@ def write_facts(cfg):
         return "-"
     folder = paths.STATE / "target_facts"
     out = folder / f"{paths.content_name({'facts': text.encode('utf-8')})}.txt"
+    if paths.touch_held(paths._HELD, ("facts", str(out)), out):  # made and refreshed within TOUCH_S: nothing to do
+        return str(out)
     with _FACTS_LOCK:
         if not out.exists():
             folder.mkdir(parents=True, exist_ok=True)
@@ -470,6 +444,9 @@ def prepare(cfg, addr, on_line=None, stop_flag=None, slot_index=0, staging=None,
     Callee records take the callees' own harness signatures from paths.HARNESS (staging: "callees", default the
     same; core/callee_drift.adopt).
     Each step is timed (core/prepare_timing: state/prepare_timing.jsonl; `timing`, a dict, receives the record)."""
+    hook = target_hooks.get("prepare")  # a target whose harness is not Ghidra's (core/target_hooks)
+    if hook and not staging:
+        return hook(cfg, addr, on_line)
     clock = prepare_timing.Clock(addr, slot_index, staging)
     try:
         res = _prepare(cfg, addr, clock.watch(on_line), stop_flag, slot_index, staging, clock)
@@ -552,6 +529,7 @@ def _prepare(cfg, addr, on_line, stop_flag, slot_index, staging, clock):
         if ghidra_server.serves(cfg, slot_index, staging):  # the slot's long-lived Ghidra (core/ghidra_server)
             out = ghidra_server.run(run_cfg, slot_index, project, scripts, _stamp(), tc_args, _env(cfg), on_line, stop_flag)
             clock.mark("exit")
+            clock.wait_s = ghidra_server.waited()
             (paths.STATE / log_name).write_text(out, encoding="utf-8")
         else:
             out = _headless(run_cfg, [

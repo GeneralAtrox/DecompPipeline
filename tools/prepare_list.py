@@ -1,17 +1,14 @@
-"""Prepare a list of functions in Ghidra ahead of the workers, several Ghidra slots at once, and print each one's
-oracle figures. With config "harness_reuse" on, a worker then reuses the harness without opening Ghidra
-(core/job.reusable_harness), so a large worker pool never waits on Ghidra slots. Functions whose harness is already current are left alone.
+"""Prepare a list of functions in Ghidra ahead of the workers, several Ghidra slots at once, and print each one's oracle figures.
+With config "harness_reuse" on, a worker then reuses the harness without opening Ghidra (core/job.reusable_harness), so a large
+worker pool never waits on Ghidra slots. Functions whose harness is already current are left alone.
 
 usage: python tools/prepare_list.py --project DIR ADDR|@FILE... [--slots N] [--serve] [--out FILE.tsv] [--dry]
            [--seed-offset N] [--rows FILE.tsv] [--kill-s S] [--kill-s-slow L]
-       python tools/prepare_list.py --project DIR --harness-stale [ADDR|@FILE...] [--slots N] [--serve] [--out FILE.tsv]
-           [--dry]
+       python tools/prepare_list.py --project DIR --harness-stale [ADDR|@FILE...] [--slots N] [--serve] [--out FILE.tsv] [--dry]
   @FILE      one or more addresses per line ('#' comments); keep long hex lists off the command line
-  --harness-stale  also every function the readable ledger marks harness_stale (refine / verify: its matched raw C
-             fails its harness, so the harness needs a prepare): the list an operator copied out by hand
-  --slots N  Ghidra slots for this run instead of config "ghidra_parallel" (slot 0 is the master project, the rest
-             are read-only copies, made on first use). Without it: sized to the machine (tools/machine_size.plan: cores and
-             free RAM, headroom kept, the broker's cap; printed on stderr), not config "ghidra_parallel"
+  --harness-stale  also every function the readable ledger marks harness_stale (its harness needs a prepare)
+  --slots N  Ghidra slots for this run (slot 0 is the master project, the rest read-only copies, made on first use).
+             Without it: sized to the machine (tools/machine_size.plan; printed on stderr), not config "ghidra_parallel"
   --serve    prepare on read-only slot copies 1..N (N = --slots or "ghidra_parallel"), each through its long-lived
              Ghidra (core/ghidra_server, config "ghidra_serve" enabled for this run): one JVM start and one queue turn
              per copy instead of per function, the same harness bytes (reprepare_stale --serve's rule). The master's
@@ -46,14 +43,13 @@ harness/). Resumable, so a run cut short (tools/bounded.py) leaves only the rest
   last meta.json names; one whose new meta.json names a callee still to come is checked again after it, and
   re-prepared only if it drifted;
 - each result is logged (and appended to --out) when it ends, not held behind slower ones in input order;
-- config "ghidra_prepare_order" (fifo / longest / critical): which free function starts next, callees still first
-  (prepare_order).
-A served Ghidra that fails to start (core/ghidra_server.StartError: a project path Ghidra refuses, a project owned by
-another user) stops the run: the functions not yet started are listed as errors, not tried, instead of each starting a
-JVM that fails the same way.
-A prepare killed at its kill limit is state "timeout" in the run it ends in, a current refusal from then on.
-Exit 0 when every function has a current harness or a current refusal, 1 when a prepare failed otherwise.
-"""
+- config "ghidra_prepare_order" (fifo / longest / critical): which free function starts next, callees still first (prepare_order).
+A served Ghidra that fails to start (core/ghidra_server.StartError), a judge stamp that moved (core/run_consts.JudgeChanged)
+or a --serve run with no server ready and no function done in time (tools/prepare_watch.py, which first says where the run
+is) stops the run (tools/prepare_halt.run_wide): the functions not yet started are listed as errors, not tried. One out of Java heap
+is tried once alone at a larger heap, else is its own row (prepare_halt.heap_retry). A prepare killed at its kill limit is state
+"timeout" in the run it ends in, a current refusal from then on.
+Exit 0 when every function has a current harness or a current refusal, 1 when a prepare failed otherwise."""
 import argparse
 import os
 import collections
@@ -64,15 +60,17 @@ import re
 import socket
 import sys
 import threading
+import traceback
 
 TOOL = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOL / "tools"))
 sys.path.insert(0, str(TOOL))
 from common import expand_addrs, server_state, use_project  # noqa: E402
 import prepare_order  # noqa: E402
+import prepare_watch  # noqa: E402
+from tx_aside import append_row, started, started_begin  # noqa: E402  (--rows, --started: wave_game's lines)
 
-COLUMNS = ("addr", "state", "signature", "unsupported", "dev_valid", "hidden_valid", "blocks_hit_all", "blocks_total",
-           "block_pct", "detail")
+COLUMNS = ("addr", "state", "signature", "unsupported", "dev_valid", "hidden_valid", "blocks_hit_all", "blocks_total", "block_pct", "detail")
 
 
 def row(addr, state, meta=None, summary=None, detail=""):
@@ -114,8 +112,7 @@ class Refusals:
             if self.stamper is None:
                 self.stamper = oracle_fresh.Stamper(self.cfg)
         rc = oracle_limits.run_cfg(self.cfg_of(addr), addr)
-        return {"stamp": self.stamper.today(addr),
-                "kill_s": int(rc.get("ghidra_kill_s") or rc.get("ghidra_timeout_s") or 0)}
+        return {"stamp": self.stamper.today(addr), "kill_s": int(rc.get("ghidra_kill_s") or rc.get("ghidra_timeout_s") or 0)}
 
     def current(self, addr):
         """The recorded refusal's detail while addr's inputs are the recorded ones, else None."""
@@ -163,13 +160,13 @@ def last_callees(addr):
 
 
 def run(cfg, addrs, prepare, reusable, workers, log=print, on_row=None, refusals=None, callees=None, cost=None,
-        order=None):
+        order=None, last=()):
     """Prepare every addr without a current harness or a current refusal, workers at a time, callees first (see the
     module's docstring). prepare(addr) -> (meta, summary) takes a Ghidra slot itself; reusable(addr) -> (meta,
     summary) or None; refusals: Refusals (default the project's; False: none); callees(addr) -> the addrs it calls
     as last known (default last_callees). on_row(row) gets each result the moment it ends. cost: {addr: seconds} of
-    the recorded prepares; order: prepare_order.MODES (default "longest" with cost, else "fifo"). Returns the result
-    rows in addrs' order."""
+    the recorded prepares; order: prepare_order.MODES (default "longest" with cost, else "fifo"); last: these start
+    after every other free function, whatever the order (prepare_order.slow_last). Returns the rows in addrs' order."""
     order = order or ("longest" if cost else "fifo")
     refusals = Refusals(cfg) if refusals is None else refusals
     callees = last_callees if callees is None else callees
@@ -195,13 +192,15 @@ def run(cfg, addrs, prepare, reusable, workers, log=print, on_row=None, refusals
         try:
             meta, summary = prepare(a)
         except Exception as e:  # noqa: BLE001  (one bad prepare must not stop the others)
-            from core.ghidra_server import StartError
-            msg = str(e).splitlines()[0][:200] if str(e) else ""
-            detail = f"{type(e).__name__}: {msg}"
-            if isinstance(e, StartError) and not halt:
+            from prepare_halt import reason, run_wide  # run_wide: the run's fault (no server, the judge's inputs moved)
+            msg = reason(e)  # its first line, or a server exit's header and the line that says why
+            detail, wide = f"{type(e).__name__}: {msg}", run_wide(e)
+            if wide or not TIMEOUT.search(msg):  # the row keeps one line; the log the whole traceback
+                log(f"  {a}: traceback\n" + "".join(traceback.format_exception(e)).rstrip())
+            if wide and not halt:
                 halt.append(detail)
-                log(f"stopping: the Ghidra server failed to start ({detail}); the rest are not tried")
-            if isinstance(e, StartError):  # the server never ran it: not the function's timeout, never refused
+                log(f"stopping: {wide} ({detail}); the rest are not tried")
+            if wide:  # not the function's failure or timeout: never refused, never given up (wave_game.given_up)
                 return row(a, "error", detail=detail), None
             if TIMEOUT.search(msg):  # killed at the kill timeout: same limits, same end
                 if refusals:
@@ -212,7 +211,7 @@ def run(cfg, addrs, prepare, reusable, workers, log=print, on_row=None, refusals
             if refusals:
                 refusals.record(a, "unsupported", meta["unsupported"])
             return row(a, "refused", meta, summary), meta
-        return row(a, "prepared", meta, summary), meta
+        return row(a, "prepared", meta, summary, detail=meta.pop("_note", "")), meta  # _note: prepare_halt.heap_retry's
 
     def again(a):  # its callees landed after it: re-prepared only if its callee records drifted
         got = reusable(a)
@@ -225,6 +224,7 @@ def run(cfg, addrs, prepare, reusable, workers, log=print, on_row=None, refusals
         todo = prepare_order.by_cost(todo, cost) if order == "longest" else prepare_order.critical(todo, cost, wait)[0]
         by = "predicted cost" if isinstance(cost, prepare_order.Predicted) else "last recorded prepare time"
         log(f"order: {sum(a in cost for a in todo)} of {len(todo)} by {by}, {'longest' if order == 'longest' else 'critical path'} first")
+    todo = prepare_order.slow_last(todo, last, log)
     users, late_users, late = collections.defaultdict(set), collections.defaultdict(set), {}
     for a, cs in wait.items():
         for c in cs:
@@ -286,13 +286,6 @@ def write_tsv(path, rows):
     pathlib.Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def append_row(path, rw, kill_s):
-    """--rows: one tab-separated line, flushed at once: addr, state, kill limit ('' = the config's), detail."""
-    detail = " ".join(str(rw["detail"]).split())[:300]
-    with open(path, "a", encoding="utf-8", newline="\n") as f:
-        f.write("\t".join([rw["addr"], rw["state"], str(kill_s or ""), detail]) + "\n")
-
-
 def harness_stale():
     """The functions the readable ledger (core/refine) marks harness_stale, in address order."""
     from core import refine
@@ -314,6 +307,7 @@ def main():
     ap.add_argument("--rows")
     ap.add_argument("--kill-s", type=int, default=0)
     ap.add_argument("--kill-s-slow", type=int, default=0)
+    ap.add_argument("--started")  # each prepare's address as it starts (tools/tx_aside.py: what a stuck slice had in flight)
     a = ap.parse_args()
     if a.seed_offset:
         os.environ["DP_SEED_OFFSET"] = str(a.seed_offset)
@@ -328,7 +322,7 @@ def main():
         ap.error("no addresses (ADDR, @FILE or --harness-stale)")
     if not a.dry and server_state(ws, timeout=3) is not None:
         sys.exit("the project's server is running: stop it first (prepare needs the master Ghidra project)")
-    from core import ghidra, job, paths, reuse_batch
+    from core import ghidra, job, paths, reuse_batch, target_hooks
     cfg = paths.config()
     if a.slots:
         cfg["ghidra_parallel"] = a.slots  # this run only
@@ -355,12 +349,12 @@ def main():
     def cfg_of(addr):  # the function's own kill limit (prepare_order.kill_limits); every other key is the run's
         return lim_cfg[lim[addr]] if addr in lim else cfg
 
-    def kill_of(addr):
-        return lim.get(addr, a.kill_s)
-
-    def prepare(addr):
-        with ghidra.slot(cfg, first=1 if a.serve else 0) as i:
-            return ghidra.prepare(cfg_of(addr), addr, slot_index=i)
+    def prepare(addr, heap_mb=0):  # heap_mb: prepare_halt.heap_retry's one try alone at a larger Java heap
+        c = dict(cfg_of(addr), ghidra_heap_mb=heap_mb) if heap_mb else cfg_of(addr)
+        if a.started and not heap_mb:
+            started(a.started, addr)
+        with ghidra.slot(c, first=1 if a.serve else 0) as i:
+            return ghidra.prepare(c, addr, slot_index=i)
 
     def reusable(addr):
         return job.reusable_harness(cfg, addr, batch=batch)
@@ -372,6 +366,8 @@ def main():
         print(f"{len(addrs)} function(s): {len(addrs) - len(todo)} current, {len(refused)} refused earlier with the "
               f"same inputs, {len(todo) - len(refused)} to prepare [dry]")
         return 0
+    if (batch_prepare := target_hooks.get("prepare_batch")):  # a target that prepares a list at once (core/target_hooks)
+        batch_prepare(cfg, [x for x in addrs if not reusable(x) and not refusals.current(x)])
     if a.out:  # each row as it ends: a run cut short keeps what finished
         pathlib.Path(a.out).write_text("\t".join(COLUMNS) + "\n", encoding="utf-8")
 
@@ -380,11 +376,15 @@ def main():
             with open(a.out, "a", encoding="utf-8") as f:
                 f.write("\t".join(str(r[c]).replace("\t", " ").replace("\n", " ") for c in COLUMNS) + "\n")
         if a.rows:  # wave_game's short lines, with the kill limit
-            append_row(a.rows, r, kill_of(r["addr"]))
+            append_row(a.rows, r, lim.get(r["addr"], a.kill_s))
+    if a.started and not a.dry:
+        started_begin(a.started, a.rows or "")
+    on_row = prepare_watch.start(cfg, addrs, on_row, row) if a.serve else on_row  # no start in time: said, then stopped
     order = prepare_order.mode(cfg)
     cost = prepare_order.costs(cat, addrs) if order != "fifo" else None
-    rows = run(cfg, addrs, prepare, reusable, workers, log=lambda m: print(m, flush=True), on_row=on_row,
-               refusals=refusals, cost=cost, order=order)
+    say = lambda m: print(m, flush=True)  # noqa: E731
+    rows = run(cfg, addrs, __import__("prepare_halt").retry(prepare, say), reusable, workers, log=say, on_row=on_row,
+               refusals=refusals, cost=cost, order=order, last=slow)
     prepare_order.stop_servers()
     if a.out:
         write_tsv(a.out, rows)

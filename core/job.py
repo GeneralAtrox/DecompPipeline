@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import agent, agent_runner, busylog, check, ghidra, handoff, paths, prepare_timing, proof, stale_skips, translate_stage
+from . import agent, agent_runner, busylog, cap_mode, check, ghidra, handoff, paths, prepare_timing, proof, stale_skips, translate_stage
 
 HARNESS_FILES = ("vectors.txt", "expected.txt", "meta.json")
 BACKOFF_S = (60, 120, 240, 480, 600)
@@ -224,6 +224,8 @@ def investigate(o, w, addr, pre=None):
         if tx["verdict"] == "PASS":
             return finish(o, addr, "matched", f"PASS: translated by {tx['translator']} {tx['translator_rev']}, "
                                               f"no agent run" + weak_note(tx))
+        if tx["verdict"] == cap_mode.PASS_AT_CAP:  # not matched, and nothing an agent's C could add (core/cap_mode)
+            return finish(o, addr, "skipped", cap_mode.skip_detail(tx))
         if translate_stage.seed([att0, tx]) is tx:  # the agent starts from the translated C and its differences
             prev_work = tx["work_file"]
             previous_text = (agent.PREVIOUS.format(n=0, summary=tx["summary"], details=tx["feedback"]) +

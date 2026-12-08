@@ -232,15 +232,3 @@ def cached_on(bdir, name):
     change; PORT_ASAN: --asan given to a folder set up without it, or the other way)."""
     return cache_value(bdir, name) == "ON"
 
-
-
-def dreamcast_frontend(bdir, assets):
-    """CMake options for the optional native Dreamcast menu and whether this build needs reconfiguration."""
-    changed = cached_on(bdir, "PORT_DREAMCAST_FRONTEND") != bool(assets)
-    args = [f"-DPORT_DREAMCAST_FRONTEND={'ON' if assets else 'OFF'}"]
-    if assets:
-        for key, folder in (("DC_MENU_ASSETS", "menu"), ("DC_STARTUP_ASSETS", "startup")):
-            path = (assets / folder).resolve().as_posix()
-            args.append(f"-D{key}:PATH={path}")
-            changed |= cache_value(bdir, key) != path
-    return args, changed

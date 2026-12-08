@@ -1,0 +1,638 @@
+console	game	run	record_name_or_library	kit	library_file	role	kit_functions	searched	unique	by_calls	ambiguous	not_found	matched_bytes	kit_library_code_bytes
+xbox360	Too Human	th_census 2026-12-05	XAPILIB	6995	xapilib.lib	plain	1102	913	231		36	633	59676	198552
+xbox360	Too Human	th_census 2026-12-05	XBOXKRNL	6995	xboxkrnl.lib	plain	0	0					0	0
+xbox360	Too Human	th_census 2026-12-05	LIBCPMT	6995	libcpmt.lib	plain	6829	5689	62		655	2141	7128	591460
+xbox360	Too Human	th_census 2026-12-05	LIBCPMT	6995	vcomp.lib	plain	7517	6181	65		660	2523	76	647524
+xbox360	Too Human	th_census 2026-12-05	XMP	6995	xmp.lib	plain	55	49	11		3	35	2124	4800
+xbox360	Too Human	th_census 2026-12-05	D3DX9	6995	d3dx9.lib	plain	9425	7274	1018	14	564	4510	661052	2792896
+xbox360	Too Human	th_census 2026-12-05	XGRAPHC	6995	xgraphics.lib	plain	13500	9142	2212	6	693	3337	1117512	2160816
+xbox360	Too Human	th_census 2026-12-05	XMEDIA	6995	xmedia.lib	plain	6779	5700	1440	71	200	3532	1261864	3564580
+xbox360	Too Human	th_census 2026-12-05	XNET	6995	xnet.lib	plain	153	104	2		90	12	352	3980
+xbox360	Too Human	th_census 2026-12-05	X3DAUD	6995	x3daudio.lib	plain	26	24	2			22	160	8984
+xbox360	Too Human	th_census 2026-12-05	XONLINE	6995	xonline.lib	plain	477	362	58		95	182	11380	45304
+xbox360	Too Human	th_census 2026-12-05	XHV	6995	xhv.lib	plain	631	542	229	9	56	247	66460	106904
+xbox360	Too Human	th_census 2026-12-05	XHV	6995	xhv2.lib	plain	649	543	174	3	54	311	0	106940
+xbox360	Too Human	th_census 2026-12-05	D3D9LTCG	6995	d3d9ltcg.lib	ltcg	0	0					0	0
+xbox360	Too Human	th_census 2026-12-05	D3D9LTCG	6995	d3d9.lib	twin	2517	1812	313	3	95	1040	61680	277756
+xbox360	Too Human	th_census 2026-12-05	XAUDLTCG	6995	xaudioltcg.lib	ltcg	0	0					0	0
+xbox360	Too Human	th_census 2026-12-05	XAUDLTCG	6995	xaudio.lib	twin	1953	1443	205		98	857	49716	246332
+xbox360	Too Human	th_census 2026-12-05	LIBCMT	6995	libcmt.lib	plain	2003	1530	383		128	932	116492	332880
+xbox360	Too Human	total th_census	(total)	6995					6157	103	3680		3415672	15040824
+xbox360	Kameo	all_Kameo 2026-12-05	D3DX9	2099.11	d3dx9.lib	plain	9233	7147	1065	16	620	4274	694712	2734672
+xbox360	Kameo	all_Kameo 2026-12-05	XGRAPHC	2099.11	xgraphics.lib	plain	9454	6552	1722	3	597	2421	785984	1547180
+xbox360	Kameo	all_Kameo 2026-12-05	XAPILIB			no library file carries this name								
+xbox360	Kameo	all_Kameo 2026-12-05	XRTLLIB	2099.11	xapilib.lib	plain	442	311	98	1	27	183	19996	60728
+xbox360	Kameo	all_Kameo 2026-12-05	XONLINE	2099.11	xonline.lib	plain	416	311	26		76	188	4020	40128
+xbox360	Kameo	all_Kameo 2026-12-05	LIBCMT	2099.11	libcmt.lib	plain	2038	1532	269		82	1094	82592	344780
+xbox360	Kameo	all_Kameo 2026-12-05	LIBCMT	2099.11	libcpmt.lib	plain	6678	5539	29		382	2421	2784	584224
+xbox360	Kameo	all_Kameo 2026-12-05	LIBCMT	2099.11	vcomp.lib	plain	7413	6034	30		422	2774	16	662584
+xbox360	Kameo	all_Kameo 2026-12-05	LIBCMT	2099.11	xapi.lib	plain	2479	1844	358	1	109	1287	0	405560
+xbox360	Kameo	all_Kameo 2026-12-05	XBOXKRNL	2099.11	xboxkrnl.lib	plain	0	0					0	0
+xbox360	Kameo	all_Kameo 2026-12-05	XHV	2099.11	xhv.lib	plain	618	537	234	9	35	258	66724	105892
+xbox360	Kameo	all_Kameo 2026-12-05	XMP	2099.11	xmp.lib	plain	88	80	6		4	70	792	10776
+xbox360	Kameo	all_Kameo 2026-12-05	D3D9LTCG	2099.11	d3d9ltcg.lib	ltcg	0	0					0	0
+xbox360	Kameo	all_Kameo 2026-12-05	D3D9LTCG	2099.11	d3d9.lib	twin	1800	1265	278		46	716	48712	182664
+xbox360	Kameo	all_Kameo 2026-12-05	XAUDLTCG	2099.11	xaudioltcg.lib	ltcg	0	0					0	0
+xbox360	Kameo	all_Kameo 2026-12-05	XAUDLTCG	2099.11	xaudio.lib	twin	1755	1286	174		90	744	59316	219620
+xbox360	Kameo	all_Kameo 2026-12-05	X3DAUDL	2099.11	x3daudioltcg.lib	ltcg	0	0					0	0
+xbox360	Kameo	all_Kameo 2026-12-05	X3DAUDL	2099.11	x3daudio.lib	twin	18	18	1			17	256	5124
+xbox360	Kameo	all_Kameo 2026-12-05	XACTLTCG	2099.11	xactltcg.lib	ltcg	0	0					0	0
+xbox360	Kameo	all_Kameo 2026-12-05	XACTLTCG	2099.11	xact.lib	twin	2297	1194	170		74	662	27200	131536
+xbox360	Kameo	total all_Kameo	(total)	2099.11					4059	29	719		1793104	6486196
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	D3DX9	3529	d3dx9.lib	plain	9335	7215	43		269	5735	7964	2790092
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	XGRAPHC	3529	xgraphics.lib	plain	11686	7984	24		201	5335	5532	1850660
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	XONLINE	3529	xonline.lib	plain	431	321	55	1	87	154	11180	40480
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	XUIHTM	3529	xuihtml.lib	plain	556	373	172		62	86	31224	46032
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	XUIVIDE	3529	xuivideo.lib	plain	108	83	22	1	42	18	5092	8040
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	XHV	3529	xhv.lib	plain	628	543	231	9	45	257	66672	106944
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	XMEDIA	3529	xmedia.lib	plain	6797	5584	1473	31	270	3380	1108092	3050936
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	LIBCPMT	3529	libcpmt.lib	plain	6805	5689	11	1	496	2350	1460	597376
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	LIBCPMT	3529	vcomp.lib	plain	7493	6182	11	1	540	2697	0	653964
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	XAPILIB	3529	xapilib.lib	plain	444	323	111	1	29	180	23788	61924
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	XBOXKRNL	3529	xboxkrnl.lib	plain	0	0					0	0
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	D3D9LTCG	3529	d3d9ltcg.lib	ltcg	0	0					0	0
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	D3D9LTCG	3529	d3d9.lib	twin	2208	1597	277	2	59	966	41888	240992
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	XAUDLTCG	3529	xaudioltcg.lib	ltcg	0	0					0	0
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	XAUDLTCG	3529	xaudio.lib	twin	1941	1445	216		102	840	75792	259144
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	XUIRUNL	3529	xuirunltcg.lib	ltcg	67	47	26		4	17	4536	5912
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	XUIRUNL	3529	xuirun.lib	twin	2858	2008	315	1	316	1155	37884	268844
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	XUIRNDRL	3529	xuirenderltcg.lib	ltcg	465	414	113		48	253	30160	102728
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	XUIRNDRL	3529	xuirender.lib	twin	1097	938	191		159	571	12076	175744
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	X3DAUDL	3529	x3daudioltcg.lib	ltcg	0	0					0	0
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	X3DAUDL	3529	x3daudio.lib	twin	20	20	2			18	364	5288
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	XACTLTCG	3529	xactltcg.lib	ltcg	0	0					0	0
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	XACTLTCG	3529	xact.lib	twin	2547	1304	226		105	661	35840	151248
+xbox360	Viva Pinata	all_VivaPinata 2026-12-05	LIBCMT	3529	libcmt.lib	plain	2073	1554	265	1	110	1091	92876	350420
+xbox360	Viva Pinata	total all_VivaPinata	(total)	3529					3488	47	738		1592420	6288324
+xbox360	Full Auto	all_FullAuto 2026-12-05	XAPILIB	2417.4	xapilib.lib	plain	432	310	119	1	31	157	24864	59436
+xbox360	Full Auto	all_FullAuto 2026-12-05	XMP	2417.4	xmp.lib	plain	51	44	7		5	32	952	4176
+xbox360	Full Auto	all_FullAuto 2026-12-05	XAUD	2417.4	xaudio.lib	plain	1778	1305	337		126	568	127196	224612
+xbox360	Full Auto	all_FullAuto 2026-12-05	D3DX9	2417.4	d3dx9.lib	plain	9257	7164	1152	26	962	3850	744120	2742976
+xbox360	Full Auto	all_FullAuto 2026-12-05	XBOXKRNL	2417.4	xboxkrnl.lib	plain	0	0					0	0
+xbox360	Full Auto	all_FullAuto 2026-12-05	XONLINE	2417.4	xonline.lib	plain	416	311	30	1	80	178	4704	39004
+xbox360	Full Auto	all_FullAuto 2026-12-05	XUIRUN	2417.4	xuirun.lib	plain	2810	1966	822	55	410	459	170112	256664
+xbox360	Full Auto	all_FullAuto 2026-12-05	XUIRNDR	2417.4	xuirender.lib	plain	1036	890	284		224	359	65120	163676
+xbox360	Full Auto	all_FullAuto 2026-12-05	XMEDIA	2417.4	xmedia.lib	plain	4784	4002	1335	30	421	1897	1006108	1962968
+xbox360	Full Auto	all_FullAuto 2026-12-05	XHV	2417.4	xhv.lib	plain	621	539	207	10	61	260	62972	106148
+xbox360	Full Auto	all_FullAuto 2026-12-05	XHV	2417.4	xhvpv.lib	plain	1004	887	157	9	73	647	0	252856
+xbox360	Full Auto	all_FullAuto 2026-12-05	LIBCMT	2417.4	libcmt.lib	plain	2039	1533	237		107	1102	75608	344208
+xbox360	Full Auto	all_FullAuto 2026-12-05	XGRAPHC	2417.4	xgraphics.lib	plain	9752	6751	1868	13	629	2363	876596	1608268
+xbox360	Full Auto	all_FullAuto 2026-12-05	D3D9LTCG	2417.4	d3d9ltcg.lib	ltcg	0	0					0	0
+xbox360	Full Auto	all_FullAuto 2026-12-05	D3D9LTCG	2417.4	d3d9.lib	twin	1808	1272	297		68	684	48360	183640
+xbox360	Full Auto	all_FullAuto 2026-12-05	X3DAUDL	2417.4	x3daudioltcg.lib	ltcg	0	0					0	0
+xbox360	Full Auto	all_FullAuto 2026-12-05	X3DAUDL	2417.4	x3daudio.lib	twin	18	18	1		4	13	256	5124
+xbox360	Full Auto	all_FullAuto 2026-12-05	XACTLTCG	2417.4	xactltcg.lib	ltcg	0	0					0	0
+xbox360	Full Auto	all_FullAuto 2026-12-05	XACTLTCG	2417.4	xact.lib	twin	2425	1247	218		94	642	33984	141280
+xbox360	Full Auto	total all_FullAuto	(total)	2417.4					6847	136	1733		3240952	6112880
+xbox360	Soulcalibur IV	all_SoulcaliburIV 2026-12-05	XAPILIB	6534.4	xapilib.lib	plain	1095	906	332	1	58	502	89304	197536
+xbox360	Soulcalibur IV	all_SoulcaliburIV 2026-12-05	D3D9	6534.4	d3d9.lib	plain	2370	1702	399	5	50	925	108224	259452
+xbox360	Soulcalibur IV	all_SoulcaliburIV 2026-12-05	XBOXKRNL	6534.4	xboxkrnl.lib	plain	0	0					0	0
+xbox360	Soulcalibur IV	all_SoulcaliburIV 2026-12-05	XNET	6534.4	xnet.lib	plain	153	104	2		88	14	352	3972
+xbox360	Soulcalibur IV	all_SoulcaliburIV 2026-12-05	XHV	6534.4	xhv.lib	plain	634	543	229	9	52	252	66720	107144
+xbox360	Soulcalibur IV	all_SoulcaliburIV 2026-12-05	XHV	6534.4	xhv2.lib	plain	655	548	174	3	50	320	0	107508
+xbox360	Soulcalibur IV	all_SoulcaliburIV 2026-12-05	XONLINE	6534.4	xonline.lib	plain	476	359	59		95	178	11028	45392
+xbox360	Soulcalibur IV	all_SoulcaliburIV 2026-12-05	LIBCPMT	6534.4	libcpmt.lib	plain	6829	5689	5	1	336	2516	620	592280
+xbox360	Soulcalibur IV	all_SoulcaliburIV 2026-12-05	LIBCPMT	6534.4	vcomp.lib	plain	7517	6182	7	1	342	2899	36	648688
+xbox360	Soulcalibur IV	all_SoulcaliburIV 2026-12-05	XMP	6534.4	xmp.lib	plain	55	49	4		5	40	672	4920
+xbox360	Soulcalibur IV	all_SoulcaliburIV 2026-12-05	D3DX9	6534.4	d3dx9.lib	plain	9425	7276	53	12	478	5565	19976	2790004
+xbox360	Soulcalibur IV	all_SoulcaliburIV 2026-12-05	XGRAPHC	6534.4	xgraphics.lib	plain	13512	9162	409	9	477	5365	168236	2154656
+xbox360	Soulcalibur IV	all_SoulcaliburIV 2026-12-05	XAUD	6534.4	xaudio.lib	plain	2064	1536	377		133	657	140044	260940
+xbox360	Soulcalibur IV	all_SoulcaliburIV 2026-12-05	XAUD	6534.4	xaudio2.lib	plain	3210	2248	29		72	1314	16	333800
+xbox360	Soulcalibur IV	all_SoulcaliburIV 2026-12-05	LIBCMT	6534.4	libcmt.lib	plain	2003	1530	229	1	111	1102	62420	335008
+xbox360	Soulcalibur IV	total all_SoulcaliburIV	(total)	6534.4					2085	37	709		667648	6306268
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	XAPILIB	11164.3	xapilib.lib	plain	1146	946	236	1	53	637	42400	204364
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	LIBCPMT	11164.3	libcpmt.lib	plain	5102	3995	86		848	958	12800	409344
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	LIBCPMT	11164.3	vcomp.lib	plain	5790	4487	89		919	1274	56	465340
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	XBOXKRNL	11164.3	xboxkrnl.lib	plain	0	0					0	0
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	D3D9	11164.3	d3d9.lib	plain	2699	1913	1125	9	345	50	238532	286388
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	D3DX9	11164.3	d3dx9.lib	plain	9311	7162	2480	39	974	2554	1222456	2759760
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	XGRAPHC	11164.3	xgraphics.lib	plain	13978	9256	3783	14	1727	746	1447484	2193820
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	XNET	11164.3	xnet.lib	plain	160	109	2		104	3	360	4120
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	XONLINE	11164.3	xonline.lib	plain	526	403	125		130	117	24592	52580
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	XHV2	11164.3	xhv2.lib	plain	652	548	430	9	71	38	100164	112672
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	XMP	11164.3	xmp.lib	plain	55	49	42	1	6		4396	4800
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	XAUD	11164.3	xmahal.lib	plain	143	117	37		6	74	5212	18696
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	XAPOBA	11164.3	xapobase.lib	plain	128	121	99		22		49548	52136
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	XAPOBA	11164.3	xapofx.lib	plain	589	408	222		59	101	42948	124260
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	XAPOBA	11164.3	xaudio2.lib	plain	4587	3369	1651		612	174	504584	824288
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	XAUDIO2			no library file carries this name								
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	XMCORE	11164.3	xmcore.lib	plain	219	189	148		22	17	53692	62348
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	XMIC	11164.3	nuispeech.lib	plain	19075	14354	86		830	9159	44024	2204900
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	XMIC	11164.3	xmic.lib	plain	56	52	43		5	4	0	12704
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	XPARTY	11164.3	xparty.lib	plain	12	10	8		2		628	744
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	LINK			no XDK folder for this build								
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	C2			no XDK folder for this build								
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	C1			no XDK folder for this build								
+xbox360	Puzzle Quest 2 (XBLA)	all_PuzzleQuest2 2026-12-05	LIBCMT	11164.3	libcmt.lib	plain	2158	1627	590		297	636	179920	337228
+xbox360	Puzzle Quest 2 (XBLA)	total all_PuzzleQuest2	(total)	11164.3					12227	73	11409		3973796	9732980
+xbox360	Renegade Ops (XBLA)	all_RenegadeOps 2026-12-05	XAPILIB	20764.6	xapilib.lib	plain	1215	996	214		44	719	52632	210448
+xbox360	Renegade Ops (XBLA)	all_RenegadeOps 2026-12-05	XAPILIB	20764.6	xapilibi.lib	plain	1219	1144	5		5	1115	0	235648
+xbox360	Renegade Ops (XBLA)	all_RenegadeOps 2026-12-05	XBOXKRNL	20764.6	xboxkrnl.lib	plain	0	0					0	0
+xbox360	Renegade Ops (XBLA)	all_RenegadeOps 2026-12-05	XNET	20764.6	xnet.lib	plain	122	80	2		71	7	360	3168
+xbox360	Renegade Ops (XBLA)	all_RenegadeOps 2026-12-05	LIBCPMT			no XDK folder for this build								
+xbox360	Renegade Ops (XBLA)	all_RenegadeOps 2026-12-05	XONLINE	20764.6	xonline.lib	plain	570	414	63		85	232	12860	53804
+xbox360	Renegade Ops (XBLA)	all_RenegadeOps 2026-12-05	D3D9	20764.6	d3d9.lib	plain	2897	2040	513	5	112	1003	149352	314324
+xbox360	Renegade Ops (XBLA)	all_RenegadeOps 2026-12-05	D3DX9	20764.6	d3dx9.lib	plain	9350	7197	302	6	456	5310	126336	2766460
+xbox360	Renegade Ops (XBLA)	all_RenegadeOps 2026-12-05	XGRAPHC	20764.6	xgraphics.lib	plain	13958	9246	136	7	343	5779	62336	2208776
+xbox360	Renegade Ops (XBLA)	all_RenegadeOps 2026-12-05	XAUDIO2			no library file carries this name								
+xbox360	Renegade Ops (XBLA)	all_RenegadeOps 2026-12-05	XAPOBA	20764.6	xapobase.lib	plain	128	121	79		10	32	47964	56060
+xbox360	Renegade Ops (XBLA)	all_RenegadeOps 2026-12-05	XAPOBA	20764.6	xapofx.lib	plain	593	415	80		27	282	112	127560
+xbox360	Renegade Ops (XBLA)	all_RenegadeOps 2026-12-05	XAPOBA	20764.6	xaudio2.lib	plain	4721	3433	861		310	1289	241408	841828
+xbox360	Renegade Ops (XBLA)	all_RenegadeOps 2026-12-05	XMP	20764.6	xmp.lib	plain	70	63	9		2	48	1536	7692
+xbox360	Renegade Ops (XBLA)	all_RenegadeOps 2026-12-05	XMCORE	20764.6	xmcore.lib	plain	219	189	20		3	164	7688	62372
+xbox360	Renegade Ops (XBLA)	all_RenegadeOps 2026-12-05	XMIC	20764.6	xmic.lib	plain	57	53	34		7	12	9464	13208
+xbox360	Renegade Ops (XBLA)	all_RenegadeOps 2026-12-05	XPARTY	20764.6	xparty.lib	plain	12	10	6		2	2	528	744
+xbox360	Renegade Ops (XBLA)	all_RenegadeOps 2026-12-05	XHV2	20764.6	xhv2.lib	plain	481	376	162	7	46	161	58940	88800
+xbox360	Renegade Ops (XBLA)	all_RenegadeOps 2026-12-05	LINK			no XDK folder for this build								
+xbox360	Renegade Ops (XBLA)	all_RenegadeOps 2026-12-05	C2			no XDK folder for this build								
+xbox360	Renegade Ops (XBLA)	all_RenegadeOps 2026-12-05	C1			no XDK folder for this build								
+xbox360	Renegade Ops (XBLA)	all_RenegadeOps 2026-12-05	LIBCMT			no library file carries this name								
+xbox360	Renegade Ops (XBLA)	total all_RenegadeOps	(total)	20764.6					2285	25	1049		771516	9275624
+xbox360	Prodigal (prototype)	all_Prodigal 2026-12-05	XAPILIB	4929	xapilib.lib	plain	825	658	111		33	511	26488	132728
+xbox360	Prodigal (prototype)	all_Prodigal 2026-12-05	XMP	4929	xmp.lib	plain	54	48	6		4	38	804	4680
+xbox360	Prodigal (prototype)	all_Prodigal 2026-12-05	XBOXKRNL	4929	xboxkrnl.lib	plain	0	0					0	0
+xbox360	Prodigal (prototype)	all_Prodigal 2026-12-05	XMEDIA	4929	xmedia.lib	plain	5899	4953	1430	60	402	2716	1246944	3233744
+xbox360	Prodigal (prototype)	all_Prodigal 2026-12-05	D3DX9	4929	d3dx9.lib	plain	9391	7269	1291	28	859	3924	799624	2800756
+xbox360	Prodigal (prototype)	all_Prodigal 2026-12-05	XONLINE	4929	xonline.lib	plain	445	333	27	1	81	200	4328	43168
+xbox360	Prodigal (prototype)	all_Prodigal 2026-12-05	LIBCPMT	4929	libcpmt.lib	plain	6805	5689	64		761	2033	9204	597940
+xbox360	Prodigal (prototype)	all_Prodigal 2026-12-05	LIBCPMT	4929	vcomp.lib	plain	7493	6182	64		765	2420	0	654628
+xbox360	Prodigal (prototype)	all_Prodigal 2026-12-05	XGRAPHC	4929	xgraphics.lib	plain	12318	8392	2201	14	742	2753	1072748	1933356
+xbox360	Prodigal (prototype)	all_Prodigal 2026-12-05	XAUDLTCG	4929	xaudioltcg.lib	ltcg	0	0					0	0
+xbox360	Prodigal (prototype)	all_Prodigal 2026-12-05	XAUDLTCG	4929	xaudio.lib	twin	1949	1454	186		105	874	58828	251268
+xbox360	Prodigal (prototype)	all_Prodigal 2026-12-05	D3D9LTCG	4929	d3d9ltcg.lib	ltcg	0	0					0	0
+xbox360	Prodigal (prototype)	all_Prodigal 2026-12-05	D3D9LTCG	4929	d3d9.lib	twin	2312	1681	313	3	102	945	57288	253344
+xbox360	Prodigal (prototype)	all_Prodigal 2026-12-05	LIBCMT	4929	libcmt.lib	plain	2073	1554	289		117	1061	81384	350352
+xbox360	Prodigal (prototype)	total all_Prodigal	(total)	4929					5895	106	1777		3357640	8718784
+xbox360	Too Human	total th_force6534 (version check, kit forced)	(total)	6534					1177	6	3394		130476	15040824
+xbox360	Too Human	total th_force7645 (version check, kit forced)	(total)	7645					5581	104	3808		2617444	15040824
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	(total)	4361					1641				359806	
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	(total)	4627					1899				411597	
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	(total)	5344					1444				259944	
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	(total)	5849					1091				174174	
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	(total)	union of four					1928				419951	
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	(total)	4361					1726				304992	
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	(total)	4627					2382				456119	
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	(total)	5344					2450				483025	
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	(total)	5849					1848				311330	
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	(total)	union of four					2772				549480	
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	(total)	4361					2700				497353	
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	(total)	4627					2669				505802	
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	(total)	5344					2277				399049	
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	(total)	5849					1829				263237	
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	(total)	union of four					2857				548186	
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	(total)	4361					1382				239448	
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	(total)	4627					1582				296962	
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	(total)	5344					1266				215774	
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	(total)	5849					1036				154842	
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	(total)	union of four					1591				297744	
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	(total)	4361					1050				175364	
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	(total)	4627					1287				239637	
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	(total)	5344					1207				225494	
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	(total)	5849					973				145514	
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	(total)	union of four					1396				261348	
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	crt	4361					265					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	crt	4627					286					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	crt	5344					286					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	crt	5849					185					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	crt	4627+5849					286					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	crt	union of four					286					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	d3d8	4361					25					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	d3d8	4627					44					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	d3d8	5344					28					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	d3d8	5849					17					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	d3d8	4627+5849					44					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	d3d8	union of four					44					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	4361					387					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	4627					392					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	5344					354					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	5849					283					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	4627+5849					392					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	union of four					392					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	dsound	4361					348					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	dsound	4627					393					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	dsound	5344					259					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	dsound	5849					208					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	dsound	4627+5849					395					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	dsound	union of four					396					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xapilib	4361					325					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xapilib	4627					345					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xapilib	5344					306					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xapilib	5849					253					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xapilib	4627+5849					349					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xapilib	union of four					351					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	4361					29					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	4627					29					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	5344					29					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	5849					29					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	4627+5849					29					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	union of four					29					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xnet	4361					47					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xnet	4627					194					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xnet	5344					186					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xnet	5849					120					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xnet	4627+5849					198					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xnet	union of four					215					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xonline	4361					49					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xonline	4627					146					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xonline	5344					147					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xonline	5849					103					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xonline	4627+5849					149					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xonline	union of four					161					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	dmusic	4361					6					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	dmusic	4627					6					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	dmusic	5344					6					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	dmusic	5849					4					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	dmusic	4627+5849					6					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	dmusic	union of four					6					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	uix	4361					0					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	uix	4627					0					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	uix	5344					0					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	uix	5849					2					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	uix	4627+5849					2					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	uix	union of four					2					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	4361					226					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	4627					226					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	5344					0					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	5849					0					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	4627+5849					226					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	union of four					226					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xacteng	4361					0					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xacteng	4627					12					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xacteng	5344					7					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xacteng	5849					6					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xacteng	4627+5849					12					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xacteng	union of four					12					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xmv	4361					0					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xmv	4627					4					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xmv	5344					4					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xmv	5849					4					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xmv	4627+5849					4					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xmv	union of four					4					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xperf	4361					0					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xperf	4627					0					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xperf	5344					0					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xperf	5849					1					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xperf	4627+5849					1					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xperf	union of four					1					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xvoice	4361					3					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xvoice	4627					3					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xvoice	5344					3					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xvoice	5849					3					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xvoice	4627+5849					4					
+xbox	Deathrow	LIBS3 2026-12-05 (unique sites per kit)	xvoice	union of four					5					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	crt	4361					293					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	crt	4627					317					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	crt	5344					317					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	crt	5849					242					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	crt	4627+5849					317					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	crt	union of four					317					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	d3d8	4361					504					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	d3d8	4627					385					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	d3d8	5344					310					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	d3d8	5849					217					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	d3d8	4627+5849					387					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	d3d8	union of four					523					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	4361					538					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	4627					529					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	5344					475					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	5849					389					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	4627+5849					529					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	union of four					541					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	dsound	4361					591					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	dsound	4627					643					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	dsound	5344					482					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	dsound	5849					391					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	dsound	4627+5849					645					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	dsound	union of four					677					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xapilib	4361					422					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xapilib	4627					439					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xapilib	5344					387					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xapilib	5849					325					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xapilib	4627+5849					440					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xapilib	union of four					442					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	4361					364					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	4627					369					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	5344					315					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	5849					276					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	4627+5849					371					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	union of four					371					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xonline	4361					3					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xonline	4627					3					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xonline	5344					3					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xonline	5849					3					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xonline	4627+5849					3					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xonline	union of four					3					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	dmusic	4361					9					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	dmusic	4627					9					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	dmusic	5344					9					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	dmusic	5849					9					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	dmusic	4627+5849					9					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	dmusic	union of four					9					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	uix	4361					0					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	uix	4627					0					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	uix	5344					0					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	uix	5849					2					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	uix	4627+5849					2					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	uix	union of four					2					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	4361					67					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	4627					67					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	5344					0					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	5849					0					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	4627+5849					67					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	union of four					67					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xacteng	4361					0					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xacteng	4627					8					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xacteng	5344					6					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xacteng	5849					6					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xacteng	4627+5849					9					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xacteng	union of four					9					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xperf	4361					0					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xperf	4627					0					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xperf	5344					0					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xperf	5849					1					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xperf	4627+5849					1					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xperf	union of four					1					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xvoice	4361					4					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xvoice	4627					3					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xvoice	5344					5					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xvoice	5849					7					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xvoice	4627+5849					7					
+xbox	NHL Hitz 2003	LIBS3 2026-12-05 (unique sites per kit)	xvoice	union of four					8					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	crt	4361					199					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	crt	4627					216					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	crt	5344					216					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	crt	5849					176					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	crt	4627+5849					216					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	crt	union of four					216					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	d3d8	4361					125					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	d3d8	4627					254					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	d3d8	5344					137					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	d3d8	5849					112					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	d3d8	4627+5849					255					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	d3d8	union of four					256					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	4361					396					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	4627					401					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	5344					364					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	5849					292					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	4627+5849					401					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	union of four					401					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	dsound	4361					289					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	dsound	4627					321					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	dsound	5344					200					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	dsound	5849					161					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	dsound	4627+5849					322					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	dsound	union of four					323					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xapilib	4361					325					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xapilib	4627					342					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xapilib	5344					302					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xapilib	5849					253					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xapilib	4627+5849					344					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xapilib	union of four					346					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	4361					61					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	4627					61					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	5344					59					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	5849					54					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	4627+5849					61					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	union of four					61					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xonline	4361					2					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xonline	4627					2					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xonline	5344					2					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xonline	5849					2					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xonline	4627+5849					2					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xonline	union of four					2					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	dmusic	4361					9					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	dmusic	4627					9					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	dmusic	5344					9					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	dmusic	5849					7					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	dmusic	4627+5849					9					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	dmusic	union of four					9					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xacteng	4361					0					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xacteng	4627					9					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xacteng	5344					6					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xacteng	5849					6					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xacteng	4627+5849					11					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xacteng	union of four					11					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xperf	4361					0					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xperf	4627					0					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xperf	5344					0					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xperf	5849					1					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xperf	4627+5849					1					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xperf	union of four					1					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xvoice	4361					3					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xvoice	4627					3					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xvoice	5344					4					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xvoice	5849					5					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xvoice	4627+5849					5					
+xbox	Phantom Crash	LIBS3 2026-12-05 (unique sites per kit)	xvoice	union of four					7					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	crt	4361					253					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	crt	4627					277					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	crt	5344					277					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	crt	5849					208					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	crt	4627+5849					277					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	crt	union of four					277					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	d3d8	4361					133					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	d3d8	4627					248					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	d3d8	5344					157					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	d3d8	5849					118					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	d3d8	4627+5849					255					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	d3d8	union of four					258					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	4361					365					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	4627					372					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	5344					341					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	5849					269					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	4627+5849					372					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	union of four					372					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	dsound	4361					377					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	dsound	4627					437					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	dsound	5344					331					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	dsound	5849					269					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	dsound	4627+5849					443					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	dsound	union of four					445					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xapilib	4361					301					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xapilib	4627					319					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xapilib	5344					352					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xapilib	5849					288					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xapilib	4627+5849					350					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xapilib	union of four					364					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	4361					36					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	4627					36					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	5344					36					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	5849					38					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	4627+5849					38					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	union of four					38					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xnet	4361					55					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xnet	4627					189					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xnet	5344					234					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xnet	5849					155					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xnet	4627+5849					212					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xnet	union of four					241					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xonline	4361					249					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xonline	4627					523					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xonline	5344					648					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xonline	5849					431					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xonline	4627+5849					588					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xonline	union of four					691					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	dmusic	4361					13					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	dmusic	4627					13					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	dmusic	5344					13					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	dmusic	5849					11					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	dmusic	4627+5849					13					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	dmusic	union of four					13					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	uix	4361					0					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	uix	4627					0					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	uix	5344					0					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	uix	5849					1					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	uix	4627+5849					1					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	uix	union of four					1					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	4361					49					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	4627					49					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	5344					0					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	5849					0					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	4627+5849					49					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	union of four					49					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xacteng	4361					0					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xacteng	4627					11					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xacteng	5344					6					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xacteng	5849					6					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xacteng	4627+5849					13					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xacteng	union of four					13					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xperf	4361					0					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xperf	4627					0					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xperf	5344					0					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xperf	5849					1					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xperf	4627+5849					1					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xperf	union of four					1					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xvoice	4361					27					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xvoice	4627					185					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xvoice	5344					324					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xvoice	5849					244					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xvoice	4627+5849					270					
+xbox	MechAssault	LIBS3 2026-12-05 (unique sites per kit)	xvoice	union of four					350					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	crt	4361					243					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	crt	4627					268					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	crt	5344					268					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	crt	5849					212					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	crt	4627+5849					268					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	crt	union of four					268					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	d3d8	4361					126					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	d3d8	4627					234					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	d3d8	5344					146					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	d3d8	5849					115					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	d3d8	4627+5849					239					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	d3d8	union of four					242					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	4361					7					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	4627					7					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	5344					7					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	5849					7					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	4627+5849					7					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	d3dx8	union of four					7					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	dsound	4361					335					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	dsound	4627					383					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	dsound	5344					321					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	dsound	5849					254					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	dsound	4627+5849					392					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	dsound	union of four					394					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xapilib	4361					269					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xapilib	4627					282					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xapilib	5344					309					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xapilib	5849					256					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xapilib	4627+5849					308					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xapilib	union of four					319					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	4361					29					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	4627					29					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	5344					31					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	5849					22					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	4627+5849					30					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xgraphics	union of four					32					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xnet	4361					1					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xnet	4627					1					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xnet	5344					1					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xnet	5849					1					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xnet	4627+5849					1					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xnet	union of four					1					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xonline	4361					3					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xonline	4627					3					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xonline	5344					3					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xonline	5849					3					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xonline	4627+5849					3					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xonline	union of four					3					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	dmusic	4361					50					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	dmusic	4627					50					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	dmusic	5344					50					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	dmusic	5849					46					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	dmusic	4627+5849					50					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	dmusic	union of four					50					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	uix	4361					0					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	uix	4627					0					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	uix	5344					0					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	uix	5849					2					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	uix	4627+5849					2					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	uix	union of four					2					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	4361					51					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	4627					51					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	5344					0					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	5849					0					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	4627+5849					51					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	wmvdec	union of four					51					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xacteng	4361					0					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xacteng	4627					21					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xacteng	5344					44					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xacteng	5849					34					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xacteng	4627+5849					46					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xacteng	union of four					57					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xmv	4361					0					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xmv	4627					31					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xmv	5344					45					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xmv	5849					41					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xmv	4627+5849					45					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xmv	union of four					46					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xperf	4361					0					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xperf	4627					0					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xperf	5344					0					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xperf	5849					1					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xperf	4627+5849					1					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xperf	union of four					1					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xvoice	4361					4					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xvoice	4627					2					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xvoice	5344					5					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xvoice	5849					4					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xvoice	4627+5849					4					
+xbox	Robot Wars ED	LIBS3 2026-12-05 (unique sites per kit)	xvoice	union of four					8					
+xbox	Deathrow	LIBS4 2026-12-05 (FIFA 2003 proto map names alone)	(total)	FIFA proto 4721					918				141284	
+xbox	Deathrow	LIBS4 2026-12-05 (four kits plus FIFA proto)	(total)	five sources					1949				423536	
+xbox	NHL Hitz 2003	LIBS4 2026-12-05 (FIFA 2003 proto map names alone)	(total)	FIFA proto 4721					974				151439	
+xbox	NHL Hitz 2003	LIBS4 2026-12-05 (four kits plus FIFA proto)	(total)	five sources					2857				548186	
+xbox	Phantom Crash	LIBS4 2026-12-05 (FIFA 2003 proto map names alone)	(total)	FIFA proto 4721					1079				180852	
+xbox	Phantom Crash	LIBS4 2026-12-05 (four kits plus FIFA proto)	(total)	five sources					1613				301841	
+xbox	MechAssault	LIBS4 2026-12-05 (FIFA 2003 proto map names alone)	(total)	FIFA proto 4721					1033				167382	
+xbox	MechAssault	LIBS4 2026-12-05 (four kits plus FIFA proto)	(total)	five sources					2789				552471	
+xbox	Robot Wars ED	LIBS4 2026-12-05 (FIFA 2003 proto map names alone)	(total)	FIFA proto 4721					870				129608	
+xbox	Robot Wars ED	LIBS4 2026-12-05 (four kits plus FIFA proto)	(total)	five sources					1400				262592	
+xbox	Deathrow	LIBS4 2026-12-05 (sites only the FIFA proto names)	dsound	FIFA proto 4721					18					
+xbox	Deathrow	LIBS4 2026-12-05 (sites only the FIFA proto names)	xapilib	FIFA proto 4721					3					
+xbox	Phantom Crash	LIBS4 2026-12-05 (sites only the FIFA proto names)	d3d8	FIFA proto 4721					1					
+xbox	Phantom Crash	LIBS4 2026-12-05 (sites only the FIFA proto names)	dsound	FIFA proto 4721					18					
+xbox	Phantom Crash	LIBS4 2026-12-05 (sites only the FIFA proto names)	xapilib	FIFA proto 4721					3					
+xbox	MechAssault	LIBS4 2026-12-05 (sites only the FIFA proto names)	d3d8	FIFA proto 4721					1					
+xbox	MechAssault	LIBS4 2026-12-05 (sites only the FIFA proto names)	dsound	FIFA proto 4721					14					
+xbox	MechAssault	LIBS4 2026-12-05 (sites only the FIFA proto names)	xapilib	FIFA proto 4721					2					
+xbox	Robot Wars ED	LIBS4 2026-12-05 (sites only the FIFA proto names)	d3d8	FIFA proto 4721					1					
+xbox	Robot Wars ED	LIBS4 2026-12-05 (sites only the FIFA proto names)	dsound	FIFA proto 4721					1					
+xbox	Robot Wars ED	LIBS4 2026-12-05 (sites only the FIFA proto names)	xapilib	FIFA proto 4721					2					
+xbox	Deathrow	LIBS5 2026-12-05 (unique sites; five existing sources plus seven new maps)	(total)	five existing sources + Xyanide, Miami Vice, Red Star, Sphinx, Wrath, Predator, Crusty					1970				427241	
+xbox	Deathrow	LIBS5 2026-12-05 (new sites only: not found by the five existing sources)	d3d8	seven new maps					2					
+xbox	Deathrow	LIBS5 2026-12-05 (new sites only: not found by the five existing sources)	xgraphics	seven new maps					19					
+xbox	NHL Hitz 2003	LIBS5 2026-12-05 (unique sites; five existing sources plus seven new maps)	(total)	five existing sources + Xyanide, Miami Vice, Red Star, Sphinx, Wrath, Predator, Crusty					2879				552954	
+xbox	NHL Hitz 2003	LIBS5 2026-12-05 (new sites only: not found by the five existing sources)	dsound	seven new maps					1					
+xbox	NHL Hitz 2003	LIBS5 2026-12-05 (new sites only: not found by the five existing sources)	xapilib	seven new maps					1					
+xbox	NHL Hitz 2003	LIBS5 2026-12-05 (new sites only: not found by the five existing sources)	xgraphics	seven new maps					20					
+xbox	Phantom Crash	LIBS5 2026-12-05 (unique sites; five existing sources plus seven new maps)	(total)	five existing sources + Xyanide, Miami Vice, Red Star, Sphinx, Wrath, Predator, Crusty					1633				304136	
+xbox	Phantom Crash	LIBS5 2026-12-05 (new sites only: not found by the five existing sources)	d3d8	seven new maps					1					
+xbox	Phantom Crash	LIBS5 2026-12-05 (new sites only: not found by the five existing sources)	xgraphics	seven new maps					19					
+xbox	MechAssault	LIBS5 2026-12-05 (unique sites; five existing sources plus seven new maps)	(total)	five existing sources + Xyanide, Miami Vice, Red Star, Sphinx, Wrath, Predator, Crusty					2810				555220	
+xbox	MechAssault	LIBS5 2026-12-05 (new sites only: not found by the five existing sources)	xgraphics	seven new maps					20					
+xbox	MechAssault	LIBS5 2026-12-05 (new sites only: not found by the five existing sources)	xonline	seven new maps					1					
+xbox	Robot Wars ED	LIBS5 2026-12-05 (unique sites; five existing sources plus seven new maps)	(total)	five existing sources + Xyanide, Miami Vice, Red Star, Sphinx, Wrath, Predator, Crusty					1415				263750	
+xbox	Robot Wars ED	LIBS5 2026-12-05 (new sites only: not found by the five existing sources)	d3d8	seven new maps					1					
+xbox	Robot Wars ED	LIBS5 2026-12-05 (new sites only: not found by the five existing sources)	dsound	seven new maps					8					
+xbox	Robot Wars ED	LIBS5 2026-12-05 (new sites only: not found by the five existing sources)	xgraphics	seven new maps					6					

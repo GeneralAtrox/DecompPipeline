@@ -1,0 +1,41 @@
+{
+  "cpu": "x86-32 (Pentium III Coppermine-class: integer, x87, MMX, SSE1)",
+  "platform": "Xbox",
+  "agent_cpu": "original Xbox x86",
+  "ghidra_language": "x86:LE:32:default",
+  "ghidra_loader": "BinaryLoader",
+  "load_address": "0x10000",
+  "binary_format": "xbe: tools/catalog_inputs.py writes image.bin (the loaded image from its base), image.json and catalog_inputs.json",
+  "phase": 0,
+  "phase_note": "docs/XBOX_X86_TARGET.md section 6: prepare (hooks.prepare, prepare_batch: xb_prepare.py, no Ghidra prepare scripts), the check (xb_check.py) and the oracle stamp's files (hooks.oracle_files) are the kit's hooks; queued runs go through tools/wave.py",
+  "xb_ghidra_key": "auto",
+  "catalog_fixups": false,
+  "harness_reuse": false,
+  "fsca_table": false,
+  "exit_state": true,
+  "min_valid_vectors": 1,
+  "memory": {"ram": ["0x00010000", "0x04000000"], "stack": ["0x02f00000", "0x02f04000"], "scratch": ["0x02000000", "0x02010000"]},
+  "translator": {
+    "name": "xbx86",
+    "command": ["{python}", "{target}/translate.py", "--repo", "{repo}", "--workspace", "{workspace}", "--addr", "{addr}", "--meta", "{meta}", "--target-json", "{target_json}", "--out", "{out}"],
+    "timeout_s": 120
+  },
+  "address_mirrors": {},
+  "judge_memory": {"image_base": "0x10000", "scratch_base": "0x02000000", "scratch_size": "0x10000", "stack_lo": "0x02f00000", "stack_size": "0x4000", "entry_sp": "0x02f03000", "return_sentinel": "0x7ffe0000", "endian": "little"},
+  "abi": {
+    "form": "void xb_fn_ADDR(XbCpu *c): every register and status flag crosses in XbCpu; arguments stay on the guest stack",
+    "register_bits": 32,
+    "int_args": [],
+    "float_args": [],
+    "entry_sp": "0x02f03000",
+    "return_sentinel": "0x7ffe0000",
+    "conventions": ["cdecl", "stdcall", "fastcall", "thiscall", "LTCG register conventions"],
+    "returns": {"int": "eax", "int64": ["eax", "edx"], "float": "st0"},
+    "callee_saved": ["ebx", "ebp", "esi", "edi"],
+    "stack_pointer": "esp"
+  },
+  "locked_scripts": [],
+  "shared_scripts": [],
+  "known_blockers": [],
+  "blocker_kinds": []
+}

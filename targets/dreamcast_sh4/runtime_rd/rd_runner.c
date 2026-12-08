@@ -102,8 +102,9 @@ int main(int argc, char **argv)
             tcrt_set_ro_mask((u32)strtoul(line + 1, NULL, 10));
         } else if (line[0] == 'K') { /* a callee changing r8..r14 or r4..r7, before the first vector (TcLive) */
             char *p = line + 1;
-            u32 t = (u32)strtoul(p, &p, 16), reg = (u32)strtoul(p, &p, 10), n = (u32)strtoul(p, &p, 10), d[4] = {0};
-            for (u32 i = 0; i < n && i < 4; i++) d[i] = (u32)strtoul(p, &p, 16);
+            u32 t = (u32)strtoul(p, &p, 16), reg = (u32)strtoul(p, &p, 10), n = (u32)strtoul(p, &p, 10);
+            static u32 d[TCRT_LIVE_SET];
+            for (u32 i = 0; i < TCRT_LIVE_SET; i++) d[i] = i < n ? (u32)strtoul(p, &p, 16) : 0;
             tcrt_add_live(t, reg, n, d);
         } else if (line[0] == 'S') { /* a state pointer into the store-queue window, before the first vector (TcSq) */
             tcrt_set_sq_window();

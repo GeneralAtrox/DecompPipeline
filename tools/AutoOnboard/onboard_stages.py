@@ -3,7 +3,7 @@ verdict it writes) and one adapter per console. An adapter only calls an existin
 
 Each adapter is one of: built (calls the tool now), NotBuilt (a hard error naming what it will call), NotApplicable
 (declared for that console, with the reason). A stage with no entry for a console is a hard error, never a skip.
-Consoles DP has no translator target for (original Xbox, arcade) are refused at the first stage.
+Consoles DP has no translator target for (arcade) are refused at the first stage.
 
 Nearest existing: tools/game_setup.py - one console's setup steps with no state, no verdicts and no overview; the
 adapters here call it (and gdrom.py, decomp.py through it) rather than repeat it.
@@ -16,17 +16,17 @@ import shutil
 import subprocess
 import sys
 import time
+import onboard_safename as safename
 
 TOOL = pathlib.Path(__file__).resolve().parents[2]
-CONSOLES = {  # the four consoles with a translator target: target, Integrations folder, disc image suffixes
+CONSOLES = {  # the consoles with a translator target: target, Integrations folder, disc image suffixes
     "dreamcast": ("dreamcast_sh4", "DreamCast", (".gdi", ".cue")),
     "saturn": ("saturn_sh2", "SegaSaturn", (".cue", ".iso", ".bin")),
     "gamecube": ("gamecube_ppc", "GameCube", (".iso", ".gcm", ".rvz", ".wia", ".ciso")),  # gcdisc.Disc reads all
     "xbox360": ("xbox360_ppc", "Xbox360", (".iso", ".xex")),
+    "xbox": ("xbox_x86", "Xbox", (".iso", ".xbe")),  # onboard_xbox.py, onboard_xbox_code.py
 }
 REFUSED = {
-    "xbox": "original Xbox: DP has no translator target for it (docs/proposals/xbox_original_target.md, not started); "
-            "its games are hand-built ports. A target must exist first",
     "arcade": "arcade: DP has no translator target for it; the arcade ports are hand-built C++ with MAME as the "
               "reference. Only a NAOMI (SH-4) program could ride on dreamcast_sh4, and nothing is built for that",
 }
@@ -35,8 +35,7 @@ STATE_DIR = pathlib.Path(".work") / "onboard"
 
 
 class StageError(Exception):
-    """A hard stop: what is missing, and what would supply it. status "partial" (a time-bounded stage that kept its
-    progress and resumes: the stage's numbers go in the verdict) still stops the run, as "error" does."""
+    """A hard stop: what is missing and what would supply it. status "partial" (a bounded stage that kept its progress) also stops the run."""
 
     def __init__(self, message, missing=(), supply="", status="error", numbers=None):
         super().__init__(message)
@@ -73,17 +72,16 @@ class Built:
 
 class Stage:
     def __init__(self, name, does, needs, writes, heavy, adapters):
-        self.name, self.does, self.needs, self.writes, self.heavy, self.adapters = (name, does, needs, writes, heavy,
-                                                                                    adapters)
+        self.name, self.does, self.needs, self.writes, self.heavy, self.adapters = name, does, needs, writes, heavy, adapters
 
     @property
     def remote(self):
-        """Runs on the build box in --host mode: everything but the scaffold, the launcher's catalogue (Base is on the
-        user's laptop) and the overview."""
+        """Runs on the build box in --host mode: all but the scaffold, the launcher's catalogue (on the user's laptop) and the overview."""
         return self.name not in LOCAL_STAGES
 
 
-LOCAL_STAGES = ("project", "register", "overview")
+LOCAL_STAGES = ("project", "register", "window", "overview")  # window: the empty game window is for this machine's bat
+_BUILT = {}  # the stage table, built on first use (__getattr__)
 
 
 # ------------------------------------------------------------------------------------------------------------ helpers
@@ -95,7 +93,8 @@ def need_tools(ctx, rels):
 
 
 def ws_of(ctx):
-    return ctx.project / "decomp"
+    """The workspace a stage works on: <project>/decomp, or a Dreamcast program's own (onboard_dc_multi.Prog sets ctx.prog_ws)."""
+    return getattr(ctx, "prog_ws", None) or ctx.project / "decomp"
 
 
 # ------------------------------------------------------------------------------------- the machine's paths (config)
@@ -111,9 +110,14 @@ def config_local(tool):
 def set_config_local(tool, updates):
     """Adds keys to config.local.json (made when absent); keys already there keep their values."""
     cfg = config_local(tool)
-    cfg.update({k: v for k, v in updates.items() if k not in cfg or not cfg[k]})
-    (pathlib.Path(tool) / "config.local.json").write_text(json.dumps(cfg, indent=1) + "\n", encoding="utf-8",
-                                                          newline="\n")
+    new = {k: v for k, v in updates.items() if k not in cfg or not cfg[k]}
+    if not new and (pathlib.Path(tool) / "config.local.json").is_file():
+        return  # nothing to add: never rewritten, so another game's job on this kit reading it is not disturbed
+    cfg.update(new)
+    f = pathlib.Path(tool) / "config.local.json"
+    tmp = f.with_name(f"config.local.json.{os.getpid()}.tmp")  # several games at once on one kit: a reader sees the old file or the new
+    tmp.write_text(json.dumps(cfg, indent=1) + "\n", encoding="utf-8", newline="\n")
+    os.replace(tmp, f)
 
 
 CONFIG_PATTERNS = ("config.local.json", "*/config.local.json", "*/dp/config.local.json", "*/*/dp/config.local.json",
@@ -183,14 +187,15 @@ def log_path(ctx, stage):
 REUSED = "jobreg: NOT RUN"  # tools/jobreg.py: the same inputs finished before, nothing ran
 
 
-def run_tool(ctx, stage, argv, seconds, why=None, produces=None, changed=None):
-    """argv (DP-relative script first) under tools/bounded.py; a heavy job (why given) also under tools/jobreg.py on
-    this machine. Output goes to the stage's log. Returns (exit code, last lines).
-    produces: a path the job writes. When jobreg points to an earlier finished job instead of running (its key cannot
-    see that this project was made again, e.g. a scratch project deleted and rebuilt) and the path is not there, the job
-    runs once more with --changed naming that: the earlier result is not in this project.
-    changed: an input the key cannot see, named for jobreg --changed from the start (a resumable job's own progress)."""
-    base = [sys.executable, str(ctx.tool / "tools" / "bounded.py"), str(seconds), "--", sys.executable,
+def run_tool(ctx, stage, argv, seconds, why=None, produces=None, changed=None, follow=None):
+    """argv (DP-relative script first) under tools/bounded.py; a heavy job (why given) also under tools/jobreg.py on this machine.
+    Output goes to the stage's log; returns (exit code, last lines). produces: a path the job writes: if jobreg points to an earlier finished job instead of running (it cannot see that this project was
+    made again) and the path is not there, the job runs once more with --changed naming that.
+    changed: an input the key cannot see, named for jobreg --changed from the start (a resumable job's own progress).
+    follow: (files, stall s, cap s): past `seconds` the bound follows progress (tools/bounded.py --follow; cap 0: its stall only)."""
+    safename.guard(ctx.project, stage, StageError)
+    fol = [x for f in follow[0] for x in ("--follow", str(f))] + ["--stall", str(follow[1])] + (["--cap", str(follow[2])] if follow[2] else []) if follow else []
+    base = [sys.executable, str(ctx.tool / "tools" / "bounded.py"), str(seconds), *fol, "--", sys.executable,
             str(ctx.tool / argv[0]), *map(str, argv[1:])]
     log = log_path(ctx, stage)
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -204,7 +209,7 @@ def run_tool(ctx, stage, argv, seconds, why=None, produces=None, changed=None):
         with open(log, "a", encoding="utf-8", errors="replace") as f:
             f.write(f"\n$ {subprocess.list2cmdline(cmd)}\n")
             f.flush()
-            r = subprocess.run(cmd, cwd=ctx.tool, stdout=f, stderr=subprocess.STDOUT, timeout=seconds + 300)
+            r = subprocess.run(cmd, cwd=ctx.tool, stdout=f, stderr=subprocess.STDOUT, timeout=None if follow and not follow[2] else (follow[2] if follow else seconds) + 300, env={**os.environ, "PYTHONUTF8": "1"})  # PYTHONUTF8: a non-ASCII path printed to the log must not stop a tool
         with open(log, encoding="utf-8", errors="replace") as f:
             f.seek(start)
             new = f.read()
@@ -218,16 +223,15 @@ def run_tool(ctx, stage, argv, seconds, why=None, produces=None, changed=None):
 
 
 def ghidra_project(ws, cfg):
-    """The workspace's Ghidra project file (.gpr); a StageError when Ghidra would refuse its folder (a path element
-    starting with '.', as under .work: "Path element starting with '.' is not permitted")."""
+    """The workspace's Ghidra project file (.gpr). A workspace folder Ghidra refuses (onboard_safename.ghidra_refused: ' ( ) , & ! or an
+    element starting with '.') is reached through a junction core/paths makes; only a refused "ghidra_dir" set by hand is a StageError."""
     gdir = pathlib.Path(cfg["ghidra_dir"]) if cfg.get("ghidra_dir") else ws
-    dotted = [part for part in gdir.parts if part.startswith(".")]
-    if dotted:
-        raise StageError(f"Ghidra refuses its project under {gdir}: the path element {dotted[0]} starts with '.'",
-                         [f"\"ghidra_dir\" in {ws / 'project.json'}: a folder with no element starting with '.'"],
-                         "set ghidra_dir (core/paths) to such a folder, then run again. A game folder under "
-                         "Integrations has none by default; a project under .work needs one outside it (8.3 "
-                         "short names are off on laptop2's D:)")
+    bad = cfg.get("ghidra_dir") and safename.ghidra_refused(gdir)
+    if bad:  # Spawn In the Demon's Hand (2026-12-04): the apostrophe failed in Ghidra, shown only as "Press any key to continue"
+        raise StageError(f"Ghidra can't keep its project in this game's folder: the folder name '{bad[0]}' is one Ghidra refuses ({bad[1]})",
+                         [f"\"ghidra_dir\" in {ws / 'project.json'}: a folder whose names hold only letters, digits, space . _ ~ -"],
+                         "set ghidra_dir (core/paths) to such a folder, or rename the game folder, then run again "
+                         "(8.3 short names do not help: they keep ' and are off on laptop2's D:)")
     return gdir / "ghidra" / f"{cfg['ghidra_name']}.gpr"
 
 
@@ -337,9 +341,7 @@ class Scaffold(Built):
         if not gi.exists():
             gi.write_text(GITIGNORE.format(game=ctx.name), encoding="utf-8", newline="\n")
             made.append(".gitignore")
-        images = [q.name for q in p.iterdir() if q.is_file() and q.suffix.lower() in (".gdi", ".cue", ".bin", ".iso",
-                                                                                         ".gcm", ".rvz", ".wia", ".ciso",
-                                                                                         ".xex")]
+        images = [q.name for q in p.iterdir() if q.is_file() and q.suffix.lower() in {x for c in CONSOLES.values() for x in c[2]}]
         leaks, hidden = check_ignore(p, images)
         if leaks or hidden:
             raise StageError(f"{gi} would let git track {leaks} or hides {hidden}",
@@ -363,29 +365,28 @@ class Scaffold(Built):
 
 
 # ---------------------------------------------------------------------------------------------------- the stage table
-# Built on first use (module __getattr__), not at import: every adapter module imports this one, so a table built here
-# at import time made "import onboard_symbols" (or onboard_x360, onboard_dc, onboard_gc) before this module a circular
-# import that failed. Now any adapter module imports on its own.
-NO_SYMBOLS = ("{c}: no symbol-matching route. DP's symbol matching is the Xbox 360's (pdb_names.py), the GameCube's "
-              "(gc_names.py) and the Saturn's FLIRT sets (sgl_flirt.py); {why}")
+# Built on first use (module __getattr__), not at import: every adapter module imports this one (a circular import otherwise).
 PLAIN = {"project": "set up the game folder", "disc": "read the disc", "extract": "copy the game's files off the disc",
          "census": "find every function in the game's code", "symbols": "look for debug symbols",
          "estimate": "estimate time and disk from a sample", "translate": "translate every function (no AI agents)",
          "gaps": "list what is not translated, and why", "boot": "build the translated game and start it",
          "machine": "check this machine's build settings and the console's shared files",
-         "register": "put the game in the Phangrade launcher's catalogue"}
+         "register": "put the game in the Phangrade launcher's catalogue", "window": "make the empty game window"}
 
 
 def _table():
     import onboard_dc as DC
     import onboard_dc_boot as DCB
+    import onboard_dclib as DCL
     import onboard_dc_prewarm as DCP
     import onboard_estimate as EST
     import onboard_gaps as GAPS
+    import onboard_translate as TR
     import onboard_gc as GC
     import onboard_sat as SAT
     import onboard_symbols as SYM
     import onboard_x360 as X360
+    import onboard_window as WIN
     def per(dc, x360, gc, saturn):
         return {"dreamcast": dc, "xbox360": x360, "gamecube": gc, "saturn": saturn}
     stages = [
@@ -409,10 +410,8 @@ def _table():
         # After the census: the GameCube's names are matched to the census catalog (no catalog before Ghidra there).
         Stage("symbols", "find, match and verify symbol sets (PDB, MAP, ELF) from the write-ups", ("disc", "extract"),
               ".work/onboard/symbols/names.json (git-ignored)", True,
-              per(NotApplicable(NO_SYMBOLS.format(c="Dreamcast", why="the 7 sets in Integrations\\DreamCast\\PDBs "
-                                                  "are other games' MAP/DWARF files with no matcher; SDK names come "
-                                                  "later from tools/sdk_fid.py with a Sega SDK")),
-                  SYM.Symbols(SYM.X360), SYM.Symbols(SYM.GAMECUBE), SAT.Symbols())),
+              per(DCL.Symbols(), SYM.Symbols(SYM.X360), SYM.Symbols(SYM.GAMECUBE), SAT.Symbols())),
+        WIN.stage(Stage, NotApplicable, per),  # the Onboard step's last (onboard_window.py: an ASIDE stage)
         Stage("boot", "a bounded headless boot of the translator's C on the console's kit: built or not, frames "
               "reached, the first error", ("census",), ".work/onboard/boot.log, port/game.json (a starter)", True,
               per(DCB.Boot(), X360.Boot(), GC.Boot(), SAT.Boot())),
@@ -427,22 +426,21 @@ def _table():
               per(EST.Estimate(), EST.Estimate(), EST.Estimate(), EST.Estimate())),
         Stage("translate", "the translator's first pass over the scope in bounded chunks, no agents", ("census",),
               "decomp/state/ledger.json (source translated)", True,
-              per(DCP.Translate(), EST.Translate(), EST.Translate(), EST.Translate())),
+              per(DCP.Translate(), TR.Translate(), TR.Translate(), TR.Translate())),
         Stage("gaps", "GAPS.md: untranslated functions by cause, what the kit lacks for this game; partial while the "
               "translator pass is not finished", ("census",), "GAPS.md", False,
               {c: GAPS.Gaps() for c in CONSOLES}),
     ]
+    xb = __import__("onboard_xbox_code").adapters()
+    for s in stages:  # the original Xbox's own adapters; the rows' shared ones (project, machine, register, gaps) stand
+        s.adapters["xbox"] = xb[s.name] if s.name in xb else s.adapters["xbox"]
     names = [s.name for s in stages] + ["overview"]
     return {"STAGES": stages, "NAMES": names, "BY_NAME": {s.name: s for s in stages}}
 
 
-_BUILT = {}
-
-
 def ordered(names, console):
-    """`names` in the order this console runs them: a stage whose adapter has `after` (stage names; the Dreamcast boot's
-    translate, which makes the harnesses its translator needs) goes behind the last of those in the list, and the stages
-    that need it (register needs boot) go with it. Other consoles keep the table's order."""
+    """`names` in this console's order: a stage whose adapter has `after` (the Dreamcast boot's translate) goes behind the last of
+    those, and the stages that need it (register needs boot) go with it. Other consoles keep the table's order."""
     out, by = list(names), __getattr__("BY_NAME")  # module __getattr__ is not reached by a bare name here
     for n in list(out):
         after = [x for x in getattr(by[n].adapters.get(console), "after", ()) if x in out]

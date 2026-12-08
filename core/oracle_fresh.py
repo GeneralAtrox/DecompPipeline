@@ -17,7 +17,7 @@ import pathlib
 import shutil
 import tempfile
 
-from . import callee_drift, check, ghidra, oracle_stamp, paths, ret_reg
+from . import callee_drift, check, ghidra, oracle_stamp, paths, ret_reg, target_hooks
 
 KINDS = {
     "no harness": "no harness/ADDR/meta.json",
@@ -46,6 +46,7 @@ class Stamper:
         self.cfg = cfg
         self.scripts = paths.target_scripts()
         self.scripts["TcInputs.java"] = paths.INPUTS
+        self.scripts.update((target_hooks.get("oracle_files") or dict)())  # a target's own oracle files (core/target_hooks)
         self.facts = oracle_stamp.facts_hashed(ghidra.facts_body(cfg))
         self.hashes = oracle_stamp.FileHashes()  # each script's hash taken once, dropped with this Stamper
         self.shared = oracle_stamp.common(self.scripts, self.facts, fh=self.hashes)  # scripts, catalog as of now

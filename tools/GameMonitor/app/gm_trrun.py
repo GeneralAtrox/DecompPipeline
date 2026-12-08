@@ -175,7 +175,7 @@ def start_ticked(game, w, addrs, keep, changed="", why_extra="Game Monitor trans
     where, why = runnable(game, w)
     if why:
         raise ValueError(why)
-    gm_autoset.check(1, w.get("machine") or "Main laptop")
+    gm_autoset.check(1, w.get("machine") or "Main laptop", game["id"])
     label = "Translate the ticked functions" if keep else "Judge the ticked functions"
     h = hashlib.sha1(("\n".join(addrs) + str(keep)).encode()).hexdigest()[:10]  # the same ticks after a failed run: jobreg refuses it
     why = "%s: %d ticked functions of %s (%s)" % (label.lower(), len(addrs), game["name"], why_extra)

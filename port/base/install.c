@@ -41,7 +41,7 @@ int port_install_fail(int code, const char *fmt, ...)
 
 static int is_file(const char *path)
 {
-    DWORD a = GetFileAttributesA(path);
+    DWORD a = port_file_attributes(path);
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
@@ -61,9 +61,17 @@ static const char *base_of(const char *path)
     return slash ? slash + 1 : path;
 }
 
-static void add_name(FileList *l, const char *p, size_t len)
+/* A track file's name as the image gives it, kept as the name the file is there under: UTF-8, else the sheet's Shift-JIS
+ * or ANSI bytes made UTF-8 (port_sheet_path). */
+static void add_name(FileList *l, const char *dir, const char *raw, size_t len)
 {
+    char given[PATH_CAP], full[2 * PATH_CAP];
     if (l->n >= MAX_FILES || !len || len >= PATH_CAP) return;
+    memcpy(given, raw, len);
+    given[len] = 0;
+    port_sheet_path(dir, given, full, sizeof full);
+    const char *p = strchr(given, ':') || given[0] == '\\' || given[0] == '/' ? full : full + strlen(dir);
+    if ((len = strlen(p)) == 0 || len >= PATH_CAP) return;
     for (int i = 0; i < l->n; i++)
         if (strlen(l->name[i]) == len && !_strnicmp(l->name[i], p, len)) return;
     memcpy(l->name[l->n], p, len);
@@ -74,17 +82,18 @@ static void add_name(FileList *l, const char *p, size_t len)
 static int list_files(const char *image, FileList *l)
 {
     FILE *f = NULL;
-    char line[PATH_CAP + 64];
+    char line[PATH_CAP + 64], dir[PATH_CAP];
     size_t n = strlen(image);
     int gdi = n > 4 && !_stricmp(image + n - 4, ".gdi"), first = 1;
     l->n = 0;
-    if (fopen_s(&f, image, "r") != 0 || !f) return 0;
+    if ((f = port_sheet_open(image)) == NULL) return 0;
+    folder_of(image, dir, sizeof dir);
     while (fgets(line, sizeof line, f)) {
         char *p = line;
         while (*p == ' ' || *p == '\t') p++;
         if (!gdi) {
             if (strncmp(p, "FILE \"", 6) || !strchr(p + 6, '"')) continue;
-            add_name(l, p + 6, (size_t)(strchr(p + 6, '"') - (p + 6)));
+            add_name(l, dir, p + 6, (size_t)(strchr(p + 6, '"') - (p + 6)));
             continue;
         }
         if (first) { /* the track count */
@@ -96,7 +105,7 @@ static int list_files(const char *image, FileList *l)
             while (*p == ' ' || *p == '\t') p++;
         }
         char *end = *p == '"' ? strchr(++p, '"') : p + strcspn(p, " \t\r\n");
-        if (end) add_name(l, p, (size_t)(end - p));
+        if (end) add_name(l, dir, p, (size_t)(end - p));
     }
     fclose(f);
     return l->n > 0;
@@ -134,14 +143,14 @@ int port_find_image(const char *dir, char *out, size_t cap)
     WIN32_FIND_DATAA fd;
     for (int k = 0; k < 2; k++) {
         _snprintf_s(pattern, sizeof pattern, _TRUNCATE, "%s\\%s", dir, kinds[k]);
-        HANDLE h = FindFirstFileA(pattern, &fd);
+        HANDLE h = port_find_first_file(pattern, &fd);
         if (h != INVALID_HANDLE_VALUE) {
             FindClose(h);
             return _snprintf_s(out, cap, _TRUNCATE, "%s\\%s", dir, fd.cFileName) > 0;
         }
     }
     _snprintf_s(pattern, sizeof pattern, _TRUNCATE, "%s\\*", dir);
-    HANDLE h = FindFirstFileA(pattern, &fd);
+    HANDLE h = port_find_first_file(pattern, &fd);
     if (h == INVALID_HANDLE_VALUE) return 0;
     int found = 0;
     do {
@@ -150,12 +159,12 @@ int port_find_image(const char *dir, char *out, size_t cap)
         for (int k = 0; k < 2 && !found; k++) {
             WIN32_FIND_DATAA f2;
             _snprintf_s(pattern, sizeof pattern, _TRUNCATE, "%s\\%s", sub, kinds[k]);
-            HANDLE h2 = FindFirstFileA(pattern, &f2);
+            HANDLE h2 = port_find_first_file(pattern, &f2);
             if (h2 == INVALID_HANDLE_VALUE) continue;
             FindClose(h2);
             found = _snprintf_s(out, cap, _TRUNCATE, "%s\\%s", sub, f2.cFileName) > 0;
         }
-    } while (!found && FindNextFileA(h, &fd));
+    } while (!found && port_find_next_file(h, &fd));
     FindClose(h);
     return found;
 }
@@ -180,10 +189,10 @@ static int make_dirs(const char *path) /* every folder of path */
         if ((*c == '\\' || *c == '/') && c[-1] != ':') {
             char keep = *c;
             *c = 0;
-            CreateDirectoryA(p, NULL);
+            port_create_directory(p, NULL);
             *c = keep;
         }
-    return CreateDirectoryA(p, NULL) || GetLastError() == ERROR_ALREADY_EXISTS;
+    return port_create_directory(p, NULL) || GetLastError() == ERROR_ALREADY_EXISTS;
 }
 
 static int write_text(const char *path, const char *text)
@@ -194,7 +203,7 @@ static int write_text(const char *path, const char *text)
     if (fopen_s(&f, tmp, "wb") != 0 || !f) return 0;
     int ok = fputs(text, f) >= 0;
     ok = fclose(f) == 0 && ok;
-    return ok && MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    return ok && port_move_file(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 }
 
 static void json_escape(const char *s, char *out, size_t cap)
@@ -236,7 +245,7 @@ int port_setup(const char *image, const char *work)
         folder_of(dst, copy, sizeof copy);
         port_log("setup: copying %s\n", name);
         port_log_flush();
-        if (!make_dirs(copy) || (_stricmp(src, dst) && !CopyFileA(src, dst, FALSE)))
+        if (!make_dirs(copy) || (_stricmp(src, dst) && !port_copy_file(src, dst, FALSE)))
             code = port_install_fail(1, "cannot copy %s to %s (error %lu)", src, dst, GetLastError());
     }
     free(l);

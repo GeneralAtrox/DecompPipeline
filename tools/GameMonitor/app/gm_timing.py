@@ -24,6 +24,8 @@ ENV = {"MAIN_LAPTOP_OK": "final-timing"}
 SAYS = {"timing": "plays the recording on your laptop at 2560x1600 with no window and times every frame"}
 AGAIN = "It times the build again on the recording you pick; the earlier timing runs are kept."
 MAX_S = 3600  # at most the first hour of a recording is timed
+KEPT_S = 300  # the kit's sample buffer (port/base/perf.c WORDS_MAX) holds five minutes at the 2,000 samples a second this run uses
+LONG = "Warning: this is longer than 5 minutes, and the timing keeps samples for only the first 5 minutes, so samples beyond 5 minutes are not kept."
 
 
 def _scorecard():
@@ -228,9 +230,14 @@ def stale_warning(game):
 
 def extra(game):
     ok, why, job, det = eligibility(game)
+    rb = gm_recs.info(game)
+    rate = gm_recs.rate(game, gm_recs.build(game)) if rb["recs"] else 1
+    for r in rb["recs"]:  # the pick list shows the span warning beside each recording the buffer cannot hold
+        if min(r["blanks"], rate * MAX_S) / rate > KEPT_S:
+            r["say"] += ". " + LONG
     fps, k = latest(game), kept_stub(game)
     if fps and k and not fps.get("unreadable"):
         fps["kept"] = k["kept_at"]  # the newest press showed a kept verdict (the page says so and offers Measure again)
     return {"fps": fps, "records": records(game), "time": {"ok": ok, "why": why, "job": job, "det": det},
             "warn": stale_warning(game),
-            "target": target() or "not recorded yet", "rb": gm_recs.info(game)}
+            "target": target() or "not recorded yet", "rb": rb}

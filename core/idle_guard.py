@@ -95,7 +95,8 @@ def ram_pct():
             if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
                 return None
             return 100.0 * (m.total - m.avail) / m.total
-        total = os.sysconf("SC_PHYS_PAGES")
-        return 100.0 * (total - os.sysconf("SC_AVPHYS_PAGES")) / total
+        with open("/proc/meminfo", encoding="ascii") as f:  # Linux: MemTotal and MemAvailable (the page cache it can drop is not in use;
+            m = {ln.split(":")[0]: int(ln.split()[1]) for ln in f if ln.startswith(("MemTotal:", "MemAvailable:"))}  # SC_AVPHYS_PAGES is MemFree)
+        return 100.0 * (m["MemTotal"] - m["MemAvailable"]) / m["MemTotal"]
     except (OSError, ValueError, AttributeError):
         return None

@@ -8,11 +8,11 @@
  *
  * gdFsGetStat: games wait while it returns 1, the "transfer busy" value, so a finished transfer returns 2.
  * Streaming readers (Gd_StreamGetStat, Gd_ServerTick) see each request accepted and already done.
- *
- * Needs from the game's headers (game.h): GDFS and GDFS_DIRREC as pointers to struct GdfsHandle and struct
- * GdfsDirRec (defined here), GDD_DRVSTAT_STANDBY / _PLAY / _PAUSE, GDD_SEEK_CUR / _END and SdkProc, and the
- * function names below as the game's registry has them (the Gd_* ones are registry names for library functions
- * with no SDK name; tools/gen_port.py replaces only the names the registry declares). */
+ * Needs from the game's headers: none. GDFS, GDFS_DIRREC (pointers to the structs defined here), SdkProc and the
+ * GDD_ constants come from the game's headers when they declare them, else from port/sdk/sdk_types.h through game.h
+ * (sdk_auto.type_lines); the function names as the game's registry has them (Gd_* are registry names for library
+ * functions with no SDK name; tools/gen_port.py replaces only the names the registry declares). Takes over the
+ * game's library only with: gdFsInit. (sdk_auto.py: else the game's own gdFsInit and these handles would mix.) */
 #include "game.h"
 #include "platform.h"
 

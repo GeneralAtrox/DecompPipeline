@@ -125,7 +125,7 @@ def feed(ws, port_path=None):
     have = {int(f["addr"], 16) for f in cat["functions"]}
     # the kit's catalogue bodies: functions only, joined where xb_join joins them (Kit.open)
     bodies = {int(f["addr"], 16): [(int(f["addr"], 16), int(f["addr"], 16) + f["size"])]
-              for f in cat["functions"] if f["kind"] == "function"}
+              for f in cat["functions"] if f["kind"] in ("function", "funclet")}
     for f, lohi in xb_join.join(bodies, image, base).items():
         bodies[f] = [lohi]
     spans = {a: b[-1] for a, b in bodies.items()}

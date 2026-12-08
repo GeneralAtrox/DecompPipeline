@@ -140,7 +140,7 @@ static int save_path(const char *name, char *path, u32 size)
 {
     if (!g_save_dir[0]) {
         char exe[MAX_PATH], *slash;
-        if (g_fixed_clock || !GetModuleFileNameA(NULL, exe, sizeof exe)) return 0;
+        if (g_fixed_clock || !port_module_file_name(NULL, exe, sizeof exe)) return 0;
         slash = strrchr(exe, '\\');
         if (slash) *slash = '\0';
         sprintf_s(g_save_dir, sizeof g_save_dir, "%s\\data\\saves", slash ? exe : "."); /* host/host_data.cpp */
@@ -158,7 +158,7 @@ static int save_read(const char *name, void *buf, u32 size)
     u64 began;
     if (!save_path(name, path, sizeof path)) return -1;
     began = perf_timer_begin();
-    f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    f = port_create_file(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f == INVALID_HANDLE_VALUE) return 0;
     ok = GetFileSizeEx(f, &len) && len.QuadPart == size && ReadFile(f, buf, size, &got, NULL) && got == size;
     CloseHandle(f);
@@ -183,12 +183,12 @@ int host_save_write(const char *name, const void *buf, u32 size)
     DWORD put = 0;
     int ok;
     if (!save_path(name, path, sizeof path)) return -1;
-    CreateDirectoryA(g_save_dir, NULL);
+    port_create_directory(g_save_dir, NULL);
     sprintf_s(tmp, sizeof tmp, "%s.new", path);
-    f = CreateFileA(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    f = port_create_file(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f == INVALID_HANDLE_VALUE) return 0;
     ok = WriteFile(f, buf, size, &put, NULL) && put == size && FlushFileBuffers(f);
     CloseHandle(f);
-    return ok && MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    return ok && port_move_file(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 }
 

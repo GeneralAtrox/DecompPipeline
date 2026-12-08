@@ -1,6 +1,7 @@
 """A DecompPipeline Xbox 360 workspace, read only: the loaded image (image.bin + image.json), the target facts
 (targets/xbox360_ppc/target.json), the function bodies and frame helpers DP's catalog found
-(catalog_inputs.json), and the harness signatures (harness/<addr>/meta.json) once DP's proof has made them."""
+(catalog_inputs.json: its functions and its exception funclets, which the runtime calls by address at a throw and which
+are translated like any function), and the harness signatures (harness/<addr>/meta.json) once DP's proof has made them."""
 from __future__ import annotations
 
 import json
@@ -24,7 +25,7 @@ class Workspace:
         cat = json.loads((self.root / "catalog_inputs.json").read_text())
         self.facts = Facts.from_target(tj, self.project.get("fixed_regs", {}), cat.get("helper_ranges", []))
         self.catalog = {int(f["addr"], 16): f for f in cat["functions"]}
-        self.bodies = {a: [(a, a + f["size"])] for a, f in self.catalog.items() if f["kind"] == "function"}
+        self.bodies = {a: [(a, a + f["size"])] for a, f in self.catalog.items() if f["kind"] in ("function", "funclet")}
         self.imports = cat.get("imports", [])
 
     def harnessed(self):

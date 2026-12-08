@@ -13,6 +13,7 @@
 #include <wincodec.h>
 #include "pvr_int.h"
 #include "platform.h"
+#include "path_utf8.h"
 
 #define MAX_KEYS 16384u
 #define PATH 1024
@@ -26,7 +27,7 @@ int pvr_keys_option(const char *arg, const char *value)
 {
     if (strcmp(arg, "--texture-keys") || !value) return 0;
     snprintf(g_dir, sizeof g_dir, "%s", value);
-    CreateDirectoryA(g_dir, NULL);
+    port_create_directory(g_dir, NULL);
     return 2;
 }
 

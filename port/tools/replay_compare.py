@@ -289,6 +289,9 @@ def main():
         stop = args.stop_at or stop
         if name in done:
             r = done[name]
+            # A resumed row is recorded again for this run (cached: true), so results.jsonl shows the verdict of every run, as a fresh one does.
+            with open(results, "a") as h:
+                h.write(json.dumps(dict(r, cached=True, cached_at=time.time())) + "\n")
             if differs(r, args.tail):
                 print(name, "differed when it ran (results.jsonl): DIFFERENCE", flush=True)
                 return 4

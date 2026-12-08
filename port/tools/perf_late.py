@@ -43,7 +43,7 @@ import perf_report as pr  # noqa: E402
 from perf_machine import calls_step, cannot_count, cpu_snapshot, load_notes, others_since, run_facts, run_signed_in, switch  # noqa: E402
 
 SLOT_US = 1000000 / 144
-MAIN_LAPTOP = os.environ.get("DP_MAIN_LAPTOP", "MAIN-LAPTOP")  # the user's laptop: only the final confirm runs there
+MAIN_LAPTOP = os.environ.get("DP_MAIN_LAPTOP", "ALIENWARE_AW51")  # the user's laptop: only the final confirm runs there
 PACING = "wait: pacing to the blank"
 NO_FRAME_ROWS = 3  # exit code: the run finished but the build wrote no frame rows, so there is no verdict (never a pass)
 

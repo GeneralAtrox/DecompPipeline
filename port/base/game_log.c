@@ -316,8 +316,8 @@ static void autosave(void)
     if (!autosave_path(path, sizeof path)) return;
     sprintf_s(tmp, sizeof tmp, "%s.tmp", path);
     recording_header(header, sizeof header);
-    if (session_write(tmp, header) && MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING)) gl_saved_at = port_vblank_count();
-    else DeleteFileA(tmp);
+    if (session_write(tmp, header) && port_move_file(tmp, path, MOVEFILE_REPLACE_EXISTING)) gl_saved_at = port_vblank_count();
+    else port_delete_file(tmp);
 }
 
 /* What the log costs a frame (the poll: field watch, snapshot, autosave), reported in the END line. */

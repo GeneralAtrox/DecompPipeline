@@ -48,7 +48,7 @@ def file_hash(path):
         st = p.stat()
     except OSError:
         return "-"
-    key = (str(p.resolve()), st.st_mtime_ns, st.st_size)
+    key = (str(p), st.st_mtime_ns, st.st_size)  # not p.resolve(): two realpath calls a file on Windows were 2/3 of a Stamper
     with _LOCK:
         if key in _FILE_CACHE:
             return _FILE_CACHE[key]
@@ -157,9 +157,37 @@ def facts_text(facts_path):
 
 
 def stamp(cfg, addr, scripts_dir, facts_path, hints, ndev, nhidden):
-    """The stamp (16 hex digits) of the harness ghidra.prepare makes from these inputs."""
-    scripts = {p.name: p for p in pathlib.Path(scripts_dir).glob("*.java")}
-    return stamp_of(cfg, addr, scripts, facts_text(facts_path), hints, ndev, nhidden)
+    """The stamp (16 hex digits) of the harness ghidra.prepare makes from these inputs. A scripts folder in
+    paths.SCRIPTS and a facts file in state/target_facts are named by their content and never rewritten
+    (paths.sync_scripts, ghidra.write_facts), so their listing, the scripts' hashes and the facts text are held per
+    process (_held: 2026-12-07, a glob, two stats a script and a read per function were 5 to 12 ms of each prepare).
+    Everything else (catalog, code ranges, hints, per-function lists) is read as before. Any other folder (a staging
+    trial's, which can change between trials) is read every time."""
+    held = _held(scripts_dir, facts_path)
+    if held is None:
+        scripts = {p.name: p for p in pathlib.Path(scripts_dir).glob("*.java")}
+        return stamp_of(cfg, addr, scripts, facts_text(facts_path), hints, ndev, nhidden)
+    scripts, body, fh = held
+    return stamp_of(cfg, addr, scripts, facts_hashed(body), hints, ndev, nhidden, fh=fh)
+
+
+_HELD = {}
+
+
+def _held(scripts_dir, facts_path):
+    """(scripts {name: path}, facts body or None, a hasher answering the folder's scripts from memory) for a content-named
+    scripts folder and facts file, else None."""
+    d = pathlib.Path(scripts_dir)
+    fp = None if not facts_path or facts_path == "-" else pathlib.Path(facts_path)
+    if d.parent != paths.SCRIPTS or (fp is not None and fp.parent != paths.STATE / "target_facts"):
+        return None
+    key = (str(d), str(fp))
+    if key not in _HELD:
+        scripts = {p.name: p for p in d.glob("*.java")}
+        mine = {str(p): file_hash(p) for p in scripts.values()}
+        body = fp.read_text(encoding="utf-8") if fp is not None else None
+        _HELD[key] = (scripts, body, lambda p, m=mine: m.get(str(p)) or file_hash(p))
+    return _HELD[key]
 
 
 SCOPED_FACTS = re.compile(r"^tcout_tail_exports .*\n?", re.M)  # facts lines a finder scope stamps per function

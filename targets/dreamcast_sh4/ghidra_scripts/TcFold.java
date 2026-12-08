@@ -34,6 +34,7 @@ public class TcFold extends MemoryBank {
     public void setChunk(long offset, int size, byte[] val) {
         align(offset, size, true);
         if (sq != null) sq.store(offset, size, val);
+        if (TcHw.on != null) TcHw.on.stored(offset, size, val);  // the register blocks as storage (TcHw)
         in.setChunk(TcBase.fold(offset), size, val);
     }
 

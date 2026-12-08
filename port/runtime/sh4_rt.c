@@ -191,6 +191,8 @@ void sh4_ldc_sr(u32 v) { g_sr = v & 0x700083f3u; }
  * targets/dreamcast_sh4/target.json "hw_reads" (tests/test_hw_ops.py checks they agree). GBR is a word. */
 static const struct { u32 reg, value; } k_hw[] = {
     {0xa05f689cu, 0x0000000bu}, /* SB_SBREV, the system bus revision */
+    {0xff000024u, 0x00000000u}, /* CCN EXPEVT, the last exception code (0 after a power-on reset) */
+    {0xff000028u, 0x00000000u}, /* CCN INTEVT, the last interrupt code (0 until the first interrupt) */
 };
 static u32 g_gbr;
 
@@ -222,7 +224,29 @@ void sh4_ocbp(u32 addr) { (void)addr; }
 
 void sh4_ocbwb(u32 addr) { (void)addr; }
 
+/* trapa #imm (translate.py): a library's assert or debugger break. With no debugger the handler returns to the next
+ * instruction, so the game goes on; a TRAPA line per address (up to 32 addresses) says where. */
+void sh4_trapa(u32 imm, u32 addr)
+{
+    static u32 seen[32];
+    static int n;
+    for (int k = 0; k < n; k++)
+        if (seen[k] == addr) return;
+    if (n < 32) seen[n++] = addr;
+    port_log("TRAPA #0x%02x at %08x: no debugger, the game goes on after it\n", imm, addr);
+}
+
 u32 sh4_stc_gbr(void) { return g_gbr; }
+
+/* VBR (tc_rt.h): where IP.BIN's bootstrap leaves it (RAM base + 0xf400, the word it also puts in r15: its ldc r0,vbr
+ * just before it calls the game, on the TC, PS2, HT and PenPen discs) until the game's own ldc vbr. The port takes no
+ * exception through it, so it is only the base a library copies its handlers to (Katana's syInit: VBR + 0x100, 0x400,
+ * 0x600). */
+static u32 g_vbr = GUEST_RAM_BASE + 0xf400u;
+
+u32 sh4_stc_vbr(void) { return g_vbr; }
+
+void sh4_ldc_vbr(u32 v) { g_vbr = v; }
 
 /* sts / lds FPSCR (rd_rt.h): the SH-4 keeps bits 0..21; RM and DN set the host's rounding and denormal flushing as
  * sh4_rt_set_fpu_mode does (RM 0 nearest, 1 toward zero; the reserved 2 and 3 as 0). The enables cannot trap here. */
@@ -260,6 +284,7 @@ void sh4_rt_extra_state(void)
     port_extra_state(&g_fpscr, sizeof g_fpscr);
     port_extra_state(port_sh4_gs, sizeof port_sh4_gs);
     port_extra_state(&g_gbr, sizeof g_gbr);
+    port_extra_state(&g_vbr, sizeof g_vbr);
 }
 
 /* The same registers and SR, into out (a save state's check, dc_state.c): the bytes written, at most cap */

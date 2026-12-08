@@ -137,8 +137,8 @@ def facts_lines(cfg):
     if on(cfg, "mock_writes"):
         lines += [f"mock_write {c} {f} {n}" for c, f, n in write_facts(cfg)]
     if on(cfg, "exit_state"):
-        if cfg.get("target") not in (None, "xbox360_ppc"):
-            raise ValueError('target.json "exit_state": only the Xbox 360 oracle records the exit state')
+        if cfg.get("target") not in (None, "xbox360_ppc", "xbox_x86"):  # xbox_x86: its judge compares the exit state always
+            raise ValueError('target.json "exit_state": only the Xbox 360 and original Xbox judges record the exit state')
         lines.append("exit_state 1")
     if int(cfg.get("seed_extra") or 0) > 0:  # op-aware extra vectors per set, appended (TcSeedx, the Xbox 360 only)
         if cfg.get("target") not in (None, "xbox360_ppc"):

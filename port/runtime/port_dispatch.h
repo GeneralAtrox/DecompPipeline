@@ -10,6 +10,7 @@ typedef struct {
     u32 addr;
     PortFn fn;
     const char *name;
+    u32 bytes; /* the body's length (the catalog's): dispatch_thunks writes nothing past it; 0 unknown */
 } PortDispatch;
 
 typedef struct {

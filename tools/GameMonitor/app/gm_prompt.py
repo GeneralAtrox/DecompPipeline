@@ -34,7 +34,8 @@ def on_mach(p, m):
 
 
 def machine(console):
-    return "laptop2" if console in ("Saturn", "Dreamcast") else "MAGNUS"
+    import gm_hosts
+    return gm_hosts.first_for(console)  # laptop2 for the BIOS consoles, MAGNUS for the rest
 
 
 def project_on(game, con, am):

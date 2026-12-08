@@ -6,8 +6,11 @@
 // At entry SR is MD=1 (privileged, as the game runs), RB=0, BL=0, IMASK from the vector, the rest as before (T 0). The
 // mask is the vector's own (imask: a hash of r4..r7 and fr4, so a repair or a reach re-run keeps it with its inputs):
 // vectors.txt line "I mask", which the C runners load into their SR word. An `ldc` that sets RB (the other register
-// bank) or BL (exceptions blocked) refuses the run: the C has no banks and no exceptions (BL is allowed where the
-// project lists it: TcHw, project.json "hw_ops"). At exit the mask is compared
+// bank) refuses the run: the C has no banks. BL (exceptions blocked) is allowed in every function since 2026-12-06:
+// nothing raises an exception in the test run or in the C, so a run with BL set does exactly what it does without it,
+// and the C writes the same SR word with sh4_ldc_sr (Dynamite Cop 8c0a8a40 and 8c0a8e00 set BL around their table
+// set-up and put the saved SR back; before, only a function project.json "hw_ops" listed as "ldc sr.bl" could, TcHw,
+// and that listing now changes nothing). At exit the mask is compared
 // (expected.txt "IM mask"); the C reads and writes SR with sh4_stc_sr() and sh4_ldc_sr(v) (tc_rt.h).
 // The stock SLEIGH's `ldc Rm,SR` unpacks SR into its field registers (T, IMASK...) before it assigns SR, so the fields
 // kept the old value and the next `stc sr` (which packs the fields) lost the new one: after any step that writes SR the
@@ -66,8 +69,8 @@ final class TcSr {
         if (!writes.contains(pc)) return null;
         long sr = reg(emu, "SR") & MASK;
         split(emu, sr);
-        if ((sr >> 28 & (TcHw.on != null && TcHw.on.bl ? 2 : 3)) != 0) {  // BL: when listed (TcHw)
-            return "ldc sets SR.RB or SR.BL at " + TcBase.hex(pc) + " (no banks or blocked exceptions in C)";
+        if ((sr >> 28 & 2) != 0) {  // RB; BL is allowed (class comment)
+            return "ldc sets SR.RB at " + TcBase.hex(pc) + " (no register banks in C)";
         }
         return null;
     }

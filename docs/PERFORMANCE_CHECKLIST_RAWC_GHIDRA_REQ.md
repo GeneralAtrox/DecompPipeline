@@ -105,6 +105,43 @@ Fixer results on laptop2. The coordinator checked the commits and defaults on ma
 - **Worker cap, same 640 PenPen functions, 60 s limit (fixer's proof on laptop2; not re-run by the coordinator).** 5 slots 88.6 and 85.7 functions/min (two runs), 8 slots 103.8 (+21% on the repeat); script seconds per function at request 64+ median 0.56 at 5 against 0.71 at 8; server starts 9 and 11 against 19; killed 5 and 7 against 13; peak RAM 28.3 against 30.3 GB; whole-machine CPU about 40% against 62.7%; other processes 12.3% against 14.3%. An earlier 800-function 8-slot run on another list: 129.7 functions/min. `ghidra_broker.max_jvms` already overrides cores // 4, but `config.local.json` merges one level deep, so a machine's file must carry the whole `ghidra_broker` block. laptop2's cap is NOT changed: waiting on the user (his machine, another person uses it).
 - **Soft time-out (`serve_soft_timeout`; `core/ghidra_serve/TcSoft.java`, `core/ghidra_soft.py`, `core/ghidra_env.py`; bd679572 and the default-on commit 4b02b2a0; fixer's proof on laptop2, not re-run by the coordinator).** On a time-out the request is cancelled and the JVM kept if it answers. PenPen, 150 functions with 12 known time-outs, 5 slots: server starts 19 to 5; time-outs 14 all killed to 13 all kept, 0 killed; 136 of 136 good functions' harness and packet files byte-identical; good-function script seconds 337.9 to 306.4 (-9.3%); prepare wall 290.6 to 261.1 s (-10.2%); oracle stamp did not move; the judge's stamp moves once. One refusal differed (8c0f0930): a function at the 60 s limit that finished at 57.6 s on a kept warm JVM and prepares fine in production; no output byte differed. Default on by the coordinator's decision 2026-11-29. Not run on a whole game.
 
+## F. The first cold server start (2026-12-03): proposal, nothing changed
+
+Seen: the first fresh run's first served Ghidra was ready at 85.6 s; the others, held by `ghidra_serve.warm_first`
+(`core/ghidra_server._warm_gate`), at 91.7 and 92.0 s; first prepare done at 98.8 s. A warm start takes 1.7 to 8 s
+(section A: 5.4 to 5.7 s on laptop2, project 2.4 to 4.3, program 0.8 to 1.9). So the gate costs about 6 s; about
+80 s is what a cold first start does that a warm one does not.
+
+What a server start does, in order, from the code (`core/ghidra.py _prepare`, `core/ghidra_server.py`,
+`core/ghidra_serve/TcServe.java`, `TcHold.java`):
+1. `paths.sync_scripts()`: the oracle scripts assembled into a folder named by their content (new content, new path).
+2. A broker lease (`core/ghidra_broker`), then `analyzeHeadless` as a new JVM: Ghidra's class loading and start-up.
+3. HeadlessAnalyzer opens the slot's read-only project (writing the 47.5 MB `.ps` buffer) and the program.
+4. `-postScript TcServe.java`: Ghidra builds the OSGi bundle of `core/ghidra_serve` (once per kit path per machine).
+5. `TcServe.run` -> `resetStatics` -> `TcHold.prepare` -> `loadClass(TcPrepare)`: Ghidra compiles the scripts
+   folder's bundle with javac in the JVM (once per scripts path per machine: `compiled-bundles` keeps it), then
+   initialises every top-level class of every script. Then "TcServe: ready".
+Steps 2, 4 and 5 are the cold-only ones: a cold file cache (Ghidra's jars, the JDK), two bundle compiles with a cold
+JIT, all at 88% RAM. The code cannot split the 80 s between them; the start lines and Ghidra's `application.log`
+(timestamped) on that machine can.
+
+Options, none landed:
+- **Compile once per workspace: already so.** The bundle is built once per scripts path and machine and reused by
+  every later start and run (the warm 1.7 to 8 s). What is left is moving that one compile out of the first prepare.
+- **Start slot 1's server while the run's earlier steps go** (prepare_list: catalog read, kill limits, the reuse
+  batch's oracle stamps, the `reusable` scan of every function). Saves up to the shorter of that scan and the cold
+  start, once per run. Needs a start-without-request entry in `core/ghidra_server.py` with exactly the key
+  `_prepare` would use (project, `sync_scripts()` path, `_stamp()`, `_env(cfg)`; any difference closes it as stale),
+  the slot (`ghidra.slot`) and a lease held during the scan, and the slot copy refreshed first (`_refresh_copy`
+  stops servers). A core change (judge stamp: re-judge class); first measure the scan's length in a run log.
+- **Build the scripts bundle at onboarding**, in a whole-program Ghidra run that already happens (setup, seed), so
+  the first prepare finds it built. Same bundle, same classes; it moves the compile, it does not remove it.
+- **Let slots 2..N start beside slot 1 and wait only for the bundle:** at most the gate's 6 s here. Not safe without
+  more: the `core/ghidra_serve` bundle (step 4) is shared too, and parallel builds of one bundle are the
+  `ClassFormatError` of 2026-11-29 that the gate fixed.
+Proof for any of them (under 15 min): one prepare_list of 5 functions on a workspace with its compiled bundle
+deleted, old and new, comparing the first "TcServe: ready" time and the harness bytes.
+
 ## What each machine holds
 
 Main laptop: this file and the review source in `.work`. laptop2 and MAGNUS: nothing from the review.

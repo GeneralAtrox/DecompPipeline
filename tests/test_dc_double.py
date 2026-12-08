@@ -7,7 +7,7 @@
    8c0611d8) leaves PR unknown: translated when nothing after it depends on PR, refused where something does;
 3. the pair helpers themselves (runtime/sh4_double.h, the one definition every runtime includes), compiled as the
    judge builds them (x64) and as the port kit does (32-bit, /arch:SSE2 /O1 /fp:strict): the pairs move as bits (a
-   NaN or signalling-NaN low word intact), ftrc saturates (NaN, +-2^31), PR=0 runs the single instruction on fr n and
+   NaN or signalling-NaN low word intact; a NaN result is the reference's one NaN), ftrc saturates (NaN, +-2^31), PR=0 runs the single instruction on fr n and
    leaves fr n+1 alone (fcnvsd and fcnvds: SH4D_UNDEFINED), fcnvsd and fcnvds convert a denormal exactly and give MXCSR
    back as it was, and the double operations round by MXCSR.RC (FPSCR.RM) and flush by DAZ|FTZ (FPSCR.DN).
 Synthetic machine code and values. Run: python -W error tests/test_dc_double.py.
@@ -153,7 +153,7 @@ int main(void)
 WANT = ["add 3ff00000 00000001", "snan-low 3ff00000 7f800001", "sqrt 40000000 00000000", "div bff00000 00000000",
         "sub 3ff00000 00000000", "float bff00000 00000000",
         "ftrc 80000000 7fffffff 7fffffff 80000000 80000000 fffffffd", "cmp 0 1 0 0",
-        "cnvsd-denormal 36a00000 00000000", "cnvds-denormal 00000001 csr 1", "cnvsd-nan ffffffff e0000000",
+        "cnvsd-denormal 36a00000 00000000", "cnvds-denormal 00000001 csr 1", "cnvsd-nan 7ff80000 00000000",
         "dn-add 00000000 00000000", "dn-cmp 1", "add-denormal 00000000 00000001",
         "rn-add 3ff00000 00000001", "rn-cnvds 3f800002", "rz-add 3ff00000 00000000", "rz-cnvds 3f800001",
         "pr0-add 40400000 12345678", "pr0-sqrt 41000000 12345678", "pr0-float c0000000 12345678",

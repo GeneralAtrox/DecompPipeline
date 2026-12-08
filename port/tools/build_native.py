@@ -7,9 +7,12 @@ inside the Xbox 360 kit's generator. A native game has neither a generator nor a
 (build_saturn's flags, libraries and sdl3(), the configured vcvars64.bat with its pinned toolset) and adds only the file
 list.
 
-  build_native.py --game DIR --exe PATH [--jobs N]
+  build_native.py --game DIR --exe PATH [--jobs N] [--x86] [--sdl DIR]
 DIR holds the game's .c and .cpp files and its port_config.h (PG_NATIVE_* identity, PORT_GAME_MENU). The base compiles
 at /W3 as in the Xbox 360 kit's 64-bit build; the kit and the game at build_saturn's /W4 /WX.
+--x86: a 32-bit exe (vcvars32.bat, SDL3 x86-windows), as the Dreamcast and Saturn kits build: the empty game window
+(port/shell, tools/AutoOnboard/onboard_window.py) is one, so it takes the SDL3 those builds already installed.
+--sdl DIR: an installed SDL3 (a vcpkg triplet folder with include, lib and bin) instead of a vcpkg install beside the exe.
 """
 import argparse
 import os
@@ -27,12 +30,13 @@ import build_saturn  # noqa: E402
 from core import toolcfg  # noqa: E402
 
 
-def vcvars64():
-    """$VCVARS64, else vcvars64.bat beside config.local.json's "vcvars"; with the pinned toolset's arguments."""
+def vcvars64(bits=64):
+    """$VCVARS64, else vcvars64.bat beside config.local.json's "vcvars" (bits 32: $VCVARS32, vcvars32.bat); with the pinned
+    toolset's arguments."""
     cfg = toolcfg.load(PIPELINE)
-    given = os.environ.get("VCVARS64") or (str(pathlib.Path(cfg["vcvars"]).with_name("vcvars64.bat")) if cfg.get("vcvars") else "")
+    given = os.environ.get(f"VCVARS{bits}") or (str(pathlib.Path(cfg["vcvars"]).with_name(f"vcvars{bits}.bat")) if cfg.get("vcvars") else "")
     if not given or not pathlib.Path(given).is_file():
-        sys.exit("no 64-bit Visual Studio environment (set VCVARS64 or config.local.json vcvars)")
+        sys.exit(f"no {bits}-bit Visual Studio environment (set VCVARS{bits} or config.local.json vcvars)")
     return given, "".join(f" {a}" for a in toolcfg.vcvars_args(cfg))
 
 
@@ -59,12 +63,13 @@ def cl_step(vc, name, args, out_dir, timeout, link=()):
     return rc == 0, bad or log.splitlines()[-10:]
 
 
-def run(game, exe, jobs=4, timeout=1500):
+def run(game, exe, jobs=4, timeout=1500, x86=False, sdl=None):
     game = pathlib.Path(game).resolve()
     exe = pathlib.Path(exe).resolve()
     exe.parent.mkdir(parents=True, exist_ok=True)
-    vc = vcvars64()
-    sdl = build_saturn.sdl3(exe, "x64-windows")
+    vc = vcvars64(32 if x86 else 64)
+    sdl = pathlib.Path(sdl).resolve() if sdl else build_saturn.sdl3(exe, "x86-windows" if x86 else "x64-windows")
+    assert (sdl / "lib" / "SDL3.lib").is_file() and (sdl / "bin" / "SDL3.dll").is_file(), f"no SDL3 in {sdl}"
     inc = ["/I" + str(game), "/I" + str(KIT), "/I" + str(BASE), "/I" + str(sdl / "include")]
     strict = build_saturn.FLAGS + build_saturn.CXX_FLAGS + inc
     loose = [f for f in strict if f not in ("/W4", "/WX")] + ["/W3"]
@@ -95,5 +100,7 @@ if __name__ == "__main__":
     ap.add_argument("--game", required=True)
     ap.add_argument("--exe", required=True)
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--x86", action="store_true", help="a 32-bit exe (vcvars32.bat, SDL3 x86-windows)")
+    ap.add_argument("--sdl", help="an installed SDL3 triplet folder (include, lib, bin) to use as it is")
     a = ap.parse_args()
-    sys.exit(run(a.game, a.exe, a.jobs))
+    sys.exit(run(a.game, a.exe, a.jobs, x86=a.x86, sdl=a.sdl))

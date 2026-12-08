@@ -175,6 +175,13 @@ public class TcCount {
     // Cuts the counts of v (TcInputs.Vec) the failed run r used, recording them in cuts. Returns whether anything
     // changed.
     boolean repair(TcInputs.Vec v, TcOracle.Result r, long steps, Random h, Cuts cuts) {
+        return repair(v, r, steps, h, cuts, false);
+    }
+
+    // comparedOnly, the extra passes' step-limit cut (TcRescue.extra (TcVectors.runRepaired): when a compared register is a count,
+    // only compared registers are cut, so a pointer the loop walks beside its counter stays a pointer (Dynamite Cop
+    // 8c0adde0: `mov.w @r5+,r1` and `dt r6`, both chunk addresses near each other, r5 cut to 1..8, every run faulting).
+    boolean repair(TcInputs.Vec v, TcOracle.Result r, long steps, Random h, Cuts cuts, boolean comparedOnly) {
         boolean any = false;
         Set<Long> seen = new HashSet<>();
         List<long[]> loads = new ArrayList<>(r.firstLoads);
@@ -194,8 +201,12 @@ public class TcCount {
             cuts.words.put(addr, new long[] {c, size});
             any = true;
         }
+        Set<Integer> compared = new TreeSet<>();
+        for (Map<Integer, long[]> at : ops.values()) compared.addAll(at.keySet());
+        boolean narrow = false;
+        for (int i : compared) narrow |= comparedOnly && i < v.r.length && isCount(v.r[i], 32, steps);
         for (int i = 0; i < v.r.length; i++) {
-            if (!isCount(v.r[i], 32, steps)) continue;
+            if (!isCount(v.r[i], 32, steps) || narrow && !compared.contains(i)) continue;
             v.r[i] = 1 + h.nextInt(SMALL);
             cuts.regs.put(i, v.r[i]);
             any = true;

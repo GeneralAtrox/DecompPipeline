@@ -125,6 +125,13 @@ void xe_pref(u32 a)
         memset(g_sq_stored[k], 0, 32);
         return;
     }
+    /* a queue that held no block and no store since entry sends a's own bytes back, as TcSq's send (its rest "from
+     * the block it last held, or to's own"): its contents before the run are not in the vector (CT 8c1587e0) */
+    u32 k = (a >> 5) & 1;
+    for (u32 j = 0; j < 32 && !g_sq_from[k]; j++) {
+        if (!g_sq_stored[k][j]) xe_ghmem_read(dst + j, 1), q[j] = rd8(dst + j);
+    }
+    g_sq_from[k] = dst;
     xe_ghmem_write(dst, 32);
     for (u32 i = 0; i < 32; i += 4) wr32(dst + i, (u32)q[i] | (u32)q[i + 1] << 8 | (u32)q[i + 2] << 16 | (u32)q[i + 3] << 24);
 }

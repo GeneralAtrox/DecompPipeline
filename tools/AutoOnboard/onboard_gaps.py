@@ -2,7 +2,7 @@
 own, read-only, on any workspace): which functions the translator did not translate, grouped by what stopped them;
 which were refused or never judged; and what the console's kit lacks that the game calls.
 
-usage: py -3.12 tools/AutoOnboard/onboard_gaps.py --workspace WS --console dreamcast|saturn|gamecube|xbox360 --out GAPS.md
+usage: py -3.12 tools/AutoOnboard/onboard_gaps.py --workspace WS --console dreamcast|saturn|gamecube|xbox360|xbox --out GAPS.md
            [--name NAME]
 
 A translator pass that is not finished (state/wave_game.json has a scope, its translate step is not done) makes a
@@ -14,8 +14,7 @@ only), the harness (meta.json "unsupported", too few valid vectors), and the wav
 harness. Reasons are grouped with core/audit.norm (addresses and numbers folded).
 Refused functions are also counted by the instruction that caused it: the oracle's reason names it ("system
 instruction mftb at ...", "Direct3D pack/unpack vpkd3d128 at ... (semantics unverified)"); on the Xbox 360 a function the
-catalog scan refused before any prepare (catalog_inputs.json "refuse") is named from its own words
-(targets/xbox360_ppc/tools/ppcscan.refusing_ops).
+catalog scan refused before any prepare (catalog_inputs.json "refuse") is named from its own words (ppcscan.refusing_ops).
 Kit gaps, Dreamcast: port/tools/kit_features.py (the SDK functions the kit's modules define, read from port/sdk/*.c)
 against the library functions the scope calls (state/graph.tsv callees outside the scope) and their names in the
 registry (readable/names/*.json); an unnamed library function is counted as not known, never as a gap. Xbox 360:
@@ -24,6 +23,8 @@ source) against the imports the game's code calls (port/tools/survey.py: call si
 is no kit, so the section says so and lists what one would supply, from the game's code (tools/AutoOnboard/onboard_gc.kit_section:
 hardware register blocks, SDK and OS calls by matched name). Any other console: "kit gaps: not known - no feature list
 for <console>".
+
+Section 6, called but no C: tools/AutoOnboard/onboard_missing_callees.py (static walk from the entry; for the boot workspace only).
 
 Nearest existing: decomp.py audit (core/audit.py) - groups finished agent-route rows (failed, skipped) by declared
 blocker kinds and counts pending ones; it reads no translator rows or verdicts and has no kit side. Reused here for
@@ -40,7 +41,10 @@ import sys
 TOOL = pathlib.Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(TOOL), str(TOOL / "tools"), str(TOOL / "port" / "tools")]
 from core.audit import norm  # noqa: E402
+import libclass as LC  # noqa: E402  (tools/: library code as a class)
 from wave_game import given_up, recorded  # noqa: E402  (tools/: the translate pass's per-function records)
+from onboard_history import (HISTORY, HISTORY_COLS, append_history, history_mark, history_since,  # noqa: E402,F401 (moved there)
+                             translate_lines_since)
 
 EXAMPLES = 4
 X360 = TOOL / "targets" / "xbox360_ppc"
@@ -102,47 +106,6 @@ def catalog_refusals(ws):
                                   "pack/unpack): an older catalog's rule, which refused every vector function; "
                                   "catalog_inputs.json made again would offer it" if "VMX" in f["refuse"] else ""))
     return out
-
-
-HISTORY = "translate_history.tsv"
-HISTORY_COLS = ("when", "route", "workspace", "judged", "pass", "fail", "seconds", "note")
-
-
-def append_history(path, route, ws, judged, passed, seconds, note=""):
-    """One line per translate pass in a game's .work/onboard/translate_history.tsv (made, with its header): when, the route
-    (onboard, record, judge, step 2, ticked), the workspace, functions judged, pass, fail (judged - pass), seconds, a note.
-    Written by the onboarding translate stage, tools/translate_backlog.py --history and the Game Monitor (a remote run's --json)."""
-    import time
-    path = pathlib.Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    new = not path.is_file()
-    with open(path, "a", encoding="utf-8", newline="\n") as f:
-        if new:
-            f.write("\t".join(HISTORY_COLS) + "\n")
-        f.write("\t".join(" ".join(str(x).split()) for x in (time.strftime("%Y-%m-%d %H:%M"), route, ws, judged, passed,
-                                                             judged - passed, round(seconds, 1), note)) + "\n")
-
-
-def translate_lines_since(tsv, offset):
-    """(judged, passed) from the lines translate_backlog --rows appended to state/wave_game_translate.tsv after byte offset."""
-    try:
-        with open(tsv, "rb") as f:
-            f.seek(offset)
-            rows = [ln.split("\t") for ln in f.read().decode("utf-8", "replace").splitlines() if "\t" in ln]
-    except OSError:
-        return 0, 0
-    return len(rows), sum(1 for r in rows if r[1] == "PASS")
-
-
-def history_mark(ws):
-    """(the translate rows file, its size now): where this pass's lines start, for history_since."""
-    tsv = pathlib.Path(ws) / "state" / "wave_game_translate.tsv"
-    return tsv, (tsv.stat().st_size if tsv.is_file() else 0)
-
-
-def history_since(state_dir, route, ws, mark, seconds, note=""):
-    """One history line for the pass that began at mark (history_mark): the rows it judged and passed."""
-    append_history(pathlib.Path(state_dir) / HISTORY, route, ws, *translate_lines_since(*mark), seconds, note)
 
 
 def outcome(a, ws, led, rows, tv, st, refusals=None):
@@ -232,9 +195,11 @@ def x360_kit_section(ws):
     return out, {"kit gaps": len(lacks), "imports called": len(used)}
 
 
-def kit_section(ws, console, sc):
+def kit_section(ws, console, sc, boot_run=True):
+    """The kit part of a workspace's report. boot_run: this workspace is the one the boot stage runs (the Dreamcast boot's
+    STUB lines are the boot file's; a game's other programs have none)."""
     out, nums = _kit_section(ws, console, sc)
-    if console == "dreamcast":
+    if console == "dreamcast" and boot_run:
         import onboard_dc_boot
         boot, bn = onboard_dc_boot.boot_section(ws.parent)
         out, nums = out + [""] + boot, {**nums, **bn}
@@ -270,12 +235,7 @@ def _kit_section(ws, console, sc):
         p = line.split("\t")
         if p[0] in scs and len(p) > 1:
             calls.update(c for c in p[1].split(",") if c and c not in scs)
-    names = {}
-    for f in sorted((ws / "readable" / "names").glob("*.json")):
-        for addr, e in (read(f, {}).get("functions") or {}).items():
-            m = re.search(r"(\w+)\s*\(", (e or {}).get("proto", ""))
-            if m:
-                names[addr] = m.group(1)
+    names = __import__("onboard_missing_callees").registry_names(ws)
     named = {a: names[a] for a in calls if a in names and not names[a].startswith("fn_")}
     have = kf["names"]
     gaps = sorted((n, a) for a, n in named.items() if n not in have)
@@ -304,7 +264,10 @@ NOT_FOUND = {
                 "Skies of Arcadia Legends' census (6,751) lacked 4 script opcode handlers reached only through such a "
                 "table; seed them with project.json seed_entries (targets/gamecube_ppc/SKIES_TRANSLATE_SCORE.md). "
                 "With a dtk split, targets/gamecube_ppc/tools/gcseed.py lists and seeds every dtk function the "
-                "catalogue lacks (Skies: 398)."}
+                "catalogue lacks (Skies: 398).",
+    "xbox": "- Functions the census did not find are in no row here. With the game's linker map every start is the map's; "
+            "without one the census finds what calls, pointers, vtables and tail jumps reach (ATV3: 4,826 of its map's 7,043) "
+            "and lists the rest as candidates (catalog_inputs.json): targets/xbox_x86/tools/census_starts.py."}
 
 
 def table(groups, total):
@@ -314,8 +277,8 @@ def table(groups, total):
     return out if groups else ["None."]
 
 
-def write(ws, console, out, name=None):
-    """GAPS.md at out; returns the numbers for a verdict."""
+def build(ws, console, name=None, boot_run=True):
+    """(the report's lines, the numbers for a verdict) of one workspace, without the disc's other programs' section."""
     ws = pathlib.Path(ws)
     sc, st, src = scope_of(ws)
     led = (read(ws / "state" / "ledger.json", {}) or {}).get("functions") or {}
@@ -331,8 +294,9 @@ def write(ws, console, out, name=None):
           "not tried": collections.defaultdict(list)}
     refusals = {a: why for a, (_, why) in given_up(ws, None).items()}  # a prepare that failed or was killed at its limit
     refusals.update(catalog_refusals(ws) if console == "xbox360" else {})
+    outs = {}
     for a in sc:
-        kind, why = outcome(a, ws, led, rows, tv, st, refusals)
+        kind, why = outs[a] = outcome(a, ws, led, rows, tv, st, refusals)
         (by[kind].append(a) if kind == "translated" else by[kind][why].append(a))
     instr = collections.Counter()
     for why, addrs in by["refused"].items():
@@ -341,7 +305,11 @@ def write(ws, console, out, name=None):
             instr[m.group(1)] += len(addrs)
     n = {k: (len(v) if k == "translated" else sum(map(len, v.values()))) for k, v in by.items()}
     part = partial(st, sc, ws)
-    kit, kn = kit_section(ws, console, sc)
+    kit, kn = kit_section(ws, console, sc, boot_run)
+    import onboard_missing_callees as MC  # the boot's workspace only: another program of the disc has no entry of its own
+    mc_lines = ["", "## 6. Called but no C (static, from the entry)", ""] + MC.lines(mcr := MC.report_for(
+        ws, console, outcome, led, rows, tv, st, refusals)) if boot_run else []
+    kn = {**kn, **(MC.nums(mcr) if boot_run else {})}
     proj = read(ws / "project.json", {})
     text = [f"# Gaps: {name or proj.get('name') or ws.name} ({console})", "",
             f"Workspace `{ws}`; generated by tools/AutoOnboard/onboard_gaps.py from its records, not by hand. Scope: {len(sc)} "
@@ -357,27 +325,39 @@ def write(ws, console, out, name=None):
             "", "## 3. Not tried", ""] + table(by["not tried"], n["not tried"]) + [
             "", f"## 4. Kit features the game uses that the {console} kit lacks", ""] + kit + [
             "", "## 5. Not counted above", "", NOT_FOUND.get(console, NOT_FOUND["dreamcast"])]
-    pathlib.Path(out).write_text("\n".join(text) + "\n", encoding="utf-8", newline="\n")
+    text += mc_lines
+    lib_lines, lib_nums = LC.gaps(outs, LC.of(ws))  # game code and library code apart; library names under doubt
+    text += lib_lines
     top = max(by["not translated"].items(), key=lambda kv: len(kv[1]), default=(None, []))
-    return {"scope": len(sc), **({"partial": part.split(":")[0]} if part else {}),
+    return text, {"scope": len(sc), **({"partial": part.split(":")[0]} if part else {}),
             **({"refused by instruction": ", ".join(f"{k} {v}" for k, v in instr.most_common(6))} if instr else {}),
             "translated": n["translated"], "not translated": n["not translated"],
-            "refused/unjudged": n["refused"], "not tried": n["not tried"], **kn,
+            "refused/unjudged": n["refused"], "not tried": n["not tried"], **kn, **lib_nums,
             "top reason": f"{top[0]} ({len(top[1])})" if top[0] else "-"}
+
+
+def write(ws, console, out, name=None):
+    """GAPS.md at out for the one workspace; returns the numbers for a verdict. A Dreamcast game with several program
+    workspaces is written by onboard_dc_multi.gaps_write, which calls build for each."""
+    text, nums = build(ws, console, name)
+    if console == "dreamcast":
+        text += __import__("onboard_dc_programs").gap_lines(pathlib.Path(ws))  # the disc's other programs
+    pathlib.Path(out).write_text("\n".join(text) + "\n", encoding="utf-8", newline="\n")
+    return nums
 
 
 class Gaps:
     """The gaps stage's adapter (onboard_stages: a Built adapter for any console; the kit part says what it knows)."""
     kind = "built"
-    tools = ("tools/AutoOnboard/onboard_gaps.py", "tools/wave_game.py", "core/audit.py", "port/tools/kit_features.py")
+    tools = ("tools/AutoOnboard/onboard_gaps.py", "tools/wave_game.py", "core/audit.py", "port/tools/kit_features.py", "tools/repair_pack.py")
 
-    def calls(self, ctx):
-        return ["tools/AutoOnboard/onboard_gaps.write(WS, console, .work/onboard/GAPS.md)"]
+    def calls(self, ctx): return ["tools/AutoOnboard/onboard_gaps.write(WS, console, .work/onboard/GAPS.md)", "tools/repair_pack.build_safe(project)"]
 
     def run(self, ctx):
         import onboard_stages as S
         out = ctx.project / S.STATE_DIR / "GAPS.md"
-        num = __import__("onboard_dc_bootsplit").settled_write(write, S.ws_of(ctx), ctx.console, out, ctx.name)
+        num = __import__("onboard_dc_bootsplit").settled_write(__import__("onboard_dc_multi").gaps_write, S.ws_of(ctx), ctx.console, out, ctx.name)
+        num["repair pack"] = "partial pass: not made" if num.get("partial") else __import__("repair_pack").build_safe(ctx.project)  # tools/repair_pack.py
         return {"numbers": num, "paths": {"gaps": str(out)},
                 "message": (f"PARTIAL ({num['partial']}): " if num.get("partial") else "")
                            + f"{num['translated']} translated, {num['not translated']} not translated, "
@@ -389,7 +369,7 @@ class Gaps:
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--workspace", required=True)
-    ap.add_argument("--console", required=True, choices=("dreamcast", "saturn", "gamecube", "xbox360"))
+    ap.add_argument("--console", required=True, choices=("dreamcast", "saturn", "gamecube", "xbox360", "xbox"))
     ap.add_argument("--out", required=True)
     ap.add_argument("--name")
     a = ap.parse_args(argv)

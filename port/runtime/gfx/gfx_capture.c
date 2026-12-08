@@ -20,6 +20,7 @@
 #include "gfx.h"
 #include <wincodec.h>
 #include "platform.h"
+#include "path_utf8.h"
 
 #define MAX_LISTED 256
 #define REF_W 640u
@@ -150,7 +151,7 @@ static int capture_init(void)
         g_listed_count = 0;
         return 0;
     }
-    CreateDirectoryA(g_dir, NULL);
+    port_create_directory(g_dir, NULL);
     return 1;
 }
 

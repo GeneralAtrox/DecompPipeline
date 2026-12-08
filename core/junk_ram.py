@@ -158,21 +158,21 @@ def config_text(meta, fpscr, body=()):
     return "\n".join(lines) + "\n"
 
 
-def xemu_cmd(cl, bdir, exe):
-    """The command that builds runner.exe with xemu as tc_thunk (the unchanged runtime around it)."""
+def xemu_cmd(cl, bdir, exe, drv=None):
+    """The command that builds runner.exe with xemu as tc_thunk (the unchanged runtime around it); drv: clang's (core/ccdriver)."""
     from . import paths
     xdir = paths.TARGET / "xemu"
-    return [cl, *XEMU_FLAGS, f"/I{paths.RUNTIME}", f"/I{xdir}", f"/Fo{bdir}\\", f"/Fe{exe}",
-            *(str(paths.RUNTIME / s) for s in RUNTIME_SRCS), *(str(xdir / s) for s in XEMU_SRCS)]
+    srcs = [*(str(paths.RUNTIME / s) for s in RUNTIME_SRCS), *(str(xdir / s) for s in XEMU_SRCS)]
+    if drv is not None and drv.name != "msvc":
+        return [cl, *drv.FLAGS, f"-I{paths.RUNTIME}", f"-I{xdir}", "-o", str(exe), *srcs, "-lm"]
+    return [cl, *XEMU_FLAGS, f"/I{paths.RUNTIME}", f"/I{xdir}", f"/Fo{bdir}\\", f"/Fe{exe}", *srcs]
 
 
 def _cl(cfg):
-    from . import check
-    env = check.msvc_env(cfg)
-    cl = shutil.which("cl.exe", path=next((v for k, v in env.items() if k.upper() == "PATH"), ""))
-    if not cl:
-        raise RuntimeError("cl.exe not found in the Visual Studio environment")
-    return env, cl
+    from . import ccdriver
+    drv = ccdriver.get(cfg)  # MSVC on Windows, clang on Linux
+    env = drv.env(cfg)
+    return env, drv.find(env, cfg), drv
 
 
 def xemu_runner(cfg):
@@ -186,9 +186,9 @@ def _xemu_runner(cfg):
     """(build/junk_ram/xemu_KEY/runner.exe, KEY): built once per content (the compiler, its INCLUDE, the flags,
     every runtime and xemu file)."""
     from . import paths
-    env, cl = _cl(cfg)
+    env, cl, drv = _cl(cfg)
     st = os.stat(cl)
-    h = hashlib.sha256(repr((XEMU_FLAGS, cl, st.st_size, st.st_mtime_ns,
+    h = hashlib.sha256(repr((XEMU_FLAGS if drv.name == "msvc" else drv.FLAGS, cl, st.st_size, st.st_mtime_ns,
                              next((v for k, v in env.items() if k.upper() == "INCLUDE"), ""))).encode())
     for f in sorted([*(paths.RUNTIME / s for s in RUNTIME_SRCS), *paths.RUNTIME.glob("*.h"),
                      *(paths.TARGET / "xemu").glob("*")]):
@@ -202,7 +202,7 @@ def _xemu_runner(cfg):
             tmp = d.with_name(f"{d.name}.tmp{os.getpid()}_{threading.get_ident()}")
             shutil.rmtree(tmp, ignore_errors=True)
             tmp.mkdir(parents=True)
-            rc, log, reason = paths.run_bounded(xemu_cmd(cl, tmp, tmp / "runner.exe"), 300, cwd=tmp, env=env)
+            rc, log, reason = paths.run_bounded(xemu_cmd(cl, tmp, tmp / "runner.exe", drv), 300, cwd=tmp, env=env)
             if rc != 0 or reason:
                 shutil.rmtree(tmp, ignore_errors=True)
                 raise RuntimeError(f"xemu runner build failed: {reason or log[-500:]}")

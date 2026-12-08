@@ -50,6 +50,8 @@ HostCoro *host_coro_create(HostCoroFn fn, void *arg)
     return c;
 }
 
+HostCoro *host_coro_running(void) { return g_running; }
+
 void host_coro_switch(HostCoro *to)
 {
     if (!host_coro_self() || to == g_running) return;

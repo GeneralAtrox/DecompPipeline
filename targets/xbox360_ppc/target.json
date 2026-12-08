@@ -4,6 +4,7 @@
   "agent_cpu": "Xbox 360 Xenon PowerPC",
   "ghidra_language": "PowerPC:BE:64:64-32addr",
   "ghidra_loader": "BinaryLoader",
+  "ghidra_heap_mb": 1024,
   "load_address": "0x82000000",
   "binary_format": "xex2: tools/catalog_inputs.py writes image.bin (the loaded image) and catalog_inputs.json",
   "catalog_fixups": false,

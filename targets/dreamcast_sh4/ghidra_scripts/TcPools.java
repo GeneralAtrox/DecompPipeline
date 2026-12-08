@@ -9,6 +9,13 @@
 // address or terminal instruction past the words; nops after it are padding. "fix" removes the fake function,
 // clears the pool and padding (their garbage instructions' references go too) and makes a function at the first
 // instruction after them, if any. A pool span holding a flow target is reported as a conflict and left alone.
+// A pool's last word can also be cut in two: its first half decodes as a delayed branch whose slot is the second
+// half, the fake body ends there, and the word's upper half is decoded as a function of its own, a `bra` whose
+// delay slot swallows the first instruction of the real function after the pool (Dynamite Cop 8c0a351e: the upper
+// half of the word 0xa05f806c at 8c0a351c that 8c0a340c loads, `bra; frchg`, where the real function starts with the
+// frchg at 8c0a3520 and Ghidra began it at 8c0a3522). Such an entry, in the middle of a word other functions load,
+// is a pool too: it goes, the real function starts at the first instruction after the word, and the function made
+// behind the swallowed instruction, which nothing refers to, is part of it again.
 //
 // Script args: 0 "report" or "fix"; 1 output file (one line per pool: entry, pool end, code after it or "-",
 // loaders, conflict); 2 (optional) the catalog_overrides file ("entry" addresses are kept). Runs on the master
@@ -95,6 +102,26 @@ public class TcPools extends GhidraScript {
         return false;
     }
 
+    /** e - 2 when e is the upper half of a 4-byte word a PC-relative load reads there, else e. */
+    Address word(Address e) {
+        Integer s = loadSize.get(e.getOffset() - 2);
+        return s != null && s == 4 ? e.subtract(2) : e;
+    }
+
+    /** The function `at` falls into the entry right after its body, and nothing refers to that entry: it exists only
+     *  because the garbage before `at` ended there. It is removed and `at` is made again, with its code. */
+    void rejoin(Address at, FunctionManager fm, Listing listing) throws Exception {
+        Function made = fm.getFunctionAt(at);
+        if (made == null) return;
+        Address top = made.getBody().getMaxAddress(), nx = top.next();
+        Instruction last = listing.getInstructionContaining(top);
+        if (fm.getFunctionAt(nx) == null || last == null || !nx.equals(last.getFallThrough()) || keep.contains(nx)
+                || flowTarget(nx) || pointed.contains(nx.getOffset())) return;
+        fm.removeFunction(nx);
+        fm.removeFunction(at);
+        createFunction(at, null);
+    }
+
     /** A load of `e` from a function other than f. */
     boolean loadedFromOutside(Address e, Function f, FunctionManager fm, Set<Address> fakes) {
         for (Address from : loaders.getOrDefault(e.getOffset(), List.of())) {
@@ -122,15 +149,17 @@ public class TcPools extends GhidraScript {
         for (Function f : fm.getFunctions(true)) {
             Address e = f.getEntryPoint();
             if (!keep.contains(e) && !flowTarget(e) && !pointed.contains(e.getOffset())
-                    && loadedFromOutside(e, f, fm, null)) fakes.add(e);
+                    && loadedFromOutside(word(e), f, fm, null)) fakes.add(e);
         }
         int n = 0;
         try (PrintWriter pw = new PrintWriter(new OutputStreamWriter(new FileOutputStream(getScriptArgs()[1]), "UTF-8"))) {
             for (Address e : fakes) {
                 Function f = fm.getFunctionAt(e);
-                if (f == null || !loadedFromOutside(e, f, fm, fakes)) continue;  // read only by other pools
+                Address w = word(e);
+                boolean half = !w.equals(e);  // the entry is the upper half of a loaded word
+                if (f == null || !loadedFromOutside(w, f, fm, fakes)) continue;  // read only by other pools
                 Address max = f.getBody().getRangeContaining(e).getMaxAddress();
-                long end = e.getOffset(), stop = max.getOffset() + 1;
+                long end = w.getOffset() + (half ? 4 : 0), stop = max.getOffset() + 1;
                 String conflict = "";
                 for (long p = e.getOffset(); p <= max.getOffset(); p += 2) {
                     Address a = toAddr(p);
@@ -149,7 +178,7 @@ public class TcPools extends GhidraScript {
                 while (code < stop && code <= max.getOffset() && u16(mem, toAddr(code)) == 0x0009) code += 2;
                 Address after = code <= max.getOffset() && listing.getInstructionAt(toAddr(code)) != null ? toAddr(code) : null;
                 StringBuilder who = new StringBuilder();
-                for (Address from : loaders.get(e.getOffset())) who.append(from).append(' ');
+                for (Address from : loaders.get(w.getOffset())) who.append(from).append(' ');
                 pw.println(e + "\t" + toAddr(end) + "\t" + (after == null ? "-" : after.toString()) + "\t"
                     + who.toString().trim() + "\t" + conflict);
                 if (!conflict.isEmpty()) continue;
@@ -157,7 +186,9 @@ public class TcPools extends GhidraScript {
                 if (!fix) continue;
                 fm.removeFunction(e);
                 clearListing(e, toAddr(code - 1));
+                if (after != null && listing.getInstructionAt(after) == null) disassemble(after);
                 if (after != null && fm.getFunctionContaining(after) == null) createFunction(after, null);
+                if (half && after != null) rejoin(after, fm, listing);
             }
         }
         println("TcPools: " + n + " literal pool(s) decoded as functions" + (fix ? " removed" : " found"));

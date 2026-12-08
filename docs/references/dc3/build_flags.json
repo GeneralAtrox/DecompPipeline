@@ -1,0 +1,65 @@
+{
+    "progress_categories": {
+        "game": "Game Code",
+        "engine": "Milo Engine Code",
+        "lib": "Third-Party Libraries",
+        "sdk": "XDK Code"
+    },
+    "asflags": [],
+    "ldflags": [],
+    "cflags": {
+        "base": {
+            "flags": [
+                "/nologo",
+                "/wd4355",
+                "/wd4351",
+                "/c",
+                "/GR",
+                "/O1",
+                "/Oi",
+                "/EHsc"
+            ]
+        },
+        "engine": {
+            "base": "base",
+            "flags": []
+        },
+        "xdk": {
+            "base": "base",
+            "flags": [
+                "/I src/xdk"
+            ]
+        },
+        "jpeg": {
+            "base": "base",
+            "flags": [
+                "/TP"
+            ]
+        },
+        "tomcrypt": {
+            "base": "base",
+            "flags": [
+                "/TP"
+            ]
+        },
+        "soundtouch": {
+            "base": "base",
+            "flags": []
+        },
+        "curl": {
+            "base": "base",
+            "flags": [
+                "/TC",
+                "/GS",
+                "/D_XBOX360"
+            ]
+        },
+        "net_xbox": {
+            "base": "base",
+            "flags": [
+                "/TP",
+                "/GS"
+            ]
+        }
+    }
+}

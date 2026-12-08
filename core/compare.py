@@ -11,7 +11,7 @@ import pathlib
 import re
 import struct
 
-from . import callee_drift, run_flag_set, strict_judge
+from . import callee_drift, cap_mode, run_flag_set, strict_judge
 
 
 def _judge_memory():
@@ -128,11 +128,10 @@ def parse_results(path):
         elif k == "RETX":
             cur["retx"] = int(t[1], 16)
         elif k == "HALT":  # the run ended in an endless `bra .` (TcExit; tc_halt in C): it never returns
-            cur["halt"] = "spin" if t[1:2] == ["SPIN"] else "loop"  # HALT SPIN: TcSpin; tc_spin in C
+            cur["halt"] = "spin" if t[1:2] == ["SPIN"] else "cap" if t[1:2] == ["CAP"] else "loop"  # SPIN: TcSpin, tc_spin; CAP n: TcCap
         elif k == "W":
             a, data = int(t[1], 16), bytes.fromhex(t[2]) if len(t) > 2 else b""
-            for i, b in enumerate(data):
-                cur["writes"][a + i] = b
+            cur["writes"].update(zip(range(a, a + len(data)), data))  # byte by byte, a later store over an earlier
         elif k == "CALL":
             call = [int(x, 16) for x in t[1:CALL_FIELDS + 1]]
             cur["calls"].append(call + [0] * (CALL_FIELDS - len(call)))  # older or narrower records: zero-padded
@@ -159,8 +158,8 @@ def parse_results(path):
             cur["faults"].append(" ".join(t[1:]))
         elif k == "IM":  # SR.IMASK at exit (TcSr): only for functions that read or write SR
             cur["imask"] = int(t[1], 16)
-        elif k == "GB":  # GBR at exit (TcHw): only for functions whose listed hardware ops move GBR
-            cur["gbr"] = int(t[1], 16)
+        elif k in ("GB", "VB"):  # GBR, VBR at exit (TcHw): only where the hardware listing (listed or automatic) moves it
+            cur[k.lower() + "r"] = int(t[1], 16)
         elif k == "FS":  # FPSCR at exit (TcFpscr): only for functions whose original reads or writes FPSCR
             cur["fpscr"] = int(t[1], 16)
         elif k == "FC":  # FPSCR at each call, with FS
@@ -184,13 +183,13 @@ def same_f32(a, b):
     return a == b or (is_nan(a) and is_nan(b))
 
 
-def same_word(a, b):
+def same_word(a, b, code=False):
     """Equal, or one main-RAM address through its two views: 0x0c000000..0x0cffffff (P0/U0) and 0x8c...... (P1), which
-    the runtime and the port fold together (tc_rt_internal.h). Matched C writes a pool's 0x0c...... address as
-    0x8c......, and the judge compares it as a value only where it leaves the function: a call argument, the result,
-    a stored word, r8..r14 at exit (the mirror rule, docs/PROOF_GATES.md). tools/mirror_ptrs.py lists the functions
-    and callees that compare such a pointer raw, for review."""
-    return a == b or (MIRROR_RULE and (a ^ b) == 0x80000000 and (a >> 24) & 0x7F == 0x0C)
+    the runtime and the port fold together (tc_rt_internal.h); a call target (code) also through P2 (0xac......), as the
+    runner folds it (tc_live.h tcrt_code; Dynamite Cop 8c0c5d14 jsr 0xac0c5c58). Compared as a value where it leaves the
+    function: a call argument, the result, a stored word, r8..r14 at exit (the mirror rule, docs/PROOF_GATES.md)."""
+    view = (a ^ b) & 0x5FFFFFFF == 0 and (a >> 24) & 0x1F == 0x0C if code else (a ^ b) == 0x80000000
+    return a == b or (MIRROR_RULE and view and (a >> 24) & (0x1F if code else 0x7F) == 0x0C)
 
 
 REG_INDEX = {f"r{i}": i - 3 for i in range(4, 8)} | {f"fr{i}": i + 1 for i in range(4, 12)} | {
@@ -296,10 +295,11 @@ def compare_state(exp, act):
         got = act.get("imask", "nothing")
         diffs.append(f"SR interrupt mask (bits 4..7) at exit: expected {exp['imask']}, got {got}: "
                      "set SR with sh4_ldc_sr where the original does (ldc), reading it with sh4_stc_sr (stc)")
-    if "gbr" in exp and exp["gbr"] != act.get("gbr"):
-        got = "nothing" if act.get("gbr") is None else f"0x{act['gbr']:08x}"
-        diffs.append(f"GBR at exit: expected 0x{exp['gbr']:08x}, got {got}: set GBR with sh4_ldc_gbr where the "
-                     "original does (ldc ...,gbr), reading it with sh4_stc_gbr (stc gbr,...)")
+    for r in ("gbr", "vbr"):  # TcHw: GBR (listed ops), VBR (the automatic listing)
+        if r in exp and exp[r] != act.get(r):
+            got = "nothing" if act.get(r) is None else f"0x{act[r]:08x}"
+            diffs.append(f"{r.upper()} at exit: expected 0x{exp[r]:08x}, got {got}: set {r.upper()} with sh4_ldc_{r} where "
+                         f"the original does (ldc ...,{r}), reading it with sh4_stc_{r} (stc {r},...)")
     if "fq" in exp:
         got = act.get("fq")
         for i in range(16):
@@ -401,8 +401,8 @@ def run_flag_arg(cfg, addr):
 def compare_halt(exp, act):
     """How the run ended: "loop" (an endless `bra .`, tc_halt), "spin" (a wait loop nothing in it ends, tc_spin) or
     None (it returned)."""
-    if exp == act:
-        return []
+    if exp == act or "cap" in (exp, act):  # cap mode (TcCap): the runner ends the run, the C never asks for it
+        return cap_mode.halt_diff(exp, act)
     if exp == "loop" and not act:
         return ["the original never returns here: it ends in an endless loop (`bra .`, or a callee that is one); "
                 "call tc_halt() at that point (after the tc_call when the callee is the loop)"]
@@ -437,13 +437,13 @@ def compare_vector(meta, image, vec, exp, act, frame_lo=FRAME_LO, strict=None, r
     diffs += compare_halt(exp.get("halt"), act.get("halt"))
     if not exp.get("halt"):  # a halted run has no return value
         diffs += compare_return(meta, exp, act)
-    mem = Memory(image, vec)
-    named = named_words(meta)
-    words = sorted({a & ~3 for a in set(exp["writes"]) | set(act["writes"]) if judged(a, frame_lo, named)})
-    bad = []
+    ew, aw = exp["writes"], act["writes"]
+    named = () if ew == aw else named_words(meta)
+    words = [] if ew == aw else sorted({a & ~3 for a in ew.keys() | aw.keys() if judged(a, frame_lo, named)})
+    mem, bad = Memory(image, vec), []  # the same writes on both sides: every word the same (most vectors of a PASS)
     for w in words:
-        ev = [exp["writes"].get(w + i, mem.initial(w + i)) for i in range(4)]
-        av = [act["writes"].get(w + i, mem.initial(w + i)) for i in range(4)]
+        ev = [ew[a] if a in ew else mem.initial(a) for a in range(w, w + 4)]  # initial() only for a byte not written
+        av = [aw[a] if a in aw else mem.initial(a) for a in range(w, w + 4)]
         if ev == av:
             continue
         eb, ab = struct.unpack(WORD, bytes(ev))[0], struct.unpack(WORD, bytes(av))[0]
@@ -467,7 +467,7 @@ def compare_vector(meta, image, vec, exp, act, frame_lo=FRAME_LO, strict=None, r
         if k >= len(ac):
             diffs.append(f"call #{k + 1}: missing; the original calls 0x{ec[k][0]:08x} here (you made {len(ac)} call(s))")
             break
-        if ec[k][0] != ac[k][0]:
+        if not same_word(ec[k][0], ac[k][0], code=True):
             diffs.append(f"call #{k + 1}: expected target 0x{ec[k][0]:08x}, got 0x{ac[k][0]:08x}")
             break
         regs = callee_drift.call_regs(callee_regs, ec[k][0], exp.get("call_args", {}).get(k, []), REG_INDEX, caller=meta.get("addr"))  # unlisted

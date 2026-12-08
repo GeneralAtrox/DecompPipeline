@@ -303,7 +303,7 @@ int rd_sh4_init(const char *fsca_table)
 
 /* TcLive, as tc_rt.c: the callees that change r8..r14 (header lines K) and the vector's draws (line A). */
 #define RD_MAX_LIVE 256
-static struct { u32 target, reg, n, d[4]; } g_live[RD_MAX_LIVE];
+static struct { u32 target, reg, n, d[TCRT_LIVE_SET]; } g_live[RD_MAX_LIVE];
 static u32 g_nlive;
 static u32 g_draws[16];
 
@@ -331,9 +331,9 @@ void tcrt_set_fh(const u32 bits[4]) { memcpy(g_fr + 12, bits, 4 * sizeof(u32)); 
 
 void tcrt_set_gs(const u32 bits[7]) { memcpy(g_gs, bits, sizeof g_gs); }
 
-void tcrt_add_live(u32 target, u32 reg, u32 n, const u32 d[4])
+void tcrt_add_live(u32 target, u32 reg, u32 n, const u32 d[TCRT_LIVE_SET])
 {
-    if (g_nlive >= RD_MAX_LIVE || reg < 4 || reg > 14 && reg != 16 || n > 4) return;
+    if (g_nlive >= RD_MAX_LIVE || reg < 4 || reg > 14 && reg != 16 || n > TCRT_LIVE_SET) return;
     g_live[g_nlive].target = tcrt_fold(target);
     g_live[g_nlive].reg = reg;
     g_live[g_nlive].n = n;

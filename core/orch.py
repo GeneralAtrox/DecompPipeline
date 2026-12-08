@@ -23,9 +23,10 @@ def score(f):
 
 def tier(f, matched=False, listed=None):
     """listed: core/hw_ops.listed(cfg); a function whose every hardware op it lists is judged on the rest (TcHw)."""
-    if (f["hw_refs"] or f["sys_ops"]) and not matched and not hw_ops.covered((listed or {}).get(f.get("addr")), f):
+    if not matched and hw_ops.excluded(f, listed):
         return "excluded"
-    if f.get("sr_ops") or f.get("sq_refs"):  # SR and the store queues only: modelled (TcSr, TcSq), hard
+    auto_hw = getattr(listed, "auto", False) and (f.get("hw_refs") or f.get("sys_ops"))  # TcHw.derive at prepare
+    if f.get("sr_ops") or f.get("sq_refs") or auto_hw:  # SR, the store queues, derived hardware: modelled, hard
         return "hard"
     s = score(f)
     return "easy" if s < 80 else ("medium" if s < 250 else "hard")

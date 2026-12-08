@@ -57,8 +57,60 @@ void sh4_ocbp(u32 addr) { (void)addr; }
 
 void sh4_ocbwb(u32 addr) { (void)addr; }
 
+/* trapa (translate.py): the oracle stops at it, so no judged vector reaches it; a no-op as the port's handler. */
+void sh4_trapa(u32 imm, u32 addr) { (void)imm, (void)addr; }
+
+/* TcHw's automatic listing. Header line h: the register blocks the port keeps as storage (guest_mem.c; TcHw.block) are
+ * storage here too: a store is logged as the P4 stores are (compared as the oracle's W lines), a load returns the
+ * bytes the run stored, else the blocks' fixed content (tcrt_vram_word of the address, as TcBase.vramWord). Header
+ * line B: VBR is state, 0x8c00f400 at each vector's entry (TcHw.VBR), reported at exit as VB. */
+static int g_hw_store, g_has_vbr;
+static u32 g_vbr = 0x8c00f400u;
+
+void tcrt_set_hw_store(void) { g_hw_store = 1; }
+
+static int hw_byte(u32 a)
+{
+    static const u32 blocks[] = {0xff000000u, 0xff200000u, 0xff800000u, 0xffa00000u, 0xffc00000u,
+                                 0xffc80000u, 0xffd00000u, 0xffd80000u, 0xffe00000u, 0xffe80000u};
+    if (a >= 0xe0000000u) {
+        for (u32 i = 0; i < sizeof blocks / sizeof blocks[0]; i++)
+            if (a - blocks[i] < 0x10000u) return a < TCRT_P4_QACR_LO || a >= TCRT_P4_QACR_HI;
+        return 0;
+    }
+    return (a & 0x1fffffffu) - 0x005f0000u < 0x10000u;
+}
+
+int tcrt_hw_logged(u32 a, u32 size) { return g_hw_store && hw_byte(a) && hw_byte(a + size - 1); }
+
+int tcrt_hw_load(u32 a, u32 size, u32 *v)
+{
+    if (!tcrt_hw_logged(a, size)) return 0;
+    *v = 0;
+    for (u32 b = 0; b < size; b++) {
+        u32 x = a + b, k = 0;
+        u8 byte = (u8)(tcrt_vram_word(x) >> (8 * (x & 3u)));
+        while (k < g_np4 && g_p4[k].addr != x) k++;
+        if (k < g_np4) byte = g_p4[k].value;
+        *v |= (u32)byte << (8 * b);
+    }
+    return 1;
+}
+
+void tcrt_set_vbr_state(void) { g_has_vbr = 1; }
+
+u32 sh4_stc_vbr(void) { return g_vbr; }
+
+void sh4_ldc_vbr(u32 v) { g_vbr = v; }
+
+void tcrt_report_vbr(FILE *out)
+{
+    if (g_has_vbr) fprintf(out, "VB %08x\n", g_vbr);
+}
+
 void tcrt_p4_reset(void)
 {
+    g_vbr = 0x8c00f400u;
     g_np4 = 0;
     g_p4_overflow = 0;
 }

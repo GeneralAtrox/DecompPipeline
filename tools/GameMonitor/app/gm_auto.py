@@ -16,6 +16,8 @@ from pathlib import Path
 
 import gm_autofix
 import gm_autoset
+import gm_boot
+import gm_chain
 import gm_nativiser
 import gm_remote
 import gm_routes
@@ -34,7 +36,6 @@ ROUTE = [{"k": "onboard", "step": 0, "say": "Onboard"},
          {"k": "nativ", "step": 3, "say": "Nativiser report"},
          {"k": "golive", "step": 5, "say": "Go live", "user": True, "ask": "Run the go-live checks and press Go live on step 6 if you want it live. Then press Carry on."},
          {"k": "release", "step": 7, "say": "Release", "user": True, "ask": "Approve the release on step 8 when you want it out. Then press Carry on."}]
-CHUNKS = 12  # translate passes in a row while the tool reports "part done" (each under its own time limit)
 
 
 def _path(gid):
@@ -153,6 +154,10 @@ def _start(st, r, g):
         return _advance(st, "%s was already done; skipped." % r["say"], True)
     if gm_runs.active(gid):
         return None  # a run he started himself is going: wait for it
+    pf = gm_boot.plain_fail(g) if r["k"] == "boot" else None
+    if pf:  # the boot attempt of the Raw C route already failed: the same boot would fail the same way, so it is not started again
+        _ev(st, "parked", "%s was tried at the end of Raw C and failed: %s" % (r["say"], pf[0]))
+        return _advance(st)
     info = gm_steps.run_info(gid, step)
     if not info["ok"]:
         _ev(st, "parked", "%s cannot start: %s" % (r["say"], info["why"]))
@@ -172,6 +177,7 @@ def _start(st, r, g):
         _ev(st, "parked", "%s could not start on %s: %s" % (r["say"], m, e))
         return _advance(st)
     st.update(phase="run", rid=rec["id"], machine=m, waiting="")
+    gm_chain.begin(gid, m, rec)  # Raw C: the route is his own press, so the passes carry on by themselves (gm_chain.py)
     _ev(st, "info", "%s started on %s.%s" % (r["say"], m, " " + gm_autoset.WARN if m == "Main laptop" else ""))
     return None
 
@@ -205,6 +211,11 @@ def _running(st, r, g):
         gm_remote.refresh(gid)
     except (OSError, ValueError):
         pass
+    if step == 1 and gm_chain.on(gid):  # the chain starts the next passes; the route waits until it ends
+        st["rid"] = gm_chain.load(gid)["rid"]
+        return None
+    if step == 1 and (gm_chain.load(gid) or {}).get("rid"):
+        st["rid"] = gm_chain.load(gid)["rid"]  # the chain's last press is the one judged
     info = gm_steps.run_info(gid, step)
     run = info["active"] if info["active"] and info["active"]["id"] == st["rid"] else info["last"]
     if not run or run["id"] != st["rid"]:
@@ -220,14 +231,12 @@ def _running(st, r, g):
     if run["state"] == "stopped":
         _ev(st, "parked", "%s was stopped by you." % r["say"])
         return _advance(st)
-    if step == 1 and run["state"] == "finished" and any(x["stage"] == "translate" and x["status"] == "partial" for x in run.get("stages") or []) \
-            and st.get("chunks", 0) < CHUNKS:
-        st["chunks"] = st.get("chunks", 0) + 1
-        st["phase"] = "start"
-        _ev(st, "info", "The translate pass is part done; it goes on (pass %d)." % (st["chunks"] + 1))
-        return None
     if ok and step != 1:
         return _advance(st, "%s passed: %s" % (r["say"], say))
+    pf = gm_boot.plain_fail(g) if step == 2 and not ok else None
+    if pf and pf[2]:  # the edge of what the kit supports on this console: kit work, no fix items
+        _ev(st, "parked", "%s: %s" % (r["say"], pf[0]))
+        return _advance(st)
     if step in (1, 2) and (ok or run["state"] in ("finished", "timeout")):
         items, note = gm_autofix.make(g, step, run)
         if note:
@@ -247,6 +256,31 @@ def games():
 
 def loop():
     while True:
+        __import__("gm_update").gate()  # nothing new starts while an update is applied
+        try:
+            gm_chain.loop_once()  # Raw C passes that carry on by themselves (his own press started them)
+        except Exception as e:  # noqa: BLE001
+            print("Raw C chain", e, flush=True)
+        try:
+            __import__("gm_wait").tick()  # a step he pressed while its machine was busy starts once it frees (gm_wait.py)
+        except Exception as e:  # noqa: BLE001
+            print("Start when free", e, flush=True)
+        try:
+            __import__("gm_srvqueue").tick()  # each added machine's queue of games (gm_srvqueue.py)
+        except Exception as e:  # noqa: BLE001
+            print("Server queue", e, flush=True)
+        try:
+            __import__("gm_srvhome").tick()  # each game's small results copied home while it runs there (gm_srvhome.py)
+        except Exception as e:  # noqa: BLE001
+            print("Results home", e, flush=True)
+        try:
+            __import__("gm_srvbatchrun").tick()  # a server batch's time limit on the server, and its progress read (gm_srvbatchrun.py)
+        except Exception as e:  # noqa: BLE001
+            print("Server batch", e, flush=True)
+        try:
+            __import__("gm_autostop").tick()  # a machine he marked shuts down once its last run ended (gm_autostop.py)
+        except Exception as e:  # noqa: BLE001
+            print("Shut down after a run", e, flush=True)
         for gid in games():
             try:
                 tick_game(gid)

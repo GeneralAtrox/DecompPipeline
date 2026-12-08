@@ -44,15 +44,15 @@ def start(qid, text, game, model, minutes, dirs):
     cwd = gd / ".work" / "gm-agents" / qid
     cwd.mkdir(parents=True, exist_ok=True)
     pf = cwd / ("%s-%d.prompt.txt" % (qid, int(time.time())))
-    pf.write_text(text, encoding="utf-8")
+    pf.write_text(text + "\n" + gm_agents.REPORT_TO + str(gm_agents.report_path(pf)), encoding="utf-8")  # the report file, any program
     e = gm_agents.exe()
     if not e:
-        raise ValueError("Claude Code is not installed on this laptop.")
+        raise ValueError("No agent program is set up on this laptop.")
     a = argv(e, model, dirs)
     shown = "%s < \"%s\"   (in %s, no window, time limit %d minutes)" % (" ".join(["claude"] + a[1:]), pf, cwd, minutes)
     r = gm_runs.start(gm_agents.KEY, qid, "Agent on %s (%s)" % (qid, model), "Main laptop", a, str(cwd), str(gd), int(minutes * 60), shown,
                       dict(gm_agents.noenv(), GM_STDIN=str(pf)))
-    gm_agents._write(qid, {"q": qid, "mode": "auto", "started": r["started"], "prompt": str(pf), "report": "", "rid": r["id"], "shown": shown, "model": model})
+    gm_agents._write(qid, {"q": qid, "mode": "auto", "started": r["started"], "prompt": str(pf), "report": str(gm_agents.report_path(pf)), "rid": r["id"], "shown": shown, "model": model})
     gm_autoset.count(runs=1)
     return r["id"]
 

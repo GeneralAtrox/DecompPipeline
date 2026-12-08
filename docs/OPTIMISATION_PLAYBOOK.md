@@ -46,6 +46,12 @@ Read the numbers with care.
    with the same limits, and points to a finished job's result. A repeat boot with nothing changed was answered "not
    run, already finished" in 2.9 s instead of a 153.3 s rebuild ([SWEEP](PERFORMANCE_CHECKLIST_SWEEP.md),
    "Second-list batch measured 2026-11-29 (night)").
+9. **Cut work before adding hardware.** Order: remove work and fix the algorithm, then data layout, then the
+   processor's instructions, then cores, then more machines; re-measure after each. One good core beat many poor ones.
+10. **List every thread, task and process a run starts** before judging where its time goes, with CPU per thread.
+    A review of another program sampled only the main thread and missed a network call made at every launch.
+11. **In an app with a window, keep the window's own thread free,** and re-time start-up after any change to the
+    start-up path. Not measured here: the operator app has two fixed polling sleeps (section 6).
 
 The checklist applied 45 general fundamentals (parallelism, memory, computation, I/O, orchestration, measurement) to
 each of seven steps (315 rows), plus 28 second-tier rows: theoretical floor, work that need not be done, hardware
@@ -94,16 +100,14 @@ Each entry gives the technique, the case here, the numbers, where the study is, 
   hashes each frame in memory, and a word-wide hash replaced a byte-wise one.
   - One compare: 152.9 s and 87 MB peak to 55.8 s and 35 MB.
   - Hashing: 4.53 to 1.10 ms a frame.
-- Study: [BOOT_BUILD](PERFORMANCE_CHECKLIST_BOOT_BUILD.md), "Landed 2026-11-29";
-  [SWEEP](PERFORMANCE_CHECKLIST_SWEEP.md), "Fixes tried 2026-11-29 (evening)".
+- Study: [BOOT_BUILD](PERFORMANCE_CHECKLIST_BOOT_BUILD.md), "Landed 2026-11-29"; [SWEEP](PERFORMANCE_CHECKLIST_SWEEP.md).
 - Applies when: an artefact is written to disk only to be read back and compared.
 
 **Stop at the first difference, and keep the side that does not change.**
 - Here: the compare now stops at the first differing frame and keeps the reference build's hashes.
   - Planted difference: 24.2 to 2.6 CPU s.
   - The cost of playing the reference side went from 3.4 s to 0.5 s.
-- Study: [STEPS_NATIVISER_PLAYTEST](PERFORMANCE_CHECKLIST_STEPS_NATIVISER_PLAYTEST.md), Playtest rows "Early
-  termination" and "Memoisation".
+- Study: [STEPS_NATIVISER_PLAYTEST](PERFORMANCE_CHECKLIST_STEPS_NATIVISER_PLAYTEST.md), Playtest rows.
 - Applies when: one side of an A/B check is fixed, and a failing check has nothing more to say after its first failure.
   The first try had no effect: the program buffered its output file and opened it unshared, so the early stop never
   fired. Check that a stream is really readable while it is written.
@@ -112,15 +116,13 @@ Each entry gives the technique, the case here, the numbers, where the study is, 
 - Here: the launcher check now runs beside the replay compare. A go-live went from 30.3 to 18.45 s.
 - Here: a judge now pre-warms in batches while the producer runs. Its final pass went from 162.4 to 15.7 s, and the
   producer slowed only inside its noise.
-- Study: [the checklist](PERFORMANCE_CHECKLIST.md), "Where each step stands" (Playtest);
-  [SWEEP_LANDED_1130_NIGHT](PERFORMANCE_CHECKLIST_SWEEP_LANDED_1130_NIGHT.md).
+- Study: [the checklist](PERFORMANCE_CHECKLIST.md) (Playtest); [SWEEP_LANDED_1130_NIGHT](PERFORMANCE_CHECKLIST_SWEEP_LANDED_1130_NIGHT.md).
 - Applies when: neither step reads the other's output and the machine has idle cores during one of them.
 
 **Do not start work that cannot give an answer.**
 - Here: one judge pass ran test vectors that had no reference result, and each ran to its time limit.
 - Judge of 92 functions: 333 to 45 s, the same verdict on every row.
-- Study: [STEPS_NATIVISER_PLAYTEST](PERFORMANCE_CHECKLIST_STEPS_NATIVISER_PLAYTEST.md), Nativiser rows "Load
-  balancing" and "Multicore".
+- Study: [STEPS_NATIVISER_PLAYTEST](PERFORMANCE_CHECKLIST_STEPS_NATIVISER_PLAYTEST.md), Nativiser rows.
 - Applies when: a verifier has per-item time limits and some class of item can never produce a verdict.
 
 **Treat one pathological item on its own.**
@@ -187,6 +189,20 @@ Each entry gives the technique, the case here, the numbers, where the study is, 
 - Study: commit 4912ecf5 and [LESSONS.md](LESSONS.md), row 33.
 - Applies when: many build folders compile the same sources. The key must cover every header's content.
 
+**Run Python work in processes, not threads.**
+- Python threads share one interpreter lock. Another program's 8 threads ran only 2.7 times faster than 1. Here the
+  one-process judge's per-function work stretched 5 to 10 times at 8 jobs ([RAWC_JUDGE](PERFORMANCE_CHECKLIST_RAWC_JUDGE.md)).
+- Applies when: parallel Python makes many small calls. Use processes, native code, or fewer and larger calls.
+
+**Check that library routines use the processor's built-in instructions.**
+- Evidence from another program of the same owner (2026-12, not this kit): its file hashing moved from a routine of
+  its own to the operating system's SHA-256, which uses the CPU's SHA instructions: 567 to 2,120 MB/s per thread.
+- Here it gave nothing, because it was already in use: Python's `hashlib` SHA-256 measured 4,184 MB/s on the main
+  laptop and 2,228 on laptop2, level with Windows' own routine (4,053 and 2,298). MAGNUS's CPU lacks the
+  instructions: 497 and 426. Measured 2026-12-03 on 64 MB in memory, best of 3, one thread.
+- Applies when: hashing, checksums, compression or copying is a real share of a step and the routine is hand-written
+  or old. Measure MB/s on each machine first. A small-file figure (430 MB/s on a 46 MB zip) is file overhead.
+
 ## 3. What did not work
 
 **Splitting one run over several machines.** A 640-function list split between two machines took 1,059 s against
@@ -196,11 +212,8 @@ carried a different engine stamp, so it would have been redone anyway. Run the w
 ([the checklist](PERFORMANCE_CHECKLIST.md), Raw C row "Distributed computing").
 
 **JVM tuning.** Settings were tried one at a time against a baseline with a 2.4% spread each way:
-- SerialGC -3.3%: inside the spread.
-- GC threads 1 or 4: 0 and +1%.
-- Heap 1 GB or 4 GB: +2% each.
-- A higher JIT compiler thread count: +6% worse.
-- Stopping at the first JIT tier: much worse.
+- SerialGC -3.3% (inside the spread); GC threads 1 or 4: 0 and +1%; heap 1 GB or 4 GB: +2% each.
+- A higher JIT compiler thread count: +6% worse. Stopping at the first JIT tier: much worse.
 - Only ParallelGC came out ahead (-5.9%).
 Defaults were close to best ([RAWC_LOG](PERFORMANCE_CHECKLIST_RAWC_LOG.md), "Ghidra-side battery, 2026-11-29").
 
@@ -237,10 +250,8 @@ for it. Measured on real input, the scan was 0.10 s of a 1.3 s report, and the c
 release, that machine's builds timed out at 1,500 s, and the builds had to move to the main laptop.
 
 **Memory-mapped files, compression and bigger buffers** where the cost was file count or CPU:
-- mmap: 0.095 s against 0.067 s for a plain read; a large read buffer: 606 against 603 ms.
-- A report read from compressed files was not faster.
-Studies: [STEPS_FPS_RELEASE](PERFORMANCE_CHECKLIST_STEPS_FPS_RELEASE.md), 60 fps rows; [the
-checklist](PERFORMANCE_CHECKLIST.md), Raw C I/O rows.
+- mmap: 0.095 s against 0.067 s for a plain read; a large read buffer: 606 against 603 ms; a report read from
+  compressed files was not faster ([STEPS_FPS_RELEASE](PERFORMANCE_CHECKLIST_STEPS_FPS_RELEASE.md); [the checklist](PERFORMANCE_CHECKLIST.md)).
 
 **Reusing the emulator between test runs.** Building it was 3 s of 1,952 s, so there was nothing to save
 ([the checklist](PERFORMANCE_CHECKLIST.md), "Techniques beyond the list").
@@ -262,9 +273,8 @@ Onboard row "Algorithmic complexity").
 **Stale numbers.** A figure is true for the code it was measured on.
 - "114 s per go-live" for the compare was the old PNG route; the hash compare was 4.2 to 4.7 s
   ([BOOT_BUILD](PERFORMANCE_CHECKLIST_BOOT_BUILD.md), "E", update of 2026-12-01).
-- A planned "heaviest section only" timing promised 306 s, but the whole check was 63 s.
-- The 3.8 s scan above measured 0.10 s.
-Re-measure before building on an old number.
+- A planned "heaviest section only" timing promised 306 s, but the whole check was 63 s. The 3.8 s scan above
+  measured 0.10 s. Re-measure before building on an old number.
 
 **Stand-ins instead of real runs.**
 - A scratch copy lacked the harness text files, so every memo key missed. A 366 s "repeat judge" figure was withdrawn
@@ -295,20 +305,17 @@ a true merge. Join lines with a real merge and diff the result against both pare
   with "no verdict" ([FPS_RELEASE](PERFORMANCE_CHECKLIST_FPS_RELEASE.md), "D. The seven faults").
 
 **Tools that report success on failure.**
-- A judge exited 0 when every function "cannot judge".
-- A checklist row claimed each run recorded other processes' load, but the code never did
-  ([FPS_RELEASE](PERFORMANCE_CHECKLIST_FPS_RELEASE.md), "D"). Read the code a claim rests on.
+- A judge exited 0 when every function "cannot judge". A checklist row claimed each run recorded other processes'
+  load, but the code never did ([FPS_RELEASE](PERFORMANCE_CHECKLIST_FPS_RELEASE.md), "D"). Read the code a claim rests on.
 
 **Arithmetic and pairing.**
 - "About 7,000 steps a second" counted killed functions' time but not their steps. The real rate was 40,000 to 60,000.
-- A hardware-counter capture paired its counts per thread instead of per processor, and had to be redone
-  ([RAWC_LOG](PERFORMANCE_CHECKLIST_RAWC_LOG.md)).
+- A hardware-counter capture paired counts per thread, not per processor, and was redone ([RAWC_LOG](PERFORMANCE_CHECKLIST_RAWC_LOG.md)).
 
 **Noise read as an effect.**
 - "Longest first is slower" rested on one valid run under load. A quiet re-run reversed it
   ([SWEEP](PERFORMANCE_CHECKLIST_SWEEP.md), "Batch Q1" against "Prepare order settled").
-- One census took 301 s on one day and 121 s on another
-  ([ONBOARD_NATIVISER](PERFORMANCE_CHECKLIST_ONBOARD_NATIVISER.md), "Not measured").
+- One census took 301 s one day and 121 s another ([ONBOARD_NATIVISER](PERFORMANCE_CHECKLIST_ONBOARD_NATIVISER.md)).
 
 **Ticks taken back.** Nine closed rows of one step went back to open when the rule was tightened: their reason covered
 only part of the step, or was false ([FPS_RELEASE](PERFORMANCE_CHECKLIST_FPS_RELEASE.md), "G"). Three more reopened
@@ -323,14 +330,12 @@ Cost is given in tokens. The records are [GPT_SCANS](PERFORMANCE_GPT_SCANS_1203.
 **Line-level scan: each agent gets pieces of source and is asked for waste.**
 - The Python tools: 717 pieces of 657 files, 4.77 M tokens. A hand spot-check of 24 findings found 4 real, 16 trivial
   and 4 wrong.
-- The C runtime: 504 pieces, 3.48 M tokens. A spot-check of 20 found 3 real, 13 trivial and 4 wrong.
-- About one finding in six was real.
+- The C runtime: 504 pieces, 3.48 M tokens. A spot-check of 20 found 3 real, 13 trivial and 4 wrong. About one in six was real.
 - A sceptical second pass over all 2,528 findings took 128 agent runs and 6.65 M tokens, and kept 442. An independent
   read of 16 kept ones found 9 real, 5 trivial and 2 that the code shown could not settle. Of 6 rejected ones, 1 was
   real.
-- The five rated highest were timed, and none was worth fixing.
+- The five rated highest were timed, and none was worth fixing. The agents marked nearly everything "high".
 - The scans produced one fix: a judge gather loop. On 80,000 stand-in jobs it went from 157 to 16 s.
-- The agents marked nearly everything "high", so their ranking was no guide.
 
 **Workflow-level review: each agent gets one stage of the workflow, with its code, and is asked what that stage does
 that it need not.**
@@ -345,8 +350,7 @@ that it need not.**
 - The second pass's first prompt was "too ready to say wrong" (5 of 9). After a prompt fix it scored 9 of 9.
 - Pilots that passed 7 of 7 still gave 4 wrong findings in 24 and 4 in 20.
 - A known subtle lead (a folder deleted and recopied before the check that would have skipped it) was missed in both
-  pilots.
-- A pilot checks the prompt. It does not predict the hit rate.
+  pilots. A pilot checks the prompt. It does not predict the hit rate.
 
 **Patches in triplicate.** Nine agents wrote three independent attempts per fix, using 0.34 M tokens. For the
 fingerprint, one attempt was used, one was rejected for no gain, and one declined for a reason kept in the module's notes.
@@ -366,24 +370,20 @@ cache patch gave identical output but was not landed, because the time it saved 
 
 - **No whole game has been timed end to end since these changes.** Each gain is measured on its own step, a slice or a
   sample. How they add up over one game, from disc to playable, is not measured.
-- **The checklist is not finished.**
-  - First tier: 223 of 315 rows ticked and 92 open.
-  - Second tier: 3 of 28 ticked.
-  - Most open rows need a measurement on the main laptop or a decision from the owner
-    ([the checklist](PERFORMANCE_CHECKLIST.md), "Where each step stands").
-- **Proven on stand-ins only.**
-  - The growing checkpoint and the gather loop were not re-checked on a real judge run of that size.
-  - The kept timing verdict was proven with a stand-in program.
+- **The checklist is not finished.** First tier: 223 of 315 rows ticked, 92 open. Second tier: 3 of 28. Most open
+  rows need a measurement on the main laptop or the owner's decision ([the checklist](PERFORMANCE_CHECKLIST.md)).
+- **Proven on stand-ins only.** The growing checkpoint and the gather loop were not re-checked on a real judge run
+  of that size, and the kept timing verdict was proven with a stand-in program.
 - **A compiler cache question.** It is not established whether a build made before the key fix holds a wrong cached
   object.
 - **An unexplained cost.** A warm compiler cache still spent 55% of the uncached compile time in one measurement
   ([STEPS_ONBOARD_BOOT](PERFORMANCE_CHECKLIST_STEPS_ONBOARD_BOOT.md), Boot row "Memoisation").
 - **The floors are far off.** The judge's measured floor is 67 to 75 ms a function against 188 to 197 ms today
   ([TIER2](PERFORMANCE_CHECKLIST_TIER2.md), "Raw C"). Profile-guided optimisation has not been tried.
-- **Leads found but not timed.**
-  - A second CPU's judge re-translates every function on every rerun.
-  - One judge removes and recopies each harness folder before the signature check that would skip it.
-  - Two fixed polling sleeps (30 s and 10 s) in the operator app.
+- **Hashing in the C runtime** has not been checked for the processor's instructions (section 2, last entry).
+- **Leads found but not timed.** A second CPU's judge re-translates every function on every rerun. One judge removes
+  and recopies each harness folder before the signature check that would skip it. Two fixed polling sleeps (30 s and
+  10 s) in the operator app.
 
 ## Where the studies are
 

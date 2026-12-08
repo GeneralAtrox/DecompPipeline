@@ -76,7 +76,7 @@ static u32 pack(f32 a, f32 r, f32 g, f32 b) { return to_byte(a) << 24 | to_byte(
 static u32 intensity(const f32 face[4], f32 i) { return pack(face[0], face[1] * i, face[2] * i, face[3] * i); }
 
 /* The vertex parameter type a polygon header selects (the TA's table: colour type, texture, 16-bit UV, two volumes). */
-static u32 vertex_type(u32 pcw)
+u32 ta_vertex_type(u32 pcw)
 {
     u32 col = (pcw >> PCW_COL_SHIFT) & 3u, tex = (pcw & PCW_TEXTURE) != 0, uv16 = pcw & PCW_UV16;
     if (pcw & PCW_VOLUME) {
@@ -87,10 +87,10 @@ static u32 vertex_type(u32 pcw)
     return (col == 0 ? 3u : col == 1 ? 5u : 7u) + uv16;
 }
 
-static u32 vertex_words(u32 type) { return type == 5u || type == 6u || type >= 11u ? 16u : 8u; }
+u32 ta_vertex_words(u32 type) { return type == 5u || type == 6u || type >= 11u ? 16u : 8u; }
 
 /* Header words: 8, or 16 for intensity colours with an offset face colour (and their two-volume form). */
-static u32 header_words(u32 pcw)
+u32 ta_header_words(u32 pcw)
 {
     u32 col = (pcw >> PCW_COL_SHIFT) & 3u;
     return col == 2u && ((pcw & PCW_VOLUME) || (pcw & PCW_OFFSET)) ? 16u : 8u;
@@ -127,9 +127,9 @@ static void poly_header(Parse *p, const u32 *w, int sprite)
     } else if (p->list == PVRX_LIST_OPAQUE_MOD || p->list == PVRX_LIST_TRANS_MOD) {
         q->vtype = MODVOL_TYPE;
     } else {
-        q->vtype = vertex_type(q->pcw);
+        q->vtype = ta_vertex_type(q->pcw);
         col = (q->pcw >> PCW_COL_SHIFT) & 3u;
-        if (col == 2u && header_words(q->pcw) == 16u) {
+        if (col == 2u && ta_header_words(q->pcw) == 16u) {
             read_face(q->face[0], w + 8);
             read_face(q->face[1], w + 12);
         } else if (col == 2u) {
@@ -286,7 +286,7 @@ static void parse_list(Parse *p, u32 start, u32 end)
             break;
         case PARA_OBJ_LIST_SET: pvr_todo("ta: object list set (list %u)", p->list); break;
         case PARA_POLY:
-            words = p->list == PVRX_LIST_OPAQUE_MOD || p->list == PVRX_LIST_TRANS_MOD ? SLOT_WORDS : header_words(w[0]);
+            words = p->list == PVRX_LIST_OPAQUE_MOD || p->list == PVRX_LIST_TRANS_MOD ? SLOT_WORDS : ta_header_words(w[0]);
             if (w + words > stop) return;
             poly_header(p, w, 0);
             break;
@@ -297,7 +297,7 @@ static void parse_list(Parse *p, u32 start, u32 end)
                 p->odd = 1;
                 break;
             }
-            words = p->poly.vtype >= SPRITE_TYPE ? 16u : vertex_words(p->poly.vtype);
+            words = p->poly.vtype >= SPRITE_TYPE ? 16u : ta_vertex_words(p->poly.vtype);
             if (w + words > stop) return;
             if (p->poly.vtype == MODVOL_TYPE)
                 volume_triangle(p, w);

@@ -12,6 +12,7 @@ with the kit part as one fix.
 """
 import collections
 
+import gm_agentprog
 import gm_agentwt
 import gm_autoagent
 import gm_autoset
@@ -138,6 +139,9 @@ def _one(game, it, ev):
         if why.startswith("You chose"):
             it["phase"] = "manual"
             return ev("waits", "%s waits for you to send it to an agent (Fix queue page)." % q)
+        if why == gm_agentprog.NO_PROGRAM:  # no program here: it waits for any agent's or person's report, never parked
+            it["phase"] = "manual"
+            return ev("waits", "%s waits for an agent or a person: its prompt and report file are in its Details." % q)
         if why:
             return _park(it, why, ev, game)
         try:

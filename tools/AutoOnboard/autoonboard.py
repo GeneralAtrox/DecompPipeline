@@ -2,7 +2,8 @@
 extracted workspace and a function census (later: symbols, estimate, first translation pass, gaps, boot try), ending
 with a generated overview of where the project is and what comes next (docs/NEW_GAME.md, "One command").
 
-usage: py -3.12 tools/AutoOnboard/autoonboard.py --project GAME_DIR [--console dreamcast|saturn|gamecube|xbox360] [--name NAME]
+usage: py -3.12 tools/AutoOnboard/autoonboard.py --console C|all --selfcheck   (do the steps' imports resolve? no game, seconds: onboard_selfcheck.py)
+       py -3.12 tools/AutoOnboard/autoonboard.py --project GAME_DIR [--console dreamcast|saturn|gamecube|xbox360] [--name NAME]
            [--disc IMAGE] [--inputs WS] [--from STAGE | --only STAGE] [--until STAGE] [--dry-run]
            [--here [--user-started: onboard_user.py] | --host laptop2|magnus --remote-project DIR [--remote-dp DIR]] [--seconds N] [--changed WHAT]
        py -3.12 tools/AutoOnboard/autoonboard.py prove --project GAME_DIR ...   (onboard_prove.py: replay, title, launcher)
@@ -46,7 +47,7 @@ import traceback
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]  # this folder's modules, then tools/ (wave_game, game_setup, ...)
-import onboard_remote, onboard_user  # noqa: E402,E401
+import onboard_remote, onboard_share, onboard_user, onboard_window  # noqa: E402,E401
 import onboard_stages as S  # noqa: E402
 
 DONE = ("ok", "not-applicable")
@@ -98,11 +99,12 @@ def drop_from(project, verdicts, name, console=None):
     is not done (its stage runs again) but stays on disk with what it proved: boot's "launch" names the build the
     launcher files start until a new boot proves another. Saturn Bomberman, 2026-11-17: --only translate deleted
     boot.json, the bats were rewritten with no --fallback on, and the user's battle had no enemies. A verdict that
-    proved nothing (error, partial) is deleted, except the partial verdict of the stage that runs again: it resumes,
+    proved nothing (error, partial) is moved to history/ beside it (its stage runs again, its record of what ran and
+    for how long is kept: PenPen, 2026-12-02), except the partial verdict of the stage that runs again: it resumes,
     the work it records stays on disk, and a stage that runs after a partial pass (the Dreamcast boot) can run beside
     it or after it is stopped (PenPen, 2026-11-24: a stopped translate left no verdict and boot refused)."""
     order = S.ordered(S.NAMES[:-1], console) if console else S.NAMES[:-1]
-    for later in order[order.index(name):]:
+    for later in onboard_window.after(order, name):  # an ASIDE stage (window) makes only itself stale
         verdicts.pop(later, None)
         f = state_dir(project) / f"{later}.json"
         try:
@@ -113,8 +115,10 @@ def drop_from(project, verdicts, name, console=None):
             old.update(status="stale", was=old.get("was") or old.get("status"),
                        stale=f"{S.stamp()}: {name} ran again")
             f.write_text(json.dumps(old, indent=1) + "\n", encoding="utf-8", newline="\n")
-        elif not (later == name and isinstance(old, dict) and old.get("status") == "partial"):
-            f.unlink(missing_ok=True)
+        elif f.is_file() and not (later == name and isinstance(old, dict) and old.get("status") == "partial"):
+            kept = f.parent / "history"
+            kept.mkdir(exist_ok=True)
+            f.replace(kept / f"{later}-{time.strftime('%Y%m%d-%H%M%S')}.json")
 
 
 def verdict(ctx, stage, status, message, **more):
@@ -191,11 +195,11 @@ def plan(verdicts, a, console=None):
     if a.from_:
         start = a.from_
     else:
-        start = next((n for n in order if n != "machine" and verdicts.get(n, {}).get("status") not in DONE), None)
+        start = next((n for n in order if n not in ("machine", *onboard_window.ASIDE) and verdicts.get(n, {}).get("status") not in DONE), None)
     names = [] if start is None else order[order.index(start):]
     names = names[:names.index(a.until) + 1] if a.until in names else [] if a.until in order and not a.from_ else names
     assert a.from_ or a.until not in order or all(order.index(n) <= order.index(a.until) for n in names), names  # --until holds
-    return names
+    return onboard_window.with_aside(names, order, verdicts, a)  # an ASIDE stage not done yet runs too (window)
 
 
 def symbol_files(ctx, cap=100 * 2**20):
@@ -255,6 +259,19 @@ def bring_build(ctx, a, v):
 # command still goes from the disc to the launcher. Saturn Bomberman, 2026-11-19: 28 seeds from the start check's runs,
 # the whole image translated again with them, and round 2 would have passed the bound.
 PARTIAL_AGAIN = 3
+# --partial-again 0 (the Game Monitor's press: one translate slice a press, gm_chain.py starts the next): once translate
+# has worked longer than LEAVE_S in this press, the press ends there and the stages after it get the next press, with a
+# fresh bound. A remote press ran under bounded.py 2900 with a 2700 s slice, so a Dreamcast boot after it had 200 s.
+LEAVE_S = 300
+
+
+def leave_rest(a, n, v, t0, again_max, rest=()):
+    """True when this press ends after stage n (above), its verdict v; it says so in the log. A finished translate goes on (gaps) unless a boot is next."""
+    if again_max != 0 or n != "translate" or v["status"] not in DONE + ("partial",) or time.time() - t0 < LEAVE_S or v["status"] in DONE and "boot" not in rest:
+        return False
+    print(f"onboard: translate: {v['status']} after {round(time.time() - t0)} s in this press; the stages after it wait "
+          "for the next press (a fresh time bound)", flush=True)
+    return True
 
 
 def partial_at(names, lo, hi, verdicts):
@@ -285,7 +302,7 @@ def remote_batch(ctx, a, names, verdicts):
     disc = a.disc
     # the launcher files belong in the local project and the game folder above it, which the remote copy has not got
     hook = getattr(S.BY_NAME["project"].adapters.get(ctx.console), "local", None)
-    if hook:
+    if hook and not getattr(a, "coverage", False):  # a coverage-only game is never played (gm_srvjob.prepare does the same)
         for m in hook(ctx):
             print(f"onboard: here: made {m}", flush=True)
     if not getattr(a, "no_sync", False):
@@ -301,16 +318,17 @@ def remote_batch(ctx, a, names, verdicts):
     args = ["--console", ctx.console, "--name", ctx.name] + (["--disc", disc] if disc else [])
     args += ["--inputs", a.inputs] if getattr(a, "inputs", None) else []
     args += ["--changed", a.changed] if getattr(a, "changed", None) else []
-    args += remote_args(a, names)
+    args += remote_args(a, names) + (["--coverage"] if getattr(a, "coverage", False) else [])  # coverage: the remote leaves the same stages out
     # the remote autoonboard.py runs under bounded.py at a.seconds; without its own --seconds it took the 2900 s default,
     # its translate bound (2700 s) outlived that wrapper and the kill left no partial verdict (2026-11-16, chunk 2)
     args += ["--seconds", str(a.seconds)]
+    args += ["--partial-again", str(a.partial_again)] if getattr(a, "partial_again", None) is not None else []  # the remote run does not start a pass of its own either
     args += ["--late-seconds", str(a.late_seconds)] if getattr(a, "late_seconds", None) is not None else []
     for flag in ("fallback", "pointers", "overlays", "boot_prewarm"):  # only those given: else the remote chooses
         if getattr(a, flag, None):
             args += [f"--{flag.replace('_', '-')}", getattr(a, flag)]
     seeder = getattr(S.BY_NAME["boot"].adapters.get(ctx.console), "local_seeds", None)
-    seeds = seeder(ctx) if seeder and "boot" in names else []
+    seeds = seeder(ctx) if seeder and "boot" in names and not getattr(a, "coverage", False) else []
     args += ["--seeds", ",".join(seeds)] if seeds else []  # the play logs are here, not on the build box
     res = onboard_remote.run(a.host, dp, a.remote_project, args, a.seconds)
     if "error" in res:
@@ -431,6 +449,9 @@ def main(argv=None):
     if argv[:1] == ["prove"]:  # the shared proof command (onboard_prove.py): replay, title frame, launcher check
         import onboard_prove
         return onboard_prove.main(argv[1:])
+    if "--selfcheck" in argv:  # every step's imports resolve? no game needed (onboard_selfcheck.py); `--console all` for every console
+        import onboard_selfcheck
+        return onboard_selfcheck.main(argv)
     ap = argparse.ArgumentParser(prog="autoonboard.py", description=__doc__.splitlines()[0])
     ap.add_argument("--project", required=True)
     ap.add_argument("--console")
@@ -444,7 +465,7 @@ def main(argv=None):
     ap.add_argument("--dry-run", action="store_true")
     m = ap.add_mutually_exclusive_group()
     m.add_argument("--here", action="store_true")
-    m.add_argument("--host", choices=("laptop2", "magnus"))
+    m.add_argument("--host")  # an ssh nickname: laptop2, magnus, or a machine added on the Game Monitor's Machines page
     ap.add_argument("--remote-project")
     ap.add_argument("--remote-dp")
     ap.add_argument("--no-sync", action="store_true",  # with --host: leave the remote DecompPipeline and disc as they are
@@ -453,6 +474,7 @@ def main(argv=None):
     # the translate stage's retry pass for functions killed at the first limit: its limit, 0 = no retry pass in this run
     # (held until someone sees how many it covers: Saturn Bomberman's could take hours, 2026-11-16)
     ap.add_argument("--late-seconds", type=int)
+    ap.add_argument("--partial-again", type=int)  # passes to start by itself after a partial stage (default 3, PARTIAL_AGAIN); the Game Monitor gives 0
     ap.add_argument("--changed")  # jobreg --changed for the heavy stages (CLAUDE.md, "No redundant work")
     # Saturn boot: --fallback off makes a missing function a STUB again (port/saturn/sat_interp.c); --pointers off
     # translates only the list and its seeds, the test of whether the fallback replaces table discovery (own build dirs)
@@ -462,6 +484,8 @@ def main(argv=None):
     ap.add_argument("--overlays", choices=("on", "off"))
     ap.add_argument("--boot-prewarm", choices=("on", "off"))  # not given = on; not config.json: the judge stamp hashes it
     ap.add_argument("--seeds")  # boot: comma-separated addresses of untranslated code reached in play (sent by --host)
+    ap.add_argument("--fresh-here", action="store_true")  # onboard_here.py: build the workspace here although another machine made it
+    ap.add_argument("--coverage", action="store_true")  # translator coverage only: no window, boot, launcher entry or estimate (onboard_coverage.py)
     a = onboard_user.parse(ap, argv)  # adds and checks --user-started
     if a.host and not a.remote_project:
         ap.error("--host needs --remote-project (the project's folder on that machine)")
@@ -488,19 +512,35 @@ def main(argv=None):
                               supply="--console " + "|".join(S.CONSOLES)))
         print(overview(project, load(project), a))
         return 2
+    import onboard_paths  # the kit's tool folders for this console, once, before any stage (a stage run alone with --only has them too)
+    onboard_paths.install(S.TOOL, S.CONSOLES[console][0])
+    import onboard_here  # a done stage whose files are not on this machine is made here (or refused: onboard_here.py)
+    verdicts, why = onboard_here.view(project, verdicts, bool(a.host), a.fresh_here)
+    if why:
+        print(f"onboard: {why}", file=sys.stderr, flush=True)
+        return 2
+    import onboard_coverage as COV
+    if not a.coverage:
+        COV.forget(project, verdicts, state_dir)  # a game taken off coverage: its left-out stages run again
     names = plan(verdicts, a, console)
+    skipped = COV.left_out(names) if a.coverage else []
+    if a.coverage:
+        names, ctx.boot_prewarm, ctx.coverage = COV.keep(names), "off", True  # no boot follows: no boot pre-warm, no assets (onboard_dc)
     ctx.verdicts = verdicts
     if a.dry_run:
         dry_run(ctx, names)
         return 0
     if names:
-        if names[0] != "machine":  # this machine's settings: never a reason to run the others again (--only machine too)
-            drop_from(project, verdicts, names[0], console)
-        if not a.only and any(S.NAMES.index(n) > S.NAMES.index("machine") for n in names) and "machine" not in names:
-            names = ["machine"] + names  # this machine's settings first, every time (cheap; never makes others stale)
+        for lead in onboard_window.leads(names):  # not machine: its settings are never a reason to run the others again
+            drop_from(project, verdicts, lead, console)
+        for n in COV.mark(project, skipped, verdict, save, ctx):
+            verdicts[n] = load(project).get(n)
+        if not a.only and any(S.NAMES.index(n) > S.NAMES.index("machine") for n in names) and "machine" not in names and not __import__("onboard_press").machine_current(verdicts.get("machine"), DONE):
+            names = ["machine"] + names  # this machine's settings first (never makes others stale); again only when they may have changed
         if names[0] != "project" and verdicts.get("project", {}).get("status") != "ok":
             names = ["project"] + names  # every run stands on the scaffold (a remote copy's first run included)
-    rc, i, again = 0, 0, 0
+    rc, i, again, t_press = 0, 0, 0, time.time()
+    again_max = PARTIAL_AGAIN if getattr(a, "partial_again", None) is None else a.partial_again  # the Game Monitor gives 0: it starts the next pass itself
     while i < len(names):
         n = names[i]
         st = S.BY_NAME[n]
@@ -508,38 +548,45 @@ def main(argv=None):
             j = i
             while j < len(names) and S.BY_NAME[names[j]].remote:
                 j += 1
-            ok = remote_batch(ctx, a, names[i:j], verdicts)
+            ok = onboard_share.batch(ctx, a, names[i:j], verdicts, remote_batch)  # --helper: shared
             verdicts.update(load(project))
             ctx.verdicts = verdicts
             k = None if ok else partial_at(names, i, j, verdicts)
-            if k is not None and again < PARTIAL_AGAIN:
+            if k is not None and again < again_max:
                 again += 1
-                print(f"onboard: {names[k]}: partial, running it again ({again} of {PARTIAL_AGAIN})", flush=True)
+                print(f"onboard: {names[k]}: partial, running it again ({again} of {again_max})", flush=True)
                 i = k
                 continue
             if not ok:
                 rc = 2
                 break
+            if again_max == 0 and any(verdicts.get(m, {}).get("status") not in DONE for m in names[i:j]):
+                print(f"onboard: {', '.join(m for m in names[i:j] if verdicts.get(m, {}).get('status') not in DONE)}: "
+                      f"left on {a.host} for the next press", flush=True)
+                break  # the remote press stopped after translate (leave_rest): nothing here runs on top of it
             i = j
             continue
-        v = execute(ctx, st)
+        v = onboard_share.local(ctx, a, st, execute)  # execute; shared with --helper (onboard_share.py)
         save(project, v)
         verdicts[n] = v
         print(f"onboard: {n}: {v['status']}: {v['message'][:200]}", flush=True)
         i += 1
+        if leave_rest(a, n, v, t_press, again_max, names[i:]):
+            rc = 0 if v["status"] in DONE else 2
+            break
         if n == "machine" and v["status"] not in DONE:
             rc = 2  # its verdict says what to set; the stages that do not need it still run (disc, extract)
             continue
-        if v["status"] == "partial" and again < PARTIAL_AGAIN:
+        if v["status"] == "partial" and again < again_max:
             again += 1
-            print(f"onboard: {n}: partial, running it again ({again} of {PARTIAL_AGAIN})", flush=True)
+            print(f"onboard: {n}: partial, running it again ({again} of {again_max})", flush=True)
             ctx.t0 = time.time()  # a fresh time bound for the stage
             i -= 1
             continue
         if v["status"] not in DONE:
-            rc = 2
-            if v["status"] == "partial" and any(n in getattr(S.BY_NAME[m].adapters.get(console), "after", ())
-                                                for m in names[i:]):
+            rc = rc if n in onboard_window.ASIDE else 2  # an ASIDE stage's failure is in its own verdict, not the exit
+            if n in onboard_window.ASIDE or v["status"] == "partial" and any(  # an ASIDE stage stops nothing after it
+                    n in getattr(S.BY_NAME[m].adapters.get(console), "after", ()) for m in names[i:]):
                 continue  # a later stage builds on what this partial stage made so far (the Dreamcast boot on translate)
             break
     hook = getattr(S.BY_NAME["project"].adapters.get(console), "local", None)

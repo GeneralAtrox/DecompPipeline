@@ -31,7 +31,7 @@ int loose_read(u32 lba, u8 *out)
         Loose *l = &g_loose[i];
         u32 sectors = (l->size + DATA - 1) / DATA;
         if (lba < l->lba || lba >= l->lba + sectors) continue;
-        if (!l->f && (fopen_s(&l->f, l->path, "rb") != 0 || !l->f)) {
+        if (!l->f && (l->f = port_fopen(l->path, "rb")) == NULL) {
             l->f = NULL;
             return 0;
         }

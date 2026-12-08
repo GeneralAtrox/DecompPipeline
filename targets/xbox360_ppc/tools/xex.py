@@ -9,8 +9,8 @@ gives the rest of the target:
   (begin address and length of every function with unwind data), the imports (library, ordinal, the import address
   slot and, for a function, the 16-byte call thunk), TLS and the default stack size.
 
-Refused, with the reason: "normal" (LZX) compression and delta patches (`XexError`). Too Human uses "basic"
-compression; LZX is a later item (DESIGN.md, open questions).
+"Normal" (LZX) compression is expanded by lzx.py (the block chain's SHA-1s are checked). Refused, with the reason:
+delta patches (`XexError`).
 
 usage: python xex.py <default.xex> <out_dir>     writes image.bin and image.json (see extract())
 """
@@ -22,6 +22,7 @@ import struct
 import sys
 
 import aes
+import lzx
 from pe import PE_MACHINE_POWERPCBE, PeError, pdata, pe_sections  # noqa: F401  (the tests use xex.PE_MACHINE_...)
 
 MAGIC = b"XEX2"
@@ -120,6 +121,7 @@ class Xex:
                 self.basic_blocks.append(struct.unpack_from(">II", data, o))
         elif self.compression == COMP_NORMAL:
             self.window_size = u32(data, ff + 8)
+            self.first_block = (u32(data, ff + 12), bytes(data[ff + 16:ff + 36]))
 
     def header_value(self, key, default=None):
         """The value of an inline optional header (size byte 0x00 or 0x01)."""
@@ -157,16 +159,19 @@ class Xex:
     def image(self, keys=None):
         """The loaded image: image_size bytes from load_address. An encrypted file is tried with each master key of
         `keys` (default: the retail key when this machine has one, then the development key)."""
-        if self.compression == COMP_NORMAL:
-            raise XexError("LZX ('normal') compression is not supported yet")
-        if self.compression not in (COMP_NONE, COMP_BASIC):
+        if self.compression not in (COMP_NONE, COMP_BASIC, COMP_NORMAL):
             raise XexError(f"unknown compression type {self.compression}")
         if self.encryption != ENC_NORMAL:
             keys = (None,)
         elif keys is None:
             keys = tuple(k for k in (retail_key(), DEVKIT_KEY) if k)
         for key in keys:
-            img = self._expand(self.payload(key))
+            try:
+                img = self._expand(self.payload(key))
+            except XexError as e:
+                if self.compression != COMP_NORMAL or key is keys[-1]:
+                    raise
+                continue  # LZX: a wrong key shows as a failed block SHA-1; try the next key
             if img[:2] == b"MZ":
                 return img
         hint = "" if self.encryption != ENC_NORMAL or retail_key() else (
@@ -174,6 +179,11 @@ class Xex:
         raise XexError("the decrypted image does not start with MZ (wrong key or a damaged file)" + hint)
 
     def _expand(self, payload):
+        if self.compression == COMP_NORMAL:
+            try:
+                return lzx.expand(payload, *self.first_block, self.window_size, self.image_size)
+            except lzx.LzxError as e:
+                raise XexError(f"LZX: {e}") from e
         if self.compression == COMP_NONE:
             out = bytearray(payload[:self.image_size])
         else:

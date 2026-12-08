@@ -4,6 +4,7 @@
 #include <string.h>
 #include "port.h"
 #include "port_stub.h"
+#include "survey.h"
 
 #define SLOTS 8192u /* power of two; the table fills to at most SLOTS - 1 distinct stubs */
 
@@ -49,7 +50,7 @@ static void check_must_work(u32 addr, const char *name)
         }
 }
 
-void port_stub(u32 addr, const char *name)
+u32 port_stub(u32 addr, const char *name)
 {
     u32 i = (addr * 2654435761u) & (SLOTS - 1);
     while (g_hits[i].addr && g_hits[i].addr != addr) i = (i + 1) & (SLOTS - 1);
@@ -59,7 +60,7 @@ void port_stub(u32 addr, const char *name)
     if (!h->addr) {
         if (g_distinct >= SLOTS - 1u) { /* full but for the empty slot that ends every probe: counted only */
             check_must_work(addr, name);
-            return;
+            return 0;
         }
         h->addr = addr;
         h->name = name;
@@ -67,9 +68,10 @@ void port_stub(u32 addr, const char *name)
         port_log("STUB #%u %08x %s\n", h->order, addr, name);
         h->calls++;
         check_must_work(addr, name);
-        return;
+        return g_survey ? survey_stub(addr, name, 1) : 0;
     }
     h->calls++;
+    return g_survey ? survey_stub(addr, name, 0) : 0;
 }
 
 static int by_calls(const void *a, const void *b)
@@ -96,4 +98,8 @@ void port_stub_report(void)
     port_log("STUBS: %u distinct stubbed functions called, %u calls; last stub called: %08x\n", g_distinct, g_total,
              g_last);
     port_stub_hot(15);
+    for (u32 i = 0; g_survey && i < SLOTS; i++) /* the survey's counts: every stub */
+        if (g_hits[i].addr)
+            port_log("SURVEY count stub %08x %u first #%u\n", g_hits[i].addr, g_hits[i].calls, g_hits[i].order);
+    survey_report();
 }

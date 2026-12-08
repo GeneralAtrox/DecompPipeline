@@ -61,9 +61,10 @@ function wizForm(W, c) {
 function wizDisc(W, c) {
   const list = c.discs, cur = W.disc;
   const folders = list.map(d => `<div style="margin:4px 0"><b>${esc(d.name)}</b>${d.images.map(i => `<label class="chk"><input type="radio" name="wdisc"${i.path === cur ? " checked" : ""}${at("wpick", {f: d.dir, p: i.path, n: d.name})}> ${esc(i.name)}</label>`).join("")}</div>`).join("");
-  const what = "Find the disc image for a " + c.name + " game the user wants to onboard. Put it in a new folder under " + S.wd.root + "\\" + c.folder + "\\<the game's name>, never in an existing game's folder";
+  const what = "Find the disc image for a " + c.name + " game the user wants to onboard. Put it in a new folder under " + S.wd.root + "\\" + c.folder + "\\<the game's name>, never in an existing game's folder. Get the folder name from the kit, never by hand: py -3.12 tools/AutoOnboard/onboard_safename.py --name \"<the name as typed>\" --disc <the disc image> --parent <the console folder> (it keeps A-Z a-z 0-9 space ( ) ' - . _ only, writes & as 'and', uses the disc's own title when the typed name is Japanese or otherwise non-Latin, and stops with a sentence when the name is taken); report the folder it printed and its one-line reason. the game's display name stays as the user typed it";
   return `<div class="card"><h2>b. The disc</h2><div class="mu">Disc files found in the ${esc(c.name)} folder that are not a listed game yet (formats: ${esc(c.formats)}):</div>
-   ${folders || `<div class="warn">No disc was found for a game that is not listed yet.</div>`}
+   ${folders ? folders : unpCards(c) ? "" : `<div class="warn">No disc was found for a game that is not listed yet.</div>`}
+   ${unpCards(c)}
    <div class="chk">${cur ? `<span class="p">&#10004; Picked.</span>` : `<span class="mu">Pick the disc file.</span>`}</div>
    <div class="row" style="margin-top:4px"><span class="mu">${list.length ? "Disc not in the list?" : "No disc here?"}</span>
     <button class="b sm pri"${at("wfind", {x: what})}>Ask an agent to find the disc</button>
@@ -85,19 +86,19 @@ function wizName(W) {
 function wizNext(W, c) {
   const p = W.pv;
   if (!p) { api("/api/wizard/preview", wbody(W)).then(r => { W.pv = r; draw(); }).catch(e => { W.pv = {ok: false, why: e.message, picks: [], shown: ""}; draw(); }); return `<div class="card"><div class="mu">Checking…</div></div>`; }
-  const cur = p.picks.find(x => x.m === W.machine && x.ok) || p.picks.find(x => x.ok);
-  const pills = p.picks.map(x => `<button class="pill${cur && x.m === cur.m ? " on" : ""}"${x.ok ? at("wmach", {m: x.m}) : " disabled"}>${esc(x.m)}${x.ok ? "" : " (cannot run this yet)"}</button>`).join(" ");
-  const why = p.picks.filter(x => !x.ok).map(x => `<div class="mu">${esc(x.why)}${cur && cur.m === "Main laptop" && x.m !== "Main laptop" ? " You can run it on the Main laptop instead." : ""}</div>`).join("");
+  const cur = p.picks.find(x => x.m === W.machine && (x.ok || x.busy)) || p.picks.find(x => x.ok) || p.picks.find(x => x.busy), wait = cur && !cur.ok;
+  const pills = p.picks.map(x => `<button class="pill${cur && x.m === cur.m ? " on" : ""}"${x.ok || x.busy ? at("wmach", {m: x.m}) : x.needs_setup ? at("nav", {v: "mach"}) : " disabled"}>${esc(x.m)}${x.ok ? "" : x.busy ? " (busy)" : x.off ? " (switched off)" : x.needs_setup ? " (needs setup)" : " (cannot run this yet)"}</button>`).join(" ");
+  const why = p.picks.filter(x => !x.ok && !x.busy).map(x => `<div class="mu">${esc(x.why)}${setupLink(x)}${cur && cur.ok && cur.m === "Main laptop" && x.m !== "Main laptop" ? " You can run it on the Main laptop instead." : ""}</div>`).join("");
   const sees = STEPS[0].see.map(s => `<li>${esc(s)}</li>`).join("");
   return `<div class="card"><h2>What happens next</h2>
    <div class="kv"><span>Game</span><span>${esc(W.name.trim())} (${esc(W.con)})</span></div>
    <div class="gloss">${esc(STEPS[0].does)} It does these, in order: the game's folder and git, this machine's build settings, reading the disc, pulling out the game's files, listing every function, finding the game's names.</div>
    <h3>What you will see when it works</h3><ul class="cl">${sees}</ul>
-   ${!p.ok ? `<div class="fail">&#10006; ${esc(p.why)}</div>` : !cur ? `${noMachine(p.picks)}${why}` : `<div class="row" style="margin:6px 0">Runs on ${pills}</div>${why}
+   ${!p.ok ? `<div class="fail">&#10006; ${esc(p.why)}</div>` : !cur ? `${noMachine(p.picks)}${why}` : `${p.picks.filter(x => x.busy).map(busyLine).join("")}<div class="row" style="margin:6px 0">Runs on ${pills}</div>${keepTick("wiz", cur)}${why}
     ${cur.m === "Main laptop" ? `<div class="warn">Heavy: this will slow your laptop while it runs.</div>` : ""}`}
    <div class="row" style="margin-top:8px"><button class="b"${at("wback")}>Back</button>
-    <button class="b pos big"${at("wgo", {m: cur ? cur.m : ""})}${W.busy || !p.ok || !cur ? " disabled" : ""}>Start onboarding</button></div>
-   <div class="mu">Ends by itself at the time limit. No window. Starting adds the game and opens its page.</div>
+    <button class="b pos big"${at("wgo", {m: cur ? cur.m : "", wait: wait ? 1 : ""})}${W.busy || !p.ok || !cur ? " disabled" : ""}>${wait ? "Start when " + esc(cur.m === "Main laptop" ? "this laptop" : cur.m) + " is free" : "Start onboarding"}</button></div>
+   <div class="mu">${wait ? "Pressing it adds the game and opens its page; Onboard starts by itself when that machine is free, in the order pressed." : "Ends by itself at the time limit. No window. Starting adds the game and opens its page."}</div>
    ${det(`<div>A click runs this exactly (the same start as the game page's button):</div><pre class="log">${esc(p.shown)}</pre>
      <div>Folder: <code>${esc(W.folder)}</code></div><div>Disc: <code>${esc(W.disc)}</code></div>`
      + p.picks.filter(x => !x.ok && x.det).map(x => `<div>${esc(x.m)}: ${esc(x.det)}</div>`).join(""))}</div>`;
@@ -140,7 +141,7 @@ Object.assign(A, {
   wback: () => { S.wz.s = Math.max(0, S.wz.s - 1); S.wz.pv = null; },
   wpick: d => { const W = S.wz; W.disc = d.p; W.folder = d.f; if (!W.name.trim() || W.name === W.auto) { W.name = d.n; W.auto = d.n; } W.pv = null; S.keep = 1; },
   wmach: d => { S.wz.machine = d.m; },
-  wgo: async d => { const W = S.wz; W.busy = 1; draw(); try { W.machine = d.m; const r = await api("/api/wizard/start", wbody(W)); W.started = r.gid; S.run[r.gid] = undefined;
+  wgo: async d => { const W = S.wz; W.busy = 1; draw(); try { W.machine = d.m; const r = await api("/api/wizard/start", Object.assign(wbody(W), {keep_on: S.keepOn.wiz ? 1 : 0, wait: d.wait ? 1 : 0})); W.started = r.gid; S.run[r.gid] = undefined;
     setTimeout(async () => { S.world = await api("/api/world"); draw(); }, 6000); } finally { W.busy = 0; } },
   wopen: async () => { S.world = await api("/api/world"); if (game(S.wz.started)) go("game", S.wz.started); else say("The game's folder is not set up yet. Try again in a minute."); },
   wres: async () => { const W = S.wz, nm = W.con === "?" ? W.f.name.trim() : W.con; const r = await api("/api/wizard/prompt", {console: nm, form: W.f}); await copy(r.text, "wres"); },

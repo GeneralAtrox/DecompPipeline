@@ -25,7 +25,7 @@ static u32 made_shader_key(u32 h)
      * one in the opening scene). XB_SHADER_CAPTURE=0 turns it off. A few KB a shader, each once */
     if (dir && dir[0] == '0' && !dir[1]) dir = 0;
     else if (!dir) {
-        if (!own[0]) sprintf_s(own, sizeof own, "%s\\shader_capture", host_data_folder()), CreateDirectoryA(own, 0);
+        if (!own[0]) sprintf_s(own, sizeof own, "%s\\shader_capture", host_data_folder()), port_create_directory(own, 0);
         dir = own;
     }
     c = h + ((rd32(h) & 15) == 6 ? 0x368 : 0x28);

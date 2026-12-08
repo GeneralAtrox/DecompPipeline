@@ -25,6 +25,7 @@ h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mu);
 .card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px 14px;margin-bottom:10px;min-width:0}
 .note{background:var(--note);border:1px solid var(--noteb);border-radius:8px;padding:9px 11px;margin:6px 0}
 .warn{background:var(--warn);border:1px solid var(--bd);border-radius:8px;padding:6px 10px;margin:6px 0}
+.okbar{background:var(--okb);border:1px solid var(--ok);border-radius:8px;padding:10px 12px;margin:6px 0 10px;font-size:15px}
 .fail{background:var(--badb);border:1px solid var(--bad);border-radius:8px;padding:9px 11px;margin:6px 0}
 .hold{background:var(--wipb);border:1px solid var(--wip);border-radius:8px;padding:6px 10px;margin:6px 0}
 .item{border:1px solid var(--bd);border-radius:8px;padding:8px 10px;margin:6px 0;background:var(--bg)}
@@ -90,10 +91,32 @@ details.ag{margin-top:8px;font-size:12px;color:var(--mu)}details.ag>summary{colo
 @media (max-width:1000px){.pipe{grid-template-columns:200px minmax(0,1fr)}.g3{grid-template-columns:minmax(0,1fr)}}@media (max-width:700px){
  body{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr auto;grid-template-areas:"side" "main" "dock";height:auto;min-height:100vh}
  aside{border-right:0;border-bottom:1px solid var(--bd);overflow:visible}nav{display:flex;flex-wrap:wrap;gap:4px}nav button{width:auto;margin:0}}
-.toast{position:fixed;right:16px;bottom:16px;background:var(--badb);border:1px solid var(--bad);border-radius:8px;padding:8px 12px;z-index:20;max-width:420px}
+.toast{position:fixed;right:16px;bottom:16px;background:var(--sel);border:1px solid var(--selb);border-radius:8px;padding:8px 12px;z-index:20;max-width:420px;box-shadow:0 4px 16px rgba(0,0,0,.4)}
+.toast.err{background:var(--badb);border-color:var(--bad)}
 .nr{color:var(--mu);font-size:11.5px}
 
 /* the console beside a step (run.js conBox): a third column, the same height as the window allows */
 .pipe.con{grid-template-columns:250px minmax(0,1fr) minmax(300px,38%);align-items:start}
 .conw{margin:0;position:sticky;top:0}.conw pre{height:calc(100vh - 330px);min-height:220px;overflow:auto;margin:6px 0 0}
 @media (max-width:1300px){.pipe.con{grid-template-columns:200px minmax(0,1fr)}.conw{grid-column:1 / -1;position:static}.conw pre{height:260px}}
+
+/* game page: the route strip, the one card, the three closed sections */
+.strip{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px;margin:0 0 10px}
+.sg{font:inherit;font-size:12px;color:var(--tx);background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:4px 6px;cursor:pointer;text-align:left;min-width:0}
+.sg small{display:block;color:var(--mu)}.sg.done small{color:var(--ok)}.sg.bad{border-color:var(--bad)}.sg.bad small{color:var(--bad)}
+
+/* simplified cloud server card */
+.srv-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding-bottom:10px;border-bottom:1px solid var(--bd);margin-bottom:10px}
+.srv-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.srv-title h2{margin:0}
+.qlist{display:flex;flex-direction:column;gap:4px;margin:8px 0;max-height:360px;overflow:auto;padding-right:4px}
+.qrow{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:5px 10px;border:1px solid var(--bd);border-radius:8px;background:var(--bg)}
+.qrow-l{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.qrow-r{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sec-bar{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;padding-top:8px;border-top:1px solid var(--bd)}
+.sec-bar>details{margin-top:0}
+.sg.now{border-color:var(--wip)}.sg.now small{color:var(--wip)}.sg.later{opacity:.7}.sg.on{background:var(--sel);border-color:var(--selb);opacity:1}
+.card.now{border-color:var(--selb)}
+details.gd{margin:6px 0;border:1px solid var(--bd);border-radius:8px;padding:6px 10px;background:var(--card)}
+.logw .conw{position:static;margin:6px 0}.logw .conw pre{height:260px;min-height:0}
+nav details{margin:6px 0 0}nav summary{color:var(--mu);padding:6px 10px;cursor:pointer}nav details button{padding:7px 10px 7px 18px}
+@media (max-width:900px){.strip{grid-template-columns:repeat(4,minmax(0,1fr))}}

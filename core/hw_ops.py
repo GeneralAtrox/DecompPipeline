@@ -36,7 +36,14 @@ Opt-in per address, as "spin_waits": the catalog (TcCatalog) counts the function
 excluding it (core/orch.tier) only when the listing covers every one it counts: hw_refs no more than the listed reads
 and writes, sys_ops exactly the listed GBR moves and cache ops (SR moves are TcCatalog's sr_ops; a catalog older than sr_ops counts them as
 sys_ops and must be rebuilt). TcPrepare checks the body instruction by instruction (TcHw.check): an op the listing
-does not name leaves the function unsupported."""
+does not name leaves the function unsupported.
+
+Automatic (target.json "hw_auto": true, the Dreamcast): a function the catalog counts hardware ops in and the project
+lists none is no longer excluded; TcPrepare gets "auto:" and the target's "hw_reads" (arg) and derives the listing from
+the body itself (TcHw.derive: target-named register reads, the register blocks the port keeps as storage, GBR and VBR
+moves, ocbp/ocbwb). A body with any other op is prepared as before the listing existed: its runs fault there."""
+import json
+import os
 import re
 
 KINDS = ("read", "write", "ldc gbr", "stc gbr", "ldc sr.bl", "ocbi", "ocbp", "ocbwb", "read area5", "read vram")
@@ -66,7 +73,8 @@ def listed(cfg):
     if not isinstance(hw, dict):
         raise ValueError('project.json "hw_ops" must map each address to {"ops": [...], "evidence": "..."}')
     regs = {k.lower() for k in (cfg.get("hw_reads") or {})}
-    out = {}
+    out = Listed()
+    out.auto = bool(cfg.get("hw_auto"))
     for addr, e in hw.items():
         if not isinstance(e, dict) or not isinstance(e.get("evidence"), str) or not e["evidence"].strip():
             raise ValueError(f'project.json "hw_ops" {addr}: no evidence (say where each op is and what it does)')
@@ -87,6 +95,18 @@ def listed(cfg):
     return out
 
 
+class Listed(dict):
+    """listed()'s {addr: ops}; auto: the target derives a listing for the rest (target.json "hw_auto")."""
+    auto = False
+
+
+def excluded(f, listed):
+    """Whether f (a catalog entry) stays out of the queue for its hardware ops: counted, not covered by a listing, and
+    the target derives none (core/orch.tier, core/coverage.excluded_functions)."""
+    return bool(f.get("hw_refs") or f.get("sys_ops")) and not getattr(listed, "auto", False) \
+        and not covered((listed or {}).get(f.get("addr")), f)
+
+
 def covered(ops, f):
     """Whether the listed ops cover every hardware op the catalog counts for f (a catalog entry)."""
     if ops is None:
@@ -102,12 +122,34 @@ def arg(cfg, addr):
     for the default 4), "w" + register per register stored to, "gbr", "bl", "cache", "z5" (area-5 reads return 0), "zv" (video memory window reads).
     No ",;= ": analyzeHeadless.bat splits arguments at them."""
     ops = listed(cfg).get(addr.lower())
+    vals = {k.lower(): v for k, v in (cfg.get("hw_reads") or {}).items()}
+    if ops is None and cfg.get("hw_auto") and _counted(addr.lower()):  # TcHw.derive: the body's own ops
+        items = [f"r{r}.{int(vals[r][0], 16):0{2 * width(cfg, r)}x}" for r in sorted(vals)]
+        return "auto:" + "_".join(items) if items else "auto"
     if ops is None:
         return "-"
-    vals = {k.lower(): v for k, v in (cfg.get("hw_reads") or {}).items()}
     items = [f"r{r}.{int(vals[r][0], 16):0{2 * width(cfg, r)}x}"
              for r in sorted({m.group(1) for m in map(_READ.fullmatch, ops) if m})]
     items += [f"w{r}" for r in sorted({m.group(1) for m in map(_WRITE.fullmatch, ops) if m})]
     items += ["gbr"] * any(op.endswith("gbr") for op in ops) + ["bl"] * ("ldc sr.bl" in ops)
     items += ["cache"] * any(op in CACHE for op in ops) + ["z5"] * ("read area5" in ops) + ["zv"] * ("read vram" in ops)
     return "hw:" + "_".join(items)
+
+
+_CAT = {}
+
+
+def _counted(addr):
+    """Whether the workspace catalog counts hardware ops (hw_refs, sys_ops) in the function at addr."""
+    from . import paths
+    p = paths.CATALOG
+    try:
+        key = (str(p), os.stat(p).st_mtime_ns)
+    except OSError:
+        return False
+    if _CAT.get("key") != key:
+        cat = json.loads(p.read_text(encoding="utf-8"))
+        fs = cat.get("functions", []) if isinstance(cat, dict) else cat
+        _CAT.clear()
+        _CAT.update(key=key, hw={f["addr"] for f in fs if f.get("hw_refs") or f.get("sys_ops")})
+    return addr in _CAT["hw"]

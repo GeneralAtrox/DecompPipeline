@@ -16,7 +16,7 @@ rewrite, or one someone must debug or change. It is not a required stage (the us
 
 The tool holds no game data. Each game is a **project workspace** (a folder with `project.json`), and each CPU or
 platform is a **target** under `targets/` with its own README: `dreamcast_sh4`, `saturn_sh2`, `gamecube_ppc`,
-`xbox360_ppc`. A new CPU is a new target. A new game, from disc to port: docs/NEW_GAME.md.
+`xbox360_ppc`, `xbox_x86` (original Xbox, first slice: docs/XBOX_X86_TARGET.md). A new CPU is a new target. A new game, from disc to port: docs/NEW_GAME.md.
 
 ## Where to read next
 
@@ -46,7 +46,7 @@ machine for something, and keep it current. `tools/game_setup.py setup` writes t
 workspace, the Xbox 360's included), never over an existing file; `tools/doctor.py` notes a missing one, as a warning, not
 a failure (core/locations).
 
-## Layout (every file at most 400 lines: `decomp.py sizes`; files listed in tools/merge_allow.txt may only shrink, checked by `tools/merge_check.py`)
+## Layout (soft target 400 lines, hard cap 800 lines: `decomp.py sizes`; files over 800 listed in tools/merge_allow.txt may only shrink, checked by `tools/merge_check.py`)
 
 | Path | Role |
 |------|------|
@@ -103,6 +103,36 @@ A project workspace:
 
 New project: create the folder with `project.json`, copy `targets/<target>/template/TcInputs.java` to
 `oracle/TcInputs.java`, write the reference C, then `decomp.py --project <folder> setup`. Disc to port: docs/NEW_GAME.md.
+
+## Game Monitor (the user's app)
+
+The user's own app (`tools/GameMonitor`, his copy in `.work/gm-save/wt`, port 8765) updates itself; details in
+`docs/TOOLS.md`, "Game Monitor: updates reach the user's app by themselves".
+To deliver a kit update to the user's Game Monitor, move the ref it follows and do nothing else: merge the work into `join4`
+(fast-forward from `game-monitor`, so `refs/heads/join4` contains the app's current commit). The followed ref is the setting
+`follow` in the app's `GM_DATA/selfupdate.json` (default `refs/heads/join4`). Do not close the app, do not ask him to, and never
+run git or write files in his app folder (`.work/gm-save/wt`). If the app is open it applies the update by itself once nothing it
+started is running on this laptop (a step, an unpacking, a set-up, an agent working in its folder, its own background work; a
+job running detached on laptop2, MAGNUS or a server does not hold it, and chains, automatic runs and queues resume after the
+restart): it fast-forwards, runs the self-check, restarts its server on the same port and the page reloads itself. If it is
+closed, the update is applied at its next start, before the page opens. A bad update (self-check fails, or the new server does not
+answer within 90 s) is rolled back to the previous commit and not tried again until the ref moves. An app folder with a
+hand-changed tracked file, commits of its own, or an untracked file in the update's way is not updated; the page says so with a
+copyable agent prompt. The result is in `tools/GameMonitor/.data/selfupdate_state.json` in his folder (read only); pushing
+`game-monitor` afterwards, if wanted, is `git push origin game-monitor` from any other worktree (refs are shared).
+
+**His route is proven before a change reaches him** (2026-12-07: three stops in a row on Dynamite Cop's Boot step, two of them
+tool faults that agents' own runs off his route never saw). `py -3.12 tools/route_check.py --disc <disc>` (machine: the wizard's own first offer, laptop2 for Dreamcast) starts
+a private copy of the app from this kit (its own data folder; his `machines.local.json` with only the games folder moved to a
+fresh folder in `.work/route-check/runs`) and presses his page's own routes in his order: the wizard's Onboard, Raw C (the
+chain carries the passes on), Boot to main menu. Each step comes back as pass, fault (the first error) or edge (a known kit gap
+from `tools/AutoOnboard/support.json`); nothing is set by hand, and both fresh folders are deleted at the end (verdict in
+`.work/route-check/last/<console>.json`). A landing on `join4` that changes the route (the app, `tools/AutoOnboard`, a
+translator, `port/tools`, the port's host C, the job registry) carries `Route: <console> tree <T>: ...` from
+`tools/route_landing.py trailer <verdict>` for each console with a route (Dreamcast now), and `tools/merge_check.py` refuses
+it without one, beside the ASan line and the three replays. A stop that matches a row of `support.json` shows on the Boot step as
+"Not supported yet on <console>: <gap>. This is kit work, not something to fix in your project." with no Fix prompt; anything
+else stays a fault with its Fix prompt. A card that moves an edge changes its row there in the same merge.
 
 ## Onboarding a game
 

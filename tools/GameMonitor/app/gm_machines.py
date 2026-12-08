@@ -8,6 +8,7 @@ import subprocess
 import time
 from pathlib import Path
 
+import gm_hosts
 import gm_onboard
 import gm_remote
 import gm_runs
@@ -48,8 +49,9 @@ def working(games):
 def info(games):
     work = working(games)
     ms = []
-    for m in MACHINES:
-        ms.append({"name": m, "hold": gm_onboard.HOLD.exists() if m == "laptop2" else None, "hold_file": str(gm_onboard.HOLD) if m == "laptop2" else "",
+    for m in gm_hosts.names():  # the built-in machines, then the ones he added
+        h = gm_hosts.hold_file(m)
+        ms.append({"name": m, "hold": h.exists() if h else None, "hold_file": str(h) if h else "", "added": gm_hosts.is_added(m),
                    "checkout": (gm_remote.dp_of(m) or "") if m in gm_remote.HOSTS else "", "work": [w for w in work if w["machine"] == m]})
     return {"machines": ms, "working": work, "now": time.time()}
 

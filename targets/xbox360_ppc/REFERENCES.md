@@ -9,7 +9,7 @@ read to learn facts and to cross-check results only.
 | IBM PowerPC architecture books I-III (user ISA, virtual environment, operating environment) and the PowerPC 64-bit ELF ABI | the semantics of every runtime helper (`tc_ppc.c`), the instruction classes (`ppcscan.py`), the p-code audit, the calling convention, the stack-argument layout | no |
 | Xenon / VMX128 public descriptions (the Xbox 360 CPU's vector extension: 128 registers, opcodes 4/5/6) | which encodings are vector ones (`ppcscan.classify`); the phase-2 design | no |
 | FIPS-197 (AES) | `aes.py`: the S-box computed from GF(2^8), the key schedule, the inverse cipher; the FIPS-197 test vector | no |
-| The published XEX2 layout (header, optional headers, security info, basic/normal compression, import records) | `xex.py` | no |
+| The published XEX2 layout (header, optional headers, security info, basic/normal compression, import records) | `xex.py`, `lzx.py` (plus Microsoft's published LZX / LZX DELTA format for the compressed stream) | no |
 | The published XDVDFS layout (volume descriptor, binary-tree directories, partition offsets) | `xiso.py` | no |
 | The Microsoft PE/COFF specification | `pe.py` (`pe_sections`, the `.pdata` table) | no |
 | Ghidra 12.1.2's PowerPC Sleigh files (`ppc_64_be`, `ppc_common.sinc`, `altivec.sinc`, `g2.sinc`, A2ALT) | read to audit Ghidra's p-code for the instructions phase 1 allows (DESIGN.md §5) and to confirm there is no VMX128 decoding | no |

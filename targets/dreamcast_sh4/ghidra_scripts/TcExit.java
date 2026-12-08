@@ -62,6 +62,7 @@ public class TcExit {
         res.mode = o.modeWord(emu);
         if (o.sr != null) res.imask = TcSr.exitMask(emu);  // SR.IMASK, compared (TcSr)
         if (TcHw.on != null && TcHw.on.gbr) res.gbr = o.reg(emu, "GBR");  // GBR, compared (TcHw)
+        if (TcHw.on != null && TcHw.on.vbr) res.vbr = o.reg(emu, "VBR");  // VBR, compared (TcHw)
         TcFpscr.exit(emu); TcTrack.exit(emu);  // FPSCR, compared when it is state (TcFpscr); float NaN words (TcTrack)
         AddressSpace space = o.fn.getEntryPoint().getAddressSpace();
         AddressSet ws = new AddressSet();

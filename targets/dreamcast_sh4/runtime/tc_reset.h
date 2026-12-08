@@ -19,15 +19,23 @@
  * first full reset copies only the image's span (lr_image: both buffers start as fresh zero pages); a later full reset
  * copies only the listed pages; each clears the watch after its copy. So a page off the list equals the image, and the
  * built-in check compares the listed pages only: the same verdict and the same first offset as comparing all of RAM.
- * Without it, as before: a full reset copies and the check compares all of guest RAM. */
+ * Without it, as before: a full reset copies and the check compares all of guest RAM. On Linux the three calls are tc_plat_posix.h's
+ * work-alikes (mprotect and a SIGSEGV handler), which list the same pages. */
 #define TCRT_MAX_POKES 4096
 #define TCRT_RESET_RC 5
 
+#include "tc_plat.h" /* Linux: fopen_s, getenv_s and fscanf_s as plain C (Windows: nothing changes) */
+#ifndef _WIN32
+#include "tc_plat_posix.h" /* Linux: the fault handlers and the write watch's three calls, by mprotect (its header says why) */
+#endif
+
 #ifdef TCRT_WRITE_WATCH
+#ifdef _WIN32
 __declspec(dllimport) void *__stdcall VirtualAlloc(void *, size_t, unsigned long, unsigned long);
 __declspec(dllimport) unsigned int __stdcall GetWriteWatch(unsigned long, void *, size_t, void **, size_t *,
                                                            unsigned long *);
 __declspec(dllimport) unsigned int __stdcall ResetWriteWatch(void *, size_t);
+#endif
 #define LR_PAGE 4096u
 static void *g_wwpage[TCRT_RAM_SIZE / LR_PAGE];
 static u32 g_img_lo, g_img_hi;

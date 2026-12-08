@@ -17,8 +17,13 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+if __name__ == "__main__" and not os.environ.get("GM_CHILD"):  # the app folder's own copy runs under its updater (gm_upsup.py)
+    import gm_upsup
+    if gm_upsup.wanted():
+        sys.exit(gm_upsup.supervise(sys.argv[1:]))
 import gm_agents
 import gm_auto
+import gm_chain
 import gm_autoset
 import gm_autoview  # noqa: F401 (its routes register themselves)
 import gm_playbook
@@ -26,6 +31,8 @@ import gm_data
 import gm_boot
 import gm_funcs
 import gm_golive
+import gm_hostjobs
+import gm_spot
 import gm_jobs
 import gm_remote
 import gm_nativiser
@@ -40,6 +47,7 @@ import gm_timing
 import gm_trrun  # noqa: F401 (its translator routes register themselves)
 import gm_states
 import gm_visible
+import gm_wait  # noqa: E402
 import gm_wizard
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -97,6 +105,9 @@ def with_state(d):
 
 gm_routes.GAME = game_of
 gm_routes.GAMES = lambda: world()["games"]
+gm_hostjobs.register(gm_routes)  # the Machines page's Add a machine, Check and Set it up
+gm_spot.register(gm_routes)  # the AWS take-back watcher: its tick on the Machines page and the notes (gm_spot.py)
+__import__("gm_cloudcost").register(gm_routes)  # a rented server's Start / Stop, its cost and its queue of games (gm_cloud.py, gm_srvqueue.py)
 
 
 def agent_task(qid):
@@ -159,15 +170,19 @@ def wizard_post(u, d):
     if u in ("/api/wizard/preview", "/api/wizard/start"):
         g, disc = gm_wizard.game_for_start(world(), str(d.get("con", "")), d.get("folder", ""), d.get("disc", ""), d.get("name", ""))
         if u.endswith("start"):
-            launch(g, str(d.get("machine", "")), disc)
+            if d.get("wait"):  # the machine is busy with another game: it starts by itself when that machine frees (gm_wait.py)
+                gm_wait.add(g, 0, str(d.get("machine", "")), disc, keep_on=bool(d.get("keep_on")))
+            else:
+                launch(g, str(d.get("machine", "")), disc, keep_on=bool(d.get("keep_on")))
+            gm_wait.remember_new(g, disc)
             gm_wizard.forget(str(d.get("from", "")))
             CACHE["t"] = 0
             return {"gid": g["id"]}
         ok, why = gm_onboard.eligibility(g, disc)[:2]
-        picks = gm_autoset.allowed(0, gm_onboard.picks(g, disc)) if ok else []
+        picks = gm_autoset.allowed(0, gm_onboard.picks(g, disc), g["id"]) if ok else []
         m = next((p["m"] for p in picks if p["ok"]), None)
         return {"ok": ok, "why": why, "picks": picks, "gid": g["id"], "hold": gm_onboard.HOLD.exists(),
-                "shown": gm_onboard.command(g, m, None, disc)[1] if m else ""}
+                "shown": gm_onboard.command(g, m, gm_onboard.onboard_path(g, m), disc)[1] if m else ""}
     return None
 
 
@@ -259,11 +274,24 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, gm_queue.create(with_state(with_log(d))))
             if u == "/api/translator/queue":
                 return self.send(200, translator_queue(d))
+            if u == "/api/run/wait":  # his Start when <machine> is free, and Don't wait
+                if d.get("cancel"):
+                    gm_wait.cancel(str(d.get("gid", "")), int(d.get("step", 0)))
+                else:
+                    gm_wait.add(game_of(str(d.get("gid", ""))), int(d.get("step", 0)), str(d.get("machine", "")), keep_on=bool(d.get("keep_on")),
+                                helpers=[str(m) for m in d.get("helpers") or []])
+                return self.send(200, run_info(str(d["gid"]), int(d.get("step", 0))))
             if u == "/api/run/start":
-                start_run(str(d.get("gid", "")), str(d.get("machine", "")), int(d.get("step", 0)), str(d.get("rec") or ""), again=bool(d.get("again")))
+                rec = start_run(str(d.get("gid", "")), str(d.get("machine", "")), int(d.get("step", 0)), str(d.get("rec") or ""), again=bool(d.get("again")), helpers=[str(m) for m in d.get("helpers") or []], keep_on=bool(d.get("keep_on")))
+                gm_chain.begin(rec["gid"], rec["machine"], rec)  # his own press of Raw C: from here it carries on by itself (gm_chain.py)
                 return self.send(200, run_info(str(d["gid"]), int(d.get("step", 0))))
             if u == "/api/run/stop":
-                gm_runs.stop(str(d.get("gid", "")))
+                was = gm_chain.stop(str(d.get("gid", "")))  # Stop ends the chain too, not only the press that is going
+                try:
+                    gm_runs.stop(str(d.get("gid", "")))
+                except ValueError:
+                    if not was:
+                        raise
                 return self.send(200, run_info(str(d["gid"]), int(d.get("step", 0))))
             if u == "/api/quit":  # a newer start of the app takes over; runs are detached and carry on
                 threading.Timer(0.3, self.server.shutdown).start()
@@ -282,15 +310,18 @@ class H(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     allow_reuse_address = False  # on Windows the default lets a second copy share the port while the old copy keeps answering
 
+    def handle_error(self, request, client_address):
+        """A page closed or refreshed mid-answer (WinError 10053/10054, broken pipe) is normal: say nothing."""
+        if isinstance(sys.exc_info()[1], (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
+
 
 def retire_older(port):
-    """Ask a copy of the app already on this port to stop, so a new start always shows the newest program."""
-    try:
-        q = urllib.request.Request("http://127.0.0.1:%d/api/quit" % port, data=b"{}", headers={"X-GM": "1", "Content-Type": "application/json"})
-        urllib.request.urlopen(q, timeout=3).read()
-        time.sleep(1.5)
-    except (OSError, ValueError):
-        pass  # nothing there, or an older copy that cannot be asked: the next free port is used
+    """Close every copy of the app already running (gm_retire), so a new start is the only one and shows the newest program."""
+    import gm_retire
+    for line in gm_retire.retire(port):
+        print(line, flush=True)
 
 
 def main():
@@ -316,8 +347,11 @@ def main():
         t = threading.Timer(a.seconds, srv.shutdown)
         t.daemon = True
         t.start()
-    threading.Thread(target=gm_agents.loop, daemon=True).start()  # moves a whole-queue agent run on (it survives a restart: state on disk)
-    threading.Thread(target=gm_auto.loop, daemon=True).start()  # moves each game's automatic run on (its state is on disk, so a restart resumes)
+    __import__("gm_update").start(srv, srv.server_address[1])  # the version line and self-update (gm_update.py)
+    __import__("gm_selfcheck").warm()  # the kit's self-check runs once now, in the background (gm_selfcheck.py)
+    if not os.environ.get("GM_READONLY"):  # a read-only second copy moves nothing on
+        threading.Thread(target=gm_agents.loop, daemon=True).start()  # moves a whole-queue agent run on (it survives a restart: state on disk)
+        threading.Thread(target=gm_auto.loop, daemon=True).start()  # moves each game's automatic run on (its state is on disk, so a restart resumes)
     if not a.no_browser:
         webbrowser.open(url)
     try:
@@ -325,6 +359,7 @@ def main():
     except KeyboardInterrupt:
         pass
     srv.server_close()  # frees the port at once for the copy taking over
+    sys.exit(__import__("gm_update").EXIT[0])  # RESTART: the updater applies the update and starts the new version
 
 
 if __name__ == "__main__":

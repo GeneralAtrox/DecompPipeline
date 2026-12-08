@@ -20,6 +20,9 @@ import ghidra.app.script.GhidraScriptUtil;
 import ghidra.app.script.JavaScriptProvider;
 import java.io.File;
 import java.io.PrintWriter;
+import java.io.Writer;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -42,13 +45,63 @@ final class TcHold {
         src = GhidraScriptUtil.findScriptByName("TcPrepare.java");
         if (src == null) throw new IllegalStateException("TcServe: TcPrepare.java is not on the script path");
         Map<String, String> before = ON ? scan(src.getParentFile().getFile(false)) : null;  // an edit during the load is a change
-        prep = ((JavaScriptProvider) GhidraScriptUtil.getProvider(src)).loadClass(src, writer);
+        prep = load(src, writer);
         if (ON) {
             seen = before;
             changed = null;
             if (watcher == null) startWatcher(src.getParentFile().getFile(false));
         }
         return prep;
+    }
+
+    /** Ghidra's loadClass, with what it writes kept: javac's errors (GhidraSourceBundle writes each diagnostic to the
+     * writer, and again on a later start while the bundle is unchanged). A TcPrepare that did not compile ends in
+     * Ghidra's bare ClassNotFoundException ("TcPrepare not found by ..."), and a served JVM then exits with only a
+     * stack trace in its last lines (core/ghidra_server keeps 25): "StartError: ... exited:" with no reason. Thrown
+     * instead: one line naming the first javac errors, with no stack (Ghidra's trace says nothing more), so it stays
+     * in those last lines (tools/prepare_halt.reason picks it out). The writer gets every character as before, and a
+     * class that loads is returned as before: no harness byte changes, and this folder is in no stamp. */
+    private static Class<?> load(ResourceFile src, PrintWriter writer) throws Exception {
+        StringBuilder seen = new StringBuilder();
+        // A headless script's writer can be null (Ghidra 12.1.2): whatever Ghidra then wrote about a bundle that did
+        // not build or activate ended this JVM with a NullPointerException and no reason (laptop2, 2026-12-05). The
+        // server's stdout takes it instead: core/ghidra_server reads that, so the reason is in the start error.
+        final PrintWriter out = writer != null ? writer : new PrintWriter(System.out, true);
+        PrintWriter tee = new PrintWriter(new Writer() {
+            @Override
+            public void write(char[] b, int off, int len) {
+                out.write(b, off, len);
+                if (seen.length() < 65536) seen.append(b, off, len);
+            }
+
+            @Override
+            public void flush() {
+                out.flush();
+            }
+
+            @Override
+            public void close() {
+                out.flush();
+            }
+        });
+        try {
+            return ((JavaScriptProvider) GhidraScriptUtil.getProvider(src)).loadClass(src, tee);
+        } catch (ClassNotFoundException e) {
+            tee.flush();
+            List<String> errs = new ArrayList<>();
+            for (String ln : seen.toString().split("\\R")) {
+                int at = ln.indexOf(": error: ");
+                if (at <= 0 || errs.size() >= 3) continue;
+                String one = new File(ln.substring(0, at)).getName() + ln.substring(at);
+                errs.add(one.length() > 200 ? one.substring(0, 200) : one);
+            }
+            IllegalStateException x = new IllegalStateException(errs.isEmpty()
+                ? "TcPrepare's class did not load (" + e.getMessage() + "); if it did not compile, run analyzeHeadless "
+                    + "with -postScript TcPrepare.java to see the javac errors"
+                : "TcPrepare did not compile: " + String.join(" | ", errs));
+            x.setStackTrace(new StackTraceElement[0]);
+            throw x;
+        }
     }
 
     ResourceFile source() {

@@ -24,6 +24,8 @@ Human's release PDB against Mega Man 10's workspace (2026-11-15), the callee che
 agree, control 0.0%) because both link the same XDK and C runtime code, and 853 of its 908 names are library
 functions; the other 55 are Too Human class names on trivial bodies (7 exact pairs in its own modules, against 401 on
 Too Human itself). "No verified match" is an ok verdict with zero names: a game without symbols still goes on.
+The Xbox 360 stage also names the statically linked XDK library functions from the XDK's own .lib files when the
+game's kit is held (onboard_xdklib.py, which wraps run_sets below; a symbol set's name is never overwritten).
 
 GameCube (GAMECUBE, after the census: names are matched to its Ghidra catalog): the sets are folders of CodeWarrior
 or SN maps with their .dol, or ELFs with a symbol table (the write-up: docs/GAMECUBE_BUILD_VERSIONS.md, its table
@@ -55,7 +57,8 @@ ARCHIVES = (".7z", ".zip", ".rar")
 
 def folders(ctx, shared=("reference", "symbols")):
     """[(folder, why)] to search; a declared folder that is absent is a StageError. shared: the console's shared folder
-    under Integrations\\<Console> (Xbox 360: reference\\symbols; GameCube: PDBs)."""
+    under Integrations\\<Console> (Xbox 360: reference\\symbols; GameCube: PDBs). A project with no reference/ that is not under
+    Integrations (a server's games folder) has no folder to search: [], which the stage reads as no symbol set."""
     out = []
     if (ctx.project / "reference").is_dir():
         out.append((ctx.project / "reference", "the project's reference folder"))
@@ -73,11 +76,8 @@ def folders(ctx, shared=("reference", "symbols")):
         if console is not None:
             out.append((console.joinpath(*shared), "the console's shared symbol sets"))
     gone = [str(p) for p, _ in out if not p.is_dir()]
-    if gone or not out:
-        raise S.StageError(("symbol folder(s) not there: " + ", ".join(gone)) if gone else
-                           f"no symbol folder for {ctx.project}: no reference/ in it, no \"symbol_sets\" in "
-                           f"{ctx.tool / 'config.local.json'}, and it is not under Integrations\\{S.CONSOLES[ctx.console][1]}",
-                           gone or [f'"symbol_sets": {{"{ctx.console}": [folder]}} in {ctx.tool / "config.local.json"}'],
+    if gone:
+        raise S.StageError("symbol folder(s) not there: " + ", ".join(gone), gone,
                            f"the folder that holds the {ctx.console} symbol sets on this machine (LOCATIONS.md), or remove "
                            "the entry; a game with none still names the shared folder")
     return out
@@ -156,11 +156,12 @@ def keep(names):
 class X360:
     """The Xbox 360's sets: a PDB or MAP with its own XEX, matched by pdb_names.py against catalog_inputs.json."""
     shared = ("reference", "symbols")
-    tools = (f"{T}/tools/pdb_names.py", f"{T}/tools/pdb_readers.py", f"{T}/tools/xex.py")
+    tools = (f"{T}/tools/pdb_names.py", f"{T}/tools/pdb_readers.py", f"{T}/tools/xex.py", f"{T}/tools/lzx.py")
     plan = ["walk the symbol folders read-only: .pdb/.map with their own .xex; rank by title ID, SDK build",
             f"top {MAX_SCORED}: tools/jobreg.py run -- tools/bounded.py {MATCH_S} -- {T}/tools/pdb_names.py "
             "--pdb|--map SET --xex ITS_XEX --ws <project>/decomp --out .work/onboard/symbols/<n> --verify"]
     candidates, rank = staticmethod(candidates), staticmethod(rank)
+    libraries = "onboard_xdklib"  # the module whose run(stage, ctx) adds the console's library names around run_sets
 
     @staticmethod
     def command(c, ws, d):
@@ -278,7 +279,8 @@ class Symbols(S.Built):
         self.tools = (*source.tools, "tools/jobreg.py", "tools/bounded.py")
 
     def calls(self, ctx):
-        return [*self.src.plan, f"accept on callee agreement (exact tier: >= {MIN_PAIRS} pairs, >= {MIN_RATE:.0%}, "
+        lib = getattr(self.src, "libraries", None)
+        return [*([__import__(lib).plan(ctx)] if lib else []), *self.src.plan, f"accept on callee agreement (exact tier: >= {MIN_PAIRS} pairs, >= {MIN_RATE:.0%}, "
                 f">= {MIN_MARGIN:.0%} over a wrong pairing); merge into .work/onboard/symbols/names.json"]
 
     def stamp(self, c):
@@ -292,6 +294,10 @@ class Symbols(S.Built):
         return self.src.stamp(c) | {"tools": h.hexdigest()}
 
     def run(self, ctx):
+        lib = getattr(self.src, "libraries", None)
+        return __import__(lib).run(self, ctx) if lib else self.run_sets(ctx)
+
+    def run_sets(self, ctx):
         src, ws, out = self.src, S.ws_of(ctx), ctx.project / S.STATE_DIR / "symbols"
         total = src.total(ws)
         out.mkdir(parents=True, exist_ok=True)

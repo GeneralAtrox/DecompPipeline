@@ -21,6 +21,9 @@ import shlex
 import struct
 import sys
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "tools"))
+from disc_sheet import console_safe, read_sheet_text  # noqa: E402
+
 HD_LBA = 45000
 RAW, DATA, HEAD = 2352, 2048, 16
 SYNC = b"\x00" + b"\xff" * 10 + b"\x00"
@@ -41,7 +44,7 @@ def tracks(image):
     image = pathlib.Path(image)
     out = []
     if image.suffix.lower() == ".gdi":  # number lba type sector_size file offset
-        lines = image.read_text(encoding="utf-8").splitlines()[1:]
+        lines = read_sheet_text(image).splitlines()[1:]
         for ln in lines:
             f = shlex.split(ln, posix=False)
             if len(f) >= 5 and f[2] == "4" and int(f[1]) >= HD_LBA:
@@ -53,7 +56,7 @@ def tracks(image):
                 out.append((int(f[0]), int(f[1]), p if p.is_absolute() else image.parent / p, off, size))
     else:  # Redump cue: one FILE per track; the HD area's first file starts at LBA 45000, later files follow
         cur, entries = None, []
-        for ln in image.read_text(encoding="utf-8").splitlines():
+        for ln in read_sheet_text(image).splitlines():
             m = re.match(r'\s*FILE\s+"(.+)"\s+BINARY', ln)
             if m:
                 cur = image.parent / m.group(1)
@@ -72,6 +75,14 @@ def tracks(image):
     if not out:
         raise SystemExit("no high-density data track found")
     return out
+
+
+def wince(ip):
+    """True for a Windows CE game: IP.BIN boots 0WINCEOS.BIN (the Windows CE system) and the peripherals field's last digit has bit 0
+    set (seen on Armada, Next Tetris, Rune Jade, Spirit of Speed, Taxi 2, Urban Chaos and Tomb Raider IV; 0 on every Katana disc
+    here). The game's own code is then a Windows CE program (.EXE) on the disc, not the boot file."""
+    per = ip.get("peripherals", "")
+    return ip.get("boot_file", "").upper() == "0WINCEOS.BIN" or (len(per) == 7 and int(per[-1], 16) & 1 == 1)
 
 
 class Disc:
@@ -236,7 +247,7 @@ def scan(disc, out=None):
     print(f"{len(rows)} files scanned (larger than {SCAN_MAX >> 20} MB skipped); {len(code)} look like SH-4 code:")
     assert all(r[5] is not None for r in code), "gdrom scan: a printed row has no version list"
     for path, size, score, p1, p0, vers in sorted(code, key=lambda r: -r[2]):
-        form = "P0 (0x0c...): seed_functions" if p0 > 4 * max(p1, 1) else "P1 (0x8c...)" if p1 > 4 * max(p0, 1) else "?"
+        form = "P0 (0x0c...)" if p0 > 4 * max(p1, 1) else "P1 (0x8c...)" if p1 > 4 * max(p0, 1) else "?"
         print(f"  {'BOOT ' if path == boot else '     '}{path:28} {size:9}  {score:5.2f}/KB  linked {form}"
               f"  (pointers P1 {p1}, P0 {p0})")
         for v in vers[:40]:
@@ -247,6 +258,7 @@ def scan(disc, out=None):
 
 
 def main(argv):
+    console_safe()
     if len(argv) < 2 or argv[0] not in ("info", "list", "extract", "scan"):
         raise SystemExit(__doc__)
     disc = Disc(argv[1])

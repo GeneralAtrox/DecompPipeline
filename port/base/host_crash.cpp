@@ -46,7 +46,13 @@ static LONG WINAPI on_crash(EXCEPTION_POINTERS *ep)
                       r->ExceptionAddress);
         game_log_end(how, 3, 1);
     }
-    if (g_interactive) {
+    // An interactive run keeps its window: the stopped screen (host_stopped.cpp), a fresh process, says it crashed. The
+    // message box is left only for when that screen cannot start.
+    char tech[MAX_PATH + 160], dump[MAX_PATH * 2] = "";
+    if (dumped && !WideCharToMultiByte(CP_ACP, 0, g_dump, -1, dump, sizeof dump, nullptr, nullptr)) dump[0] = 0;
+    std::snprintf(tech, sizeof tech, "exception %08lx at %p, %s%s", r->ExceptionCode, r->ExceptionAddress,
+                  dumped ? "crash dump " : "no crash dump could be written", dump);
+    if (g_interactive && !stopped_show("crash", tech, static_cast<int>(r->ExceptionCode))) {
         wchar_t text[MAX_PATH + 128];
         swprintf_s(text, sizeof text / sizeof text[0], L"The port stopped on exception %08lx.\n\n%ls%ls",
                    r->ExceptionCode, dumped ? L"A crash dump was written to:\n" : L"No crash dump could be written.",
@@ -59,6 +65,7 @@ static LONG WINAPI on_crash(EXCEPTION_POINTERS *ep)
 void crash_install(bool interactive)
 {
     g_interactive = interactive;
+    stopped_install(interactive);
     SetUnhandledExceptionFilter(on_crash);
 }
 

@@ -9,7 +9,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
 #include <windows.h>
+#endif
+#include "tc_plat.h"
 #include "tc_rt_internal.h"
 
 /* Generated per function: unpacks argument registers and calls fn_<addr>. */
@@ -39,12 +42,13 @@ static int strict_key(const char *line)
  * run and machine, with the strict flags on or off, not what the last vector or the runner's own code left there:
  * with the flags on, that happened to be the expected 0 and two mutants passed by luck. */
 #define TC_PAINT 0xa5a5a5a5a5a5a5a5ull
-static __declspec(noinline) void paint_stack(void)
+static TC_NOINLINE void paint_stack(void)
 {
     volatile unsigned long long pad[1 << 13];
     for (int i = 0; i < (1 << 13); i++) pad[i] = TC_PAINT;
 }
 
+#ifdef _WIN32
 static int run_one(const u32 *r, const f32 *fr, u32 *r0, f32 *fr0)
 {
     if (setjmp(tcrt_halt_jmp)) return 0; /* tc_halt: the original's endless loop (TcExit), reported as HALT */
@@ -55,6 +59,31 @@ static int run_one(const u32 *r, const f32 *fr, u32 *r0, f32 *fr0)
     }
     return 0;
 }
+#else
+struct thunk_args {
+    const u32 *r;
+    const f32 *fr;
+    u32 *r0;
+    f32 *fr0;
+};
+
+static void call_thunk(void *p)
+{
+    struct thunk_args *a = (struct thunk_args *)p;
+    tc_thunk(a->r, a->fr, a->r0, a->fr0);
+}
+
+/* As above, the fault caught by signal handlers (tc_plat.h tcrt_plat_call) with the same exception codes. */
+static int run_one(const u32 *r, const f32 *fr, u32 *r0, f32 *fr0)
+{
+    struct thunk_args a = {r, fr, r0, fr0};
+    if (setjmp(tcrt_halt_jmp)) { /* tc_halt: the original's endless loop (TcExit), reported as HALT */
+        tcrt_plat_left();
+        return 0;
+    }
+    return tcrt_plat_call(call_thunk, &a);
+}
+#endif
 
 static FILE *open_file(const char *path, const char *mode)
 {
@@ -64,6 +93,10 @@ static FILE *open_file(const char *path, const char *mode)
 
 int main(int argc, char **argv)
 {
+#ifndef _WIN32
+    tcrt_argc = argc; /* xemu's __argc/__argv (tc_plat.h) */
+    tcrt_argv = argv;
+#endif
     if (argc != 7 && argc != 9) {
         fprintf(stderr, "usage: runner image code_ranges fsca vectors set out [image2 out2]\n");
         return 2;
@@ -101,6 +134,8 @@ again:;
             tcrt_set_fpscr((u32)strtoul(line + 1, NULL, 16));
         } else if (line[0] == 't') { /* T compared at exit, before the first vector (TcTflag) */
             tcrt_set_t_export();
+        } else if (line[0] == 'w') { /* a Windows CE program's process window folds onto RAM (TcBase.CE_WINDOW) */
+            tcrt_ce_window = 1;
         } else if (line[0] == 'y') { /* area-5 reads return 0, before the first vector (TcHw "read area5") */
             tcrt_set_area5();
         } else if (line[0] == 'v') { /* video memory window reads serve their fixed content (TcHw "read vram") */
@@ -109,8 +144,9 @@ again:;
             tcrt_set_ro_mask((u32)strtoul(line + 1, NULL, 10));
         } else if (line[0] == 'K') { /* a callee changing r8..r14 or r4..r7, before the first vector (TcLive) */
             char *p = line + 1;
-            u32 t = (u32)strtoul(p, &p, 16), reg = (u32)strtoul(p, &p, 10), n = (u32)strtoul(p, &p, 10), d[4] = {0};
-            for (u32 i = 0; i < n && i < 4; i++) d[i] = (u32)strtoul(p, &p, 16);
+            u32 t = (u32)strtoul(p, &p, 16), reg = (u32)strtoul(p, &p, 10), n = (u32)strtoul(p, &p, 10);
+            static u32 d[TCRT_LIVE_SET]; /* static: main's frame stays the size it was */
+            for (u32 i = 0; i < TCRT_LIVE_SET; i++) d[i] = i < n ? (u32)strtoul(p, &p, 16) : 0;
             tcrt_add_live(t, reg, n, d);
         } else if (line[0] == 'S') { /* a state pointer into the store-queue window, before the first vector (TcSq) */
             tcrt_set_sq_window();
@@ -123,6 +159,10 @@ again:;
             tcrt_add_hw(reg, (u32)strtoul(p, &p, 16));
         } else if (line[0] == 'Z') { /* GBR is state, before the first vector (TcHw): reported at exit as GB */
             tcrt_set_gbr_state();
+        } else if (line[0] == 'h') { /* the register blocks are storage (TcHw.derive, tc_p4.c) */
+            tcrt_set_hw_store();
+        } else if (line[0] == 'B') { /* VBR is state (TcHw): reported at exit as VB */
+            tcrt_set_vbr_state();
         } else if (line[0] == 'f') { /* a run flag, before the first vector (TcCalls): "f word callee n", or the
                                       * settable form "f offset callee n reg bits" (tc_flag.h; its word at each E) */
             char *p = line + 1;
@@ -138,7 +178,11 @@ again:;
             tcrt_strict_line(line);
         } else if (line[0] == 'V') {
             char set[16] = {0};
+#ifdef _WIN32
             sscanf_s(line + 2, "%d %15s", &id, set, (unsigned)sizeof set);
+#else
+            sscanf(line + 2, "%d %15s", &id, set);
+#endif
             active = strcmp(want, "all") == 0 || strcmp(want, set) == 0;
             if (active) {
                 tcrt_reset();
@@ -179,6 +223,8 @@ again:;
             u32 dr[16];
             for (int i = 0; i < 16; i++) dr[i] = (u32)strtoul(p, &p, 16);
             tcrt_set_draws(dr);
+        } else if (line[0] == 'c') { /* after V's reset: the run ends after this many calls (TcCap, tc_cap.h) */
+            tcrt_set_cap((u32)strtoul(line + 1, NULL, 10));
         } else if (line[0] == 'b') { /* after V's reset: GBR at entry (a range gbr hint, TcLate.regs) */
             sh4_ldc_gbr((u32)strtoul(line + 1, NULL, 16));
         } else if (line[0] == 'I') { /* after V's reset: the entry SR mask (TcSr) */
@@ -224,6 +270,7 @@ again:;
             tcrt_report(out, r0, frbits);
             tcrt_report_sr(out);
             tcrt_report_gbr(out);
+            tcrt_report_vbr(out);
             tcrt_report_fpscr(out);
             if (has_fh) tcrt_report_fh(out);
             if (has_gs) tcrt_report_gs(out);

@@ -5,7 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include "present.h"
-#include "d3d_device.h"
 #include "console.h"
 #include "host.h"
 #include "show_count.h"
@@ -105,6 +104,7 @@ static void log_drawing_on(ID3D11Device *dev)
 
 static int create_device(IDXGIFactory2 *factory)
 {
+    static const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
     IDXGIFactory6 *f6 = NULL;
     IDXGIAdapter1 *adapter = NULL;
     D3D_FEATURE_LEVEL got;
@@ -113,8 +113,9 @@ static int create_device(IDXGIFactory2 *factory)
         adapter = high_performance_adapter(f6);
         IDXGIFactory6_Release(f6);
     }
-    hr = port_open_d3d11((IDXGIAdapter *)adapter, g_gfx.warp ? PORT_D3D_WARP : PORT_D3D_HARDWARE,
-                         &g_gfx.dev, &got, &g_gfx.ctx);
+    hr = D3D11CreateDevice((IDXGIAdapter *)adapter,
+                           g_gfx.warp ? D3D_DRIVER_TYPE_WARP : adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE,
+                           NULL, 0, levels, 2, D3D11_SDK_VERSION, &g_gfx.dev, &got, &g_gfx.ctx);
     if (adapter) {
         DXGI_ADAPTER_DESC1 d;
         if (SUCCEEDED(IDXGIAdapter1_GetDesc1(adapter, &d)))

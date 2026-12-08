@@ -56,6 +56,9 @@ SEXT_LIT = re.compile(rf"\(u32\)\(s32\)\((s8|s16)\)({LIT})(?![\w.(\[])")
 TRUNC_LIT = re.compile(rf"\((u8|u16)\)({LIT})(?![\w.(\[])")
 
 
+SNARROW_LIT = re.compile(rf"\(s32\)\((s8|s16)\)({LIT})(?![\w.(\[])")
+
+
 def sext(v, bits):
     v &= (1 << bits) - 1
     return (v - (1 << bits) if v >> (bits - 1) else v) & 0xFFFFFFFF
@@ -69,6 +72,10 @@ def tidy(text):
     # a cast of a literal is the literal it gives (MSVC /W4 rejects a cast that truncates a constant: C4310)
     text = SEXT_LIT.sub(lambda m: lit(sext(litval(m.group(2)), 8 if m.group(1) == "s8" else 16)), text)
     text = TRUNC_LIT.sub(lambda m: f"({m.group(1)})" + lit(litval(m.group(2)) & (0xFF if m.group(1) == "u8" else 0xFFFF)), text)
+    # the same as a signed operand (muls.w by a register holding -1: `(s32)(s16)0xffffffffu` is `(s32)0xffffffffu`)
+    # (only a literal the narrow type cannot hold: the others compile and stay as they were)
+    text = SNARROW_LIT.sub(lambda m: m.group(0) if litval(m.group(2)) < (0x80 if m.group(1) == "s8" else 0x8000) else
+                           "(s32)" + lit(sext(litval(m.group(2)), 8 if m.group(1) == "s8" else 16)), text)
     return LITFIRST.sub(lambda m: f"{m.group(1)}{m.group(3)} + {m.group(2)}", text)
 
 

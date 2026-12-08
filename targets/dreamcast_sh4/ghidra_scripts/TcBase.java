@@ -62,9 +62,13 @@ public abstract class TcBase extends GhidraScript {
     // what random input pointers look like, and must keep faulting as before (harnesses of other games unchanged).
     // With sqWindow (TcFold, a TcSq function's runs), the store-queue window folds too: onto RAM, as in the port.
     static boolean sqWindow;
+    // A Windows CE program linked at its image base (project.json ce_user_window, core/ghidra_env: DP_CE_USER_WINDOW;
+    // targets/dreamcast_sh4/tools/wince_pe.py): the process window 0x00010000..0x00ffffff is main RAM (| 0x8c000000).
+    static final boolean CE_WINDOW = "1".equals(System.getenv("DP_CE_USER_WINDOW"));
 
     static long fold(long v) {
         v &= 0xffffffffL;
+        if (CE_WINDOW && v >= 0x10000L && v < 0x01000000L) return v | 0x8c000000L;
         if (sqWindow && TcSq.in(v)) return TcSq.ram(v);
         return (v >= 0x0c000000L && v < 0x0d000000L) ? (v | 0x80000000L) : v;
     }

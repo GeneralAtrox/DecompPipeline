@@ -83,7 +83,7 @@ GAME_KEYS = {
                       "the window `0xe0000000..0xe3ffffff` is kept by the queue only (`runtime/tx/tx_rt.c`, "
                       "`PORT_SQ_QUEUE_ONLY`) and does not also land in the RAM it mirrors. Needed when a drawer "
                       "stores into one block and sends the queue to another (Power Stone 2's shadow volumes: the "
-                      "stores overwrote the blocks already sent)"),
+                      "stores overwrote the blocks already sent; on by itself with `sdk/kamui_ta.c`)"),
     "sq_fast": ("Optional boolean (default false): the store-queue helpers of the translated C (`SqQueues`) run a "
                 "block at a time in the play build (`tools/tx_sqfast.py`, also `build.py --sq-fast`); the judged "
                 "files stay as they are and the helpers' meaning does not change. A game "
@@ -132,8 +132,11 @@ GAME_KEYS = {
                          "it drives the port with what it read (up to 8 with the sample PCs)"),
     "lockstep_scene_pcs": ("Optional: the guest addresses where a scene begins (Kamui's `kmBeginScene`), so "
                            "lockstep frames count as the port's do (up to 8 with the other PCs)"),
-    "translator_c": ('Optional: `{"dir": the judged translator C folder, "mode": "mix" or "only"}` '
-                     "(`tools/tx_port.py`); absent, the port compiles readable C and logging stubs only"),
+    "translator_c": ('Optional: `{"dir": the judged translator C folder, "mode": "mix" or "only", "unproven": true or '
+                     'false}` (`tools/tx_port.py`); absent, the port compiles readable C and logging stubs only. '
+                     '`"unproven": true` also compiles the functions the judge could not test (FAIL with no test that '
+                     'disagreed, or no judge row because the oracle made no test inputs, `tools/tx_unproven.py`), each logging `UNPROVEN ADDR` at its first call; AutoOnboard '
+                     "sets it for the Dreamcast games it sets up. Default false: PASS only"),
     "tx_first": ("Optional: guest addresses of functions whose readable C yields to their judged translator C (mix "
                  "mode)"),
     "spin_words": ("Optional, needs `translator_c`: up to 4 guest addresses of 32-bit words the game busy-waits on "

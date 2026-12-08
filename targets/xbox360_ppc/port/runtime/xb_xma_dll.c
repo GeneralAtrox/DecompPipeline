@@ -27,10 +27,10 @@ static int load(void)
     uint32_t (*version)(void);
     if (tried) return s_open != NULL;
     tried = 1;
-    n = GetModuleFileNameA(NULL, path, MAX_PATH);
+    n = port_module_file_name(NULL, path, MAX_PATH);
     while (n && path[n - 1] != '\\' && path[n - 1] != '/') n--;
     lstrcpyA(path + n, "xma_decoder.dll");
-    lib = LoadLibraryExA(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+    lib = (HMODULE)port_load_library_ex(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!lib) {
         port_log("sound: xma_decoder.dll is not beside the exe, so XMA sounds are silent\n");
         return 0;

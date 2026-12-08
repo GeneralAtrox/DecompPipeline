@@ -198,6 +198,19 @@ def by_cost(todo, cost):
     return got
 
 
+
+def slow_last(todo, last, log=print):
+    """todo with the functions in last (prepare_list --kill-s-slow's slow class) moved after the rest, each part in its
+    order. "longest" ranked them first: their predicted cost weighs a loop up to 9x, so Tech Romancer's streamed pass on
+    laptop2 (2026-12-02, "order: 7028 of 7028 by predicted cost, longest first") spent most slot time on 300 s loop
+    prepares, while wave_game meant them last in the pass (its barrier path, the Main laptop's, does put them last)."""
+    if not last:
+        return todo
+    got = [a for a in todo if a not in last] + [a for a in todo if a in last]
+    check(todo, got)
+    log(f"order: the slow class, {sum(1 for a in todo if a in last)} function(s), after the rest")
+    return got
+
 class Ready:
     """The functions free to start. by_rank false: first in first out (today's deque); true: by their place in todo
     (by_cost's order), so a caller freed late still starts by its cost. wait: {addr: callees it waits on} (copied)."""

@@ -190,4 +190,13 @@ final class TcProto {
         Field f = o == null ? null : field(o.getClass(), n);
         return f == null ? null : f.get(o);
     }
+
+    /** At the server's quit: dispose the decompiler TcDi kept open (DP_SERVE_DECOMP=1; a system property, as the
+     * scripts' statics are reset per request). Returns "" or a note for the quit line. */
+    static String dropDecompiler() {
+        Object o = System.getProperties().remove("dp.tc.decompiler");
+        if (!(o instanceof ghidra.app.decompiler.DecompInterface di)) return "";
+        di.dispose();
+        return ", decompiler kept open";
+    }
 }

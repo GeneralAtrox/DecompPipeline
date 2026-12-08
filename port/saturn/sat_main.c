@@ -44,9 +44,6 @@
 #include "sat_cd.h"
 #include "sat_disc.h"
 #include "sat_part.h"
-#ifdef PORT_SATURN_FRONTEND
-#include "startup.h"
-#endif
 #include "sat_game.h"
 #include "sat_scsp.h"
 #include "sat_m68k.h"
@@ -109,6 +106,7 @@ void port_exit(const char *why, int code)
     sat_stub_report();
     sat_fallback_report();
     port_log_flush();
+    host_stopped(why, code, !strcmp(why, "the entry function returned") ? HOST_STOPPED_ENTRY : HOST_STOPPED_AUTO);
     ExitProcess((UINT)code);
 }
 
@@ -299,9 +297,6 @@ int port_main(int argc, char **argv)
 #endif
     for (int i = 1, used; i < argc; i += used) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
-#ifdef PORT_SATURN_FRONTEND
-        if ((used = sat_frontend_option(a, v)) != 0) continue;
-#endif
         if ((used = input_live_option(a, v)) != 0) continue; /* offered first: it owns --fast-until */
         if (!strcmp(a, "--shot") && i + 2 < argc) { /* VB FILE */
             run.shot_vb = (u32)atoi(argv[i + 1]);
@@ -325,13 +320,6 @@ int port_main(int argc, char **argv)
     }
     port_log_open(run.log);
     game_log_start();
-#ifdef PORT_SATURN_FRONTEND
-    if (sat_menu_enabled && !run.headless && !run.fast && !run.det && !host_fixed_clock() && !g_watch_s &&
-        input_live() && !input_scripted() && !session_replaying()) {
-        code=sat_frontend_audio_disc(g_cue,!g_audio_off);
-        if (code>=0) return code;
-    }
-#endif
     if ((code = load_image(&buf, &n, what, sizeof what)) != 0) return code;
     sat_net_start(buf, n); /* online play: a joiner takes the host's settings and save here */
     host_phangrade_start();
@@ -356,11 +344,6 @@ int port_main(int argc, char **argv)
     sat_part_start();
     {
         int play_run = !run.headless && !run.fast && !host_fixed_clock() && !run.det;
-#ifdef PORT_SATURN_FRONTEND
-        if (play_run && !g_watch_s && input_live() && !input_scripted() && !session_replaying() && !sat_net_on()) {
-            sat_intro_sound = !g_audio_off;
-        } else sat_menu_enabled=sat_intro_enabled=0;
-#endif
         port_options_start(play_run); /* the options' values, their notes where the game kept its own (game_options.c) */
         sat_game_start(play_run);     /* the game's hooks (sat_hooks.h) */
     }

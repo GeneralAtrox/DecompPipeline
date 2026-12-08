@@ -49,7 +49,7 @@ class Scan:
                 if len(t) >= 3 and not t[0].startswith("#"):
                     out.setdefault(int(t[0], 16), []).append((int(t[1], 16), int(t[2], 16)))
         for a, f in self.funcs.items():
-            if f.get("kind") == "function":
+            if f.get("kind") in ("function", "funclet"):
                 out.setdefault(a, [(a, a + f["size"])])
         return out
 
@@ -132,7 +132,7 @@ class Scan:
         out = {}
         for entry in sorted(self.bodies):
             f = self.funcs.get(entry)
-            if f is None or f.get("kind") != "function" or f.get("refuse"):
+            if f is None or f.get("kind") not in ("function", "funclet") or f.get("refuse"):
                 continue
             bad, ok = self.walk(entry)
             if not ok and bad:

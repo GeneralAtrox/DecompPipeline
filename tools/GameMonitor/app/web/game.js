@@ -1,43 +1,91 @@
 "use strict";
-// Game Monitor, slice 1: the game page. Eight steps, read only; start buttons are shown but cannot be pressed yet.
-// Nearest existing: mockup/steps.js (the real page has no run state to draw, so it is much smaller).
+// Game Monitor: the game page. One card says what to do now; the route is a strip; everything else is in three closed sections.
+// Nearest existing: the previous version of this file (a step list, a card per step and several always-open boxes).
+
+const BESPOKE = [2, 5, 6, 7];  // steps with a guided card of their own (boot, playtest, 60 fps, release): run.js, playtest.js, release.js
+const addMore = h => { if (S.more) S.more.push(h); return ""; };  // a guide's secondary parts, drawn under More options
+const dt = (k, title, html) => html ? `<details class="gd" data-k="${k}"${S.open[k] ? " open" : ""}><summary>${title}</summary>${html}</details>` : "";
+document.addEventListener("toggle", e => { const k = e.target.dataset && e.target.dataset.k; if (k) S.open[k] = e.target.open; }, true);
 
 function gamePage() {
   const g = game(S.id);
   if (!g) return `<h1>Overview</h1><div class="note">That game is not listed.</div>`;
-  const i = S.sel, st = STEPS[i], c = consoleOf(g.console);
-  const steps = STEPS.map((s, k) => `<button class="${k === i ? "on" : ""}"${at("step", {i: k})}>${k + 1}. ${esc(s.n)}<small>${k === 4 ? openFor(q => q.gid === g.id) + " open" : stText(g.id, k)}</small></button>`).join("");
-  return `<div class="row" style="justify-content:space-between"><div><h1>${esc(g.name)}</h1>
-    <div class="mu">${c ? `<button class="lk"${at("opencon", {id: c.name})}>${esc(g.console)}</button>` : esc(g.console)}</div></div>
-    <button class="b sm"${at("xadd", {gid: g.id, step: i === 4 ? "" : i})}>Add a task</button></div>
-  <div class="next">${nextLine(g)}</div>
-  ${autoBox(g)}
-  ${(con => `<div class="pipe${con ? " con" : ""}"><div class="steps">${steps}</div><div class="card">${stepBody(g, i, st)}</div>${con}</div>`)(conBox(g, i))}
-  <div class="card"><h2>Recorded in the game's progress file</h2>${progressBox(g)}</div>
-  ${det(gameDet(g))}`;
+  const n = nextStep(g.id);
+  if (S.follow) S.sel = n ? n.i : 7;
+  const i = S.sel, c = consoleOf(g.console), r = RUNSTEPS.includes(i) ? S.run[rkey(g.id, i)] : null;
+  S.more = [];  // what a step's guide puts under More options
+  S.collect = [];  // every "Details (for agents)" made below is gathered into the For agents section
+  try {
+    const card = nowCard(g, i, n), auto = autoBox(g), top = i === 1 && r ? rawcTop(g, r) : i === 3 && r ? nativTop(g, r) : "";
+    const more = auto + top + S.more.join("") + (i === 2 ? automapBox(g) : "") + (i === 4 ? "" : `<h3>Where this step stands</h3>${stateBox(g, i)}`);
+    const logs = (k => k ? `<div class="logw">${k}</div>` : "")(conBox(g, i)) + timesBox(g);
+    const found = S.collect.join(""), strip = routeStrip(g, i, n);
+    S.collect = null; S.more = null;
+    return `<div class="row" style="justify-content:space-between"><div><h1>${esc(g.name)}</h1>
+      <div class="mu">${c ? `<button class="lk"${at("opencon", {id: c.name})}>${esc(g.console)}</button>` : esc(g.console)}</div></div>
+      <button class="b sm"${at("xadd", {gid: g.id, step: i === 4 ? "" : i})}>Add a task</button></div>
+    ${autoLive(g)}${card}${strip}
+    ${dt("more", "More options", more)}${dt("logs", "Log and times", logs)}
+    ${dt("agents", "For agents", found + `<h3>Where the game lives</h3>${gameDet(g)}<h3>Recorded in the game's progress file</h3>${progressBox(g)}`)}`;
+  } finally { S.collect = null; S.more = null; }
 }
 
-function stepBody(g, i, st) {
+// The one card: what to do now for the step being looked at.
+function nowCard(g, i, n) {
+  const st = STEPS[i], r = RUNSTEPS.includes(i) ? S.run[rkey(g.id, i)] : null;
+  const prev = r && (r.times || []).filter(t => t.step === i && t.state === "finished").sort((a, b) => b.started - a.started)[0];
+  const label = !n ? "Every step is recorded as done" : n.i === i ? "What to do now" : "You are looking at another step";
+  S.see = null;  // a guided step sets what he will see for the stage he is at
+  const body = nowBody(g, i), see = S.see || st.see;
+  return `<div class="card now">${doneBanner(g, i)}<div class="mu">${label}</div><h2>Step ${i + 1} of 8: ${esc(st.n)}</h2><div class="gloss">${esc(st.does)}</div>
+   ${prev ? `<div class="mu">Last time it took about ${dur(prev.secs)} on ${esc(prev.machine)}.</div>` : ""}
+   ${body}
+   ${see.length ? `<h3>When it finishes you will see</h3><ul class="cl">${see.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}</div>`;
+}
+
+function nowBody(g, i) {
   if (i === 4) {
     const its = S.queue.filter(q => q.gid === g.id && openQ(q));
-    return `<h2>${st.n}</h2><div class="gloss">${st.does}</div>${its.length ? `<ul class="cl">${its.slice(0, 8).map(q => `<li>${esc(q.text.slice(0, 90))}</li>`).join("")}</ul>
-      <button class="lk"${at("qgame", {id: g.id})}>Open the fix queue for this game${its.length > 8 ? " (" + its.length + ")" : ""}</button>` : "<div>Nothing on the fix queue for this game.</div>"}`;
+    return its.length ? `<ul class="cl">${its.slice(0, 8).map(q => `<li>${esc(q.text.slice(0, 90))}</li>`).join("")}</ul>
+      <button class="lk"${at("qgame", {id: g.id})}>Open the fix queue for this game${its.length > 8 ? " (" + its.length + ")" : ""}</button>` : "<div>Nothing on the fix queue for this game.</div>";
   }
-  return `<h2>${i + 1}. ${esc(st.n)}</h2>${contBtn(g, i)}<div class="gloss">${esc(st.does)}</div>
-  ${stateBox(g, i)}
-  ${st.see.length ? `<h3>What you should see</h3><ul class="cl">${st.see.map(s => `<li>${esc(s)}</li>`).join("")}</ul>` : ""}
-  ${RUNSTEPS.includes(i) ? `<div style="margin-top:8px">${runBody(g, i)}</div>` : `<div class="row" style="margin-top:8px"><button class="b pri" disabled>${esc(st.lab)}</button><span class="mu">Not built yet</span></div>`}
-  ${i === 2 ? automapBox(g) : ""}
-`;
+  if (!RUNSTEPS.includes(i)) return `<div class="row"><button class="b pri" disabled>${esc(STEPS[i].lab)}</button><span class="mu">Not built yet</span></div>`;
+  ensureRun(g.id, i);
+  const r = S.run[rkey(g.id, i)];
+  if (!r) return `<div class="mu">Reading this game's files…</div>`;
+  const [mv, only] = moveBox(g, r, i);  // moving the working files (move.js): while it runs, that is all the card shows
+  if (only) return mv;
+  if (BESPOKE.includes(i)) return mv + contBtn(g, i) + (r.active ? runStrip(g, r.active, i) : [null, null, bootGuide, null, null, playGuide, timeGuide, relGuide][i](g, r));
+  return mv + (i === 1 ? estLine(r) : "") + stepBody(g, i, r);
 }
 
-const stText = (gid, i) => { const s = stOf(gid, i); return s ? SLAB[s.state] + (s.by === "files" ? " *" : "") : NOREC; };
-function nextLine(g) {
-  const n = nextStep(g.id);
-  if (!n) return "<b>Next:</b> every step is recorded as done.";
-  const s = n.st, nm = (n.i + 1) + ". " + esc(STEPS[n.i].n);
-  return `<b>Next:</b> ${nm}: ${s ? SLAB[s.state] + (s.by === "you" ? "" : " (" + FROMFILES + ")") + (s.say ? ". " + esc(s.say) : "") : NOREC + ". Nothing records this step for the game, so say below where it stands."}`;
+// Step 2 only: how long the whole pass takes (the onboarding's own estimate) and how long one press runs.
+function estLine(r) {
+  const e = r.est;
+  if (!e || (r.chain && r.chain.on)) return "";
+  const hrs = e.hi >= 1.5, f = x => hrs ? Math.round(x) : Math.max(1, Math.round(x * 60)), u = x => hrs ? (f(x) === 1 ? "hour" : "hours") : (f(x) === 1 ? "minute" : "minutes");
+  const ps = r.picks || [], cur = ps.find(p => p.m === S.rn.m && p.ok) || ps.find(p => p.ok), secs = cur && (r.limits || {})[cur.m], mins = secs ? Math.round(secs / 60) : e.press_min;  // the limit the start path really gives the run
+  return `<div style="margin:6px 0">About ${f(e.hours)} ${u(e.hours)} in all${e.machine ? " on " + esc(e.machine) : ""} (estimate: ${f(e.lo)} to ${f(e.hi)}). ${r.mode === "hand" ? "A press runs for up to about " + mins + " minutes." : "Press once: it carries on by itself until it is finished, and Stop ends it."}</div>`;
 }
+
+function stepBody(g, i, r) {
+  if (i === 1 && r.chain && r.chain.on) return chainBox(g, r);  // Raw C carries on by itself: one card, Stop is the only button
+  if (r.active) return runStrip(g, r.active, i);
+  const box = quiet => r.ok ? startBox(g, r, i, quiet) : offBox(g, r, i), last = r.last ? lastResult(g, r.last, i) : "";
+  if (isDone(g, i)) return contBtn(g, i) + box() + last;
+  if (r.last && lastFailed(r.last, i)) return last + (r.ok ? box(true) : `<div class="warn">${esc(r.why)}</div>`);
+  if ((stOf(g.id, i) || {}).state === "failed") return `<div class="fail">This step is recorded as having gone wrong.</div>${failBox(g, "It is recorded as having gone wrong.", i)}${box(true)}`;
+  return box() + last;
+}
+
+// The route: eight small steps in a row, each marked done / now / later / went wrong. A click looks at that step.
+function routeStrip(g, i, n) {
+  const mark = k => { if (k === 4) return ["q", openFor(q => q.gid === g.id) + " open"]; const s = stOf(g.id, k);
+    const lv = liveOf(g.id, k); if (lv) return ["now", lv];  // a run is going: that, never the last result
+    return s && s.state === "done" ? ["done", "done"] : s && s.state === "failed" ? ["bad", "went wrong"] : n && n.i === k ? ["now", "now"] : ["later", "later"]; };
+  return `<div class="strip">${STEPS.map((s, k) => { const m = mark(k); return `<button class="sg ${m[0]}${k === i ? " on" : ""}"${at("step", {i: k})}><b>${k + 1}</b> ${esc(s.n)}<small>${m[1]}</small></button>`; }).join("")}</div>`;
+}
+
 // The state of one step, where it came from, and how he confirms or changes it. The evidence sits under Details.
 function stateBox(g, i) {
   const s = stOf(g.id, i), opt = v => `<option value="${v}"${s && s.state === v ? " selected" : ""}>${SLAB[v]}</option>`;

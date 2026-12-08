@@ -39,7 +39,8 @@ import time
 
 TOOL = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOL / "tools"))
-from bench_samples import fold, sampled, summary_text  # noqa: E402  (tools/ on the path first)
+from bench_samples import fold, runner_split, sampled, summary_text  # noqa: E402  (tools/ on the path first)
+import bench_widths  # noqa: E402  (warm-up, prepare error reasons)
 PY = sys.executable
 SWITCHES = (("ctx_cap", "DP_GHIDRA_CTX_CAP", "ghidra_ctx_cap"),  # bench.json key, environment, config key
             ("step_memo", "DP_ORACLE_STEP_MEMO", "oracle_step_memo"),
@@ -47,10 +48,10 @@ SWITCHES = (("ctx_cap", "DP_GHIDRA_CTX_CAP", "ghidra_ctx_cap"),  # bench.json ke
             ("small_memo", "DP_ORACLE_SMALL_MEMO", "oracle_small_memo"), ("proto_hold", "DP_SERVE_PROTO", "serve_hold_proto"),
             ("decode_memo", "DP_ORACLE_DECODE_MEMO", "oracle_decode_memo"))
 SKIP_TOP = {"ghidra", "harness", "packets", "runs", "build", "matched", "work", "sandbox", "import", "ghidra_slots", ".work",
-            "agent_notes", "reference", "port_starter"}
+            "agent_notes", "reference", "port_starter", "translated_port", "translated_sp"}  # outputs: a fresh copy
 SKIP_STATE = {"prepare_new", "prepare_timing.jsonl", "prepare_timing.jsonl.1", "prepare_refusals.json", "ledger.json",
               "translator_verdicts.json", "worker_busy", "ghidra_marks.tsv", "ghidra_marks.inflight", "ghidra_scripts",
-              "events.log"}
+              "events.log", "raw_pass.jsonl"}
 HARNESS_FILES = ("vectors.txt", "expected.txt", "oracle_summary.json", "meta.json")
 
 
@@ -99,10 +100,10 @@ def make_copy(ws, dst, slots, gdir):
     pj = json.loads((ws / "project.json").read_text(encoding="utf-8"))
     shutil.copytree(pathlib.Path(pj.get("ghidra_dir") or ws) / "ghidra", gdir / "ghidra",  # the master; slots: ghidra.py
                     ignore=shutil.ignore_patterns("*.lock", "*.lock~"))
+    bench_widths.own_projects(dst, gdir)  # the copy's Ghidra project owned by this user (copies only)
     pj["ghidra_dir"] = str(gdir)
     pj["binary"] = str((ws / pj["binary"]).resolve())  # read, never copied
-    pj["ghidra_broker"] = {**broker, "max_jvms": max(int(broker.get("max_jvms") or 0), slots),
-                           "slots": max(int(broker.get("slots") or 0), slots), "dir": str(dst.parent / "broker")}
+    pj["ghidra_broker"] = {**broker, "slots": max(int(broker.get("slots") or 0), slots), "dir": str(dst.parent / "broker")}
     (dst / "project.json").write_text(json.dumps(pj, indent=1), encoding="utf-8")
     return pj
 
@@ -170,34 +171,6 @@ def judge_child(argv):
         pathlib.Path(phases).write_text(json.dumps(rec), encoding="utf-8")
 
 
-def runner_split(cmd, work, reps=3):
-    """One judge's runner again, in parts: start (no arguments), a new copy's first start, init (no vectors: image, code
-    map, fsca table), resets (header and V lines: one RAM reset each), parse (all but E lines), function (the rest)."""
-    vec = pathlib.Path(cmd[4]).read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
-    first = next((i for i, ln in enumerate(vec) if ln.startswith("V")), len(vec))
-    files = {"empty": [], "resets": vec[:first] + [ln for ln in vec[first:] if ln.startswith("V")],
-             "parse": [ln for ln in vec if not ln.startswith("E")], "full": vec}
-    for k, lines in files.items():
-        (work / f"{k}.txt").write_text("".join(lines), encoding="utf-8", newline="")
-
-    def t(args, n=reps):
-        xs = []
-        for _ in range(n):
-            t0 = time.perf_counter()
-            subprocess.run(args, capture_output=True, timeout=300)
-            xs.append(time.perf_counter() - t0)
-        return statistics.median(xs)
-    fresh = work / "fresh_runner.exe"
-    shutil.copyfile(cmd[0], fresh)
-    out = {"new_exe_start": round(t([str(fresh)], 1), 4), "start": t([cmd[0]])}
-    for k in files:
-        out[k] = t([cmd[0], *cmd[1:4], str(work / f"{k}.txt"), cmd[5], str(work / "out.txt")])
-    s = {"new_exe_start": out["new_exe_start"], "start": out["start"], "init": out["empty"] - out["start"],
-         "resets": out["resets"] - out["empty"], "parse": out["parse"] - out["resets"],
-         "function": out["full"] - out["parse"], "whole": out["full"], "vectors": sum(ln.startswith("V") for ln in vec)}
-    return {k: round(v, 4) if isinstance(v, float) else v for k, v in s.items()}
-
-
 def srt(d):
     return {k: round(v, 2) for k, v in sorted(d.items(), key=lambda x: -x[1])}
 
@@ -243,7 +216,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--project", required=True)
     for k, v in (("sample", ""), ("slots", 5), ("jobs", 0), ("kill-s", 300), ("prepare-s", 1380), ("judge-s", 420),
-                 ("sample-ms", 10), ("runner-n", 12), ("bench-root", ""), ("set", "")):
+                 ("sample-ms", 10), ("runner-n", 12), ("bench-root", ""), ("set", ""), ("warm", 1)):
         ap.add_argument(f"--{k}", type=type(v), default=v)
     ap.add_argument("--keep-ws", action="store_true")
     a = ap.parse_args()
@@ -273,14 +246,17 @@ def main():
         sc = [x for x in E.scope(argparse.Namespace(tool=TOOL), copy) if x in cat]
         sample = sorted(x for v in E.draw(E.bands([cat[x] for x in sc])).values() for x in v)
     (lst := out / "sample.txt").write_text("".join(x + "\n" for x in sample), encoding="utf-8")
+    old = [x for x in sample if (copy / "harness" / x).exists() or (copy / "matched" / f"{x}.c").exists()]
+    assert not old, f"the copy is not fresh: {len(old)} sample functions already have a harness or matched C ({old[:5]})"
     a.jobs = a.jobs or max(1, __import__("machine_size").plan(ghidra=False)["jobs"])
     env = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}  # bytecode cached in the run folder
     env.update(TEMP=str(tmp), TMP=str(tmp), PYTHONPYCACHEPREFIX=str(out / "pycache"))
     if a.sample_ms > 0 and phase_map:
         env.update(TCSERVE_SAMPLE_MS=str(a.sample_ms), TCSERVE_SAMPLE_DIR=str(smp), TCSERVE_SAMPLE_INNER=phase_map["inner"])
+    log = out / "run.log"
+    warm = bench_widths.warm(copy, sample, env, log, a.kill_s, run_bounded) if a.warm else None
     (cpu := Cpu()).start()
     setup_s = time.monotonic() - t_start
-    log = out / "run.log"
     t0 = time.monotonic()
     rc_p = run_bounded(["-B", TOOL / "tools" / "prepare_list.py", "--project", copy, f"@{lst}", "--serve", "--slots",
                         a.slots, "--kill-s", a.kill_s, "--out", out / "prepare.tsv"], a.prepare_s, env, log)
@@ -360,10 +336,12 @@ def main():
            **{k: {"env": os.environ.get(v) == "1", "config": pj.get(c, json.loads((TOOL / "config.json").read_text(
                encoding="utf-8")).get(c))} for k, v, c in SWITCHES},  # TcCtxCap, TcMemo (core/ghidra_server.jvm_env)
            "per_min": round(len(sample) / ((pw + jw) / 60), 2) if pw + jw > 0 else None, "setup_s": round(setup_s, 1),
-           "exit": {"prepare": rc_p, "judge": rc_j},
+           "exit": {"prepare": rc_p, "judge": rc_j}, "warm": warm,
            "prepare": {"wall_s": round(pw, 1), "states": states, "cpu_pct": cpu.mean(t0, t1), "ram_peak_gb": cpu.mean(t0, t1, 2),
                        "busy_share": {str(k): round(v / pw, 3) for k, v in sorted(busy.items())} if pw else {},
                        "phases_sum": phases_sum, "open_split": open_split, "closes": closes,
+                       "errors": (errs := bench_widths.errors(out / "prepare.tsv")),
+                       "log_tail": bench_widths.log_tail(log) if errs or rc_p not in (0, 1) else [],
                        # function seconds without the warm gate's and the broker's waits (in "jvm"): each start
                        # counted at the fastest JVM launch of the run
                        "function_s_sum": round(phases_sum.get("total", 0) - sum(jvms) + len(jvms) * min(jvms or [0]), 1),

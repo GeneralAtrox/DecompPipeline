@@ -20,6 +20,7 @@
 #include "media/media.h"
 #include "prof.h"
 #include "session.h"
+#include "path_utf8.h"
 
 #define TICK_BYTES (AICA_VBLANK_MAX_FRAMES * 4u)
 #define QUEUE_MAX (8u * TICK_BYTES) /* ~133 ms queued: further ticks are dropped until the device catches up */
@@ -234,13 +235,13 @@ void audio_start(void)
     if (g_device < 0) g_device = !g_gfx.headless && (!host_fixed_clock() || host_fast_until());
     if (g_device) open_device();
     if (g_dump_path) {
-        g_dump = CreateFileA(g_dump_path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
+        g_dump = port_create_file(g_dump_path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
                              NULL);
         if (g_dump == INVALID_HANDLE_VALUE) port_log("audio: cannot write %s\n", g_dump_path);
         else dump_header();
     }
     if (g_keys_path) {
-        g_keys = CreateFileA(g_keys_path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
+        g_keys = port_create_file(g_keys_path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
                              NULL);
         if (g_keys != INVALID_HANDLE_VALUE) aica_key_log(key_log);
     }

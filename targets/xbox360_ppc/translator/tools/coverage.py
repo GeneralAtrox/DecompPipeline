@@ -38,7 +38,7 @@ def main():
     code_words = sum((hi - lo) // 4 for lo, hi in ranges)
     code_illegal = sum(1 for lo, hi in ranges for ad in range(lo, hi, 4) if decode(word(ad), ad).op == "illegal")
     cat = json.loads((ws / "catalog_inputs.json").read_text())
-    fns = [f for f in cat["functions"] if f["kind"] == "function"]
+    fns = [f for f in cat["functions"] if f["kind"] in ("function", "funclet")]   # a funclet is a body the translator takes, once, under its own address
     body_words = body_illegal = 0
     ill_fns = 0
     vins, vfns, vok, vwhy = collections.Counter(), collections.Counter(), collections.Counter(), {}

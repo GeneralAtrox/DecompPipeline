@@ -113,5 +113,5 @@ def stubs_c(readable, prefix, stubs, protos, native, bare):
         body += gen_port.stub_c(readable, x, protos[x]) + [""]
     for x, c in sorted(native.items()):
         body += native_c(readable, protos[x], c) + [""]
-    body += [f'u32 {prefix}__fn_{x}(void) {{ port_stub(0x{x}u, "fn_{x}"); return 0; }}' for x in bare]
+    body += [f'u32 {prefix}__fn_{x}(void) {{ return port_stub(0x{x}u, "fn_{x}"); }}' for x in bare]
     return "\n".join(body) + "\n"

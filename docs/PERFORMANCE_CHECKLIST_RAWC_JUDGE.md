@@ -11,12 +11,12 @@ A shortened record of a measured review of the Raw C judge (laptop2, 58 Tech Rom
 
 ## How it was measured
 
-- Machine: laptop2 (i9-13900H, 20 logical CPUs, DDR 3200 16+32 GB, NVMe Micron 2400 1 TB and Samsung 990 PRO 2 TB). Windows Defender is off there; a third-party antivirus is the active scanner (its exclusions could not be read).
+- Machine: laptop2 (i9-13900H, 20 logical CPUs, DDR 3200 16+32 GB, NVMe Micron 2400 1 TB and Samsung 990 PRO 2 TB). Windows Defender is off there; ESET Security is the active scanner (its exclusions could not be read).
 - Sample: 58 Tech Romancer functions, all 58 PASS in every run. Private clone at 40a834d2 and a private copy of the workspace (deleted at the end). The Tech Romancer project was only read.
 - Every run went through `tools/jobreg.py run` (six jobs, all exit 0).
 - Timing: wrappers patched in at run time around the judge's own functions, and a throwaway runner runtime with timers and switches read from the environment. Both live only in `.work\checklist-1129\judge-review-src` (git-ignored, 7 files, 124 KB).
 - "Identical" always means: verdict, `check.json` (minus the junk timing field and the root path), `work.c`, `actual.txt`, `actual_junk.txt` and the junk oracle's `zero.txt` and `junk.txt`, compared with the stock 1-job run, 58 of 58, in every variant and at every job count.
-- The machine was not idle: about 14% busy with nothing of mine running (someone else's another program and a `cmd`, constant through all runs, not touched).
+- The machine was not idle: about 14% busy with nothing of mine running (someone else's `runblack-windowed` and a `cmd`, constant through all runs, not touched).
 - Measurement artefact: the harness set `PYTHONDONTWRITEBYTECODE=1` in parts A and B, so the translator child recompiled its sources each time. Translate reads 224 ms there; with bytecode cached it is 119 ms.
 - Noise: the same setting run twice gave 221.4 and 233.2 functions/min (5%). Runs are 5 to 85 s long. Differences under about 5% at 8 jobs are not findings.
 
@@ -71,7 +71,7 @@ The total stays at 9 to 10 GB/s whatever N is, so time per run grows in step wit
 Ruled out, with numbers:
 - Process creation: the runner with no arguments, warm, 6 ms; `cmd /c exit` 8 ms.
 - Disk: every input is in the file cache; image read 2.0 ms, table 0.9 ms.
-- The scanner: The antivirus service used 0.2 CPU-s over 40 runs. A fresh copy of an exe costs 17 ms on first start (max 22) against 8 on the second. In the judge that cost lands in the keep-runner copy (41 to 43 ms at 1 job); with that copy switched off it moves to the first run (31 to 65 ms). So it is 35 to 45 ms per function wherever it lands, not seconds.
+- The scanner: ESET's service used 0.2 CPU-s over 40 runs. A fresh copy of an exe costs 17 ms on first start (max 22) against 8 on the second. In the judge that cost lands in the keep-runner copy (41 to 43 ms at 1 job); with that copy switched off it moves to the first run (31 to 65 ms). So it is 35 to 45 ms per function wherever it lands, not seconds.
 - The launch wrapper: 230 ms against 220 ms run directly, about 10 ms.
 
 One more effect at 8 jobs, smaller: the judge is one Python process, so its own per-function work stretches 5 to 10 times under the interpreter lock (compiler environment 15 to 155-298 ms, judge stamp 30 to 156-282, xemu key 11 to 68-156).
@@ -124,7 +124,7 @@ A runtime change makes every cache miss once (runtime objects, kept runners, jun
 
 ## F. Not verified
 
-- The antivirus exclusion list (not readable), so "is the build folder excluded" is answered only by effect: a fresh exe costs 35 to 45 ms once.
+- ESET's exclusion list (not readable), so "is the build folder excluded" is answered only by effect: a fresh exe costs 35 to 45 ms once.
 - Saturn and GameCube runtimes: same reset code by reading, no sample measured. Saturn's guest memory is far smaller than 16 MB, so its gain is smaller **(inferred)**. Xbox 360 already resets by list.
 - The byte-list form of stage 1 (the Xbox 360 pattern) on Dreamcast: the measured variant was the page list.
 - A kept translator child, a batched ledger save and a split into several processes inside the real tool: measured only as throwaway patches or stand-alone scripts.

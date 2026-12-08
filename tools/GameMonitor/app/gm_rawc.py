@@ -9,6 +9,7 @@ Nearest existing: gm_onboard.py (step 1, same shape). Two existing kit routes, c
   which the translator page reads.
 """
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -20,7 +21,7 @@ import gm_onboard
 
 KIT = gm_onboard.KIT
 LABEL = "Run translate and judge"
-LIMIT = 3600  # the translate stage bounds itself (under 2900 s a run, in chunks); a second click resumes where it stopped
+LIMIT = 4200  # this side of one press: the ssh sync (up to 900 s) and one translate slice of 2900 s; the press never starts a second slice (--partial-again 0), gm_chain.py starts the next
 HAND_S = 3500  # bounded.py's limit for one hand-made pass (inside the helper's LIMIT)
 SAYS = {"translate": "converts every function to C and judges it", "boot": "(Dreamcast only: the tool builds and boots it at this point)",
         "register": "(Dreamcast only: the launcher's entry)", "gaps": "lists what is not translated, and why"}
@@ -65,6 +66,15 @@ def elsewhere(game):
     return None, ""
 
 
+def resume_at(game):
+    """The stage a press starts at: translate, unless translate is done and a stage after it is not (a press ends after a long translate
+    slice, autoonboard.leave_rest, so the stages after it get their own press); every stage done: translate (he presses it again)."""
+    names = stage_names(game)
+    st = {x["stage"]: x["status"] for x in gm_onboard.read_stages(game, names, {}, 0)}
+    rest = [n for n in names if st.get(n) not in ("ok", "not-applicable")]
+    return rest[0] if rest and st.get("translate") in ("ok", "not-applicable") else "translate"
+
+
 def out_json(game):
     return Path(game["dir"]) / ".work" / "gm-runs" / "rawc-translate.json"  # gm_runs.start makes .work/gm-runs before the run starts
 
@@ -103,7 +113,7 @@ def command(game, machine, remote_project=None, disc=None):
     if not con:
         raise ValueError("The kit's onboarding tool cannot do %s games." % game["console"])
     if onboarded(game):
-        argv = [sys.executable, str(gm_onboard.TOOL), "--project", game["dir"], "--console", con, "--name", game["name"], "--from", "translate", "--until", "gaps"]
+        argv = [sys.executable, str(gm_onboard.TOOL), "--project", game["dir"], "--console", con, "--name", game["name"], "--from", resume_at(game), "--until", "gaps", "--partial-again", "0"]  # one slice a press; gm_chain.py carries on
         return gm_onboard.where_to_run(argv, machine, remote_project)
     w = hand(game)
     if not (w and w["n"]):
@@ -123,9 +133,16 @@ def picks(game, disc=None):
     return gm_jobs.picks(game, 1, gm_onboard.picks(game, None, command) if not gm_jobs.machines(game, 1) else [])
 
 
-def verdicts(game, since=0):
+def verdicts(game, since=0, fill=True):
+    """The stages' verdicts written since `since`. fill: a translate finished by an earlier press counts when a later stage has a
+    verdict file now; fill False gives only the files this press wrote (gm_chain: a stage it merely marked stale is no verdict)."""
     if onboarded(game) or not game.get("dir"):
-        return gm_onboard.read_stages(game, stage_names(game), SAYS, since)
+        out = gm_onboard.read_stages(game, stage_names(game), SAYS, since)
+        t = next((x for x in out if x["stage"] == "translate"), None)
+        if fill and t and t["status"] == "none" and any(x["stage"] != "translate" and x["status"] != "none" for x in out):  # a press that began after translate (gaps, the boot attempt): translate was finished by an earlier press, and one more press of everything is not owed (Dynamite Cop, 2026-12-05: 3 presses)
+            old = gm_onboard.read_stages(game, ["translate"], SAYS, 0)[0]
+            t.update(old) if old["status"] in ("ok", "not-applicable") else None
+        return out
     p = out_json(game)
     try:
         if p.stat().st_mtime < since - 5:
@@ -146,14 +163,58 @@ def state_from(stages):
         return "failed" if t == "error" else "part" if t in ("ok", "partial") else None
     if "error" in (t, g):
         return "failed"
-    if t in ("ok", "not-applicable") and g in ("ok", "not-applicable"):
-        return "done"
+    if t in ("ok", "not-applicable") and (g in ("ok", "not-applicable") or (g in ("none", "later") and st.get("boot") in ("error", "later"))):
+        return "done"  # the boot attempt after the conversion is Step 3's: its failure does not make the conversion fail (gaps does not run after it)
     return "part" if (t, g) != ("none", "none") else None
+
+
+def boot_only_failure(stages):
+    """True when the conversion finished (translate ok) and the only thing that went wrong is the boot attempt after it (the Dreamcast route boots before gaps)."""
+    st = {x["stage"]: x["status"] for x in stages}
+    return st.get("boot") == "error" and st.get("translate") in ("ok", "not-applicable") and st.get("gaps", "none") != "error"
+
+
+def later(stages):
+    """The stages as Step 2 shows them when only the boot attempt failed: the boot attempt and what did not run after it are Step 3's ('later', message kept for agents)."""
+    if not boot_only_failure(stages):
+        return stages
+    return [dict(x, status="later") if x["stage"] != "translate" and x["status"] in ("error", "none") else x for x in stages]
+
+
+def result_line(game):
+    """The plain result of the conversion, from the translate verdict's own numbers; '' when it has none."""
+    n, _ = gm_kit.numbers(game, "translate")
+    scope, done = n.get("scope"), n.get("matched (translated)", n.get("rows recorded"))
+    if not scope or done is None:
+        return ""
+    left, f = max(0, int(scope) - int(done)), "{:,}".format
+    return "Every part converted and matching the original." if not left else "%s of %s parts converted and matching the original. %s still need%s work and are listed in the Fix queue." % (
+        f(int(done)), f(int(scope)), f(left), "s" if left == 1 else "")
+
+
+def estimate(game):
+    """The onboarding estimate for the whole pass (.work/onboard/estimate.json): {hours, lo, hi, gb, machine, press_min}, or None when there is none.
+    press_min is how long one press runs: the remote limit every job on laptop2 or MAGNUS ends within (gm_remote.LIMIT)."""
+    import gm_remote
+    n, _ = gm_kit.numbers(game, "estimate")
+    m = re.match(r"\s*([\d.]+)\s*\(\s*([\d.]+)\s*-\s*([\d.]+)\s*\)", str(n.get("projected hours", "")))
+    if not m:
+        return None
+    gb = re.match(r"\s*([\d.]+)", str(n.get("projected GB", "")))
+    try:
+        mach = json.loads((Path(game["dir"]) / ".work" / "onboard" / "estimate.json").read_text(encoding="utf-8")).get("machine", "")
+    except (OSError, ValueError):
+        mach = ""
+    return {"hours": float(m.group(1)), "lo": float(m.group(2)), "hi": float(m.group(3)), "gb": float(gb.group(1)) if gb else None,
+            "machine": mach if mach in MACH else "", "press_min": round(gm_remote.LIMIT / 60)}
 
 
 def extra(game):
     """The mode (the tool's onboarding record, or a hand-made workspace) and that workspace's judge counts for the step's summary."""
     out = {"mode": "onboard" if onboarded(game) else "hand", "again": AGAIN if onboarded(game) else HAND_AGAIN}
+    est = estimate(game)
+    if est:
+        out["est"] = est
     try:
         i = gm_funcs.info(game, None, size=0)
         if i.get("have"):

@@ -49,7 +49,11 @@ static u64 g_samples;           /* samples the ARM has run */
 static int g_timed;             /* with the key log (--audio-keys): the ARM's host time logged every 10 s */
 static u64 g_time_ns, g_time_from;
 
+static int g_from_sh4;          /* translated C drives the registers (aica_trap.c): its driver runs without game.json */
+
 int aica_arm_running(void) { return g_running; }
+
+void aica_arm_from_sh4(void) { g_from_sh4 = 1; }
 
 /* The interrupt controller: the lowest pending enabled interrupt's level (SCILV0..2's bits for it; bits 8..10 use
  * bit 7's), latched into L while none is held. */
@@ -235,11 +239,13 @@ static void reg_written(u32 reg, u32 value, int arm)
         if (arm) break;
         if (value & 1u) g_running = 0;
         else if (!g_running) {
-#ifdef PORT_AICA_ARM
-            start_arm();
-#else
-            port_log("aica: the ARM's reset released, but game.json does not run the ARM (aica_arm)\n");
+#ifndef PORT_AICA_ARM
+            if (!g_from_sh4) {
+                port_log("aica: the ARM's reset released, but game.json does not run the ARM (aica_arm)\n");
+                break;
+            }
 #endif
+            start_arm();
         }
         break;
     default:

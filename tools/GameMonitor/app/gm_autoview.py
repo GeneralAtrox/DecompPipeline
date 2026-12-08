@@ -38,6 +38,14 @@ def summary(st):
 
 
 def view(gid):
+    """The game's automatic-run view plus "running": the run going now (his own press or the runner's: own says which), or None."""
+    d, r = _view(gid), gm_autoset.running_games().get(gid)
+    st = gm_auto.load(gid)
+    d["running"] = dict(r, own=bool(st and st.get("rid") == r["id"])) if r else None
+    return d
+
+
+def _view(gid):
     st = gm_auto.load(gid)
     if not st:
         return {"gid": gid, "on": False, "fresh": True, "route": [r["say"] for r in gm_auto.ROUTE], "i": 0}
@@ -76,4 +84,4 @@ def info():
 
 
 gm_routes.GET["/api/auto"] = lambda q: view((q.get("gid") or [""])[0]) if q.get("gid") else {
-    "settings": info(), "games": {g: view(g) for g in gm_auto.games()}}
+    "settings": info(), "games": {g: view(g) for g in gm_auto.games()}, "busy": gm_autoset.busy_list()}

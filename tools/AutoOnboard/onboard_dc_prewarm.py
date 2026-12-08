@@ -30,7 +30,7 @@ import sys
 import threading
 import time
 
-import onboard_estimate as EST
+import onboard_translate as TR
 import onboard_stages as S
 from onboard_dc_boot import DP_JUDGE, MEMO, TX_DIR
 
@@ -159,7 +159,7 @@ class Prewarm:
         self.kill()
 
 
-class Translate(EST.Translate):
+class Translate(TR.Translate):
     """The translate stage with the boot judge pre-warm beside it unless --boot-prewarm off."""
 
     def run(self, ctx):

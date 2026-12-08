@@ -1,0 +1,6 @@
+# play/: the launcher scripts are tracked; everything else here is builds, saves and the live mirrors.
+/*
+!/.gitignore
+!/launch.py
+!/live/
+!/saturn_local.py

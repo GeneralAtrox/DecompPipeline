@@ -20,6 +20,8 @@ top/call fields or the mark reads as before, without them.
 summary_text: bench.txt from bench.json, its first lines the figures that repeat run to run (script and function
 seconds summed, the judge's thread ms per function: 0.1 to 0.4%; functions/min is set by the longest function).
 
+runner_split: one judge's runner again, in parts (moved from tools/bench_rawc.py with the warm-up lines).
+
 Nearest existing: tools/bench_rawc.py sampled(), summary_text() - moved here and extended, as bench_rawc.py is at the
 400-line limit.
 """
@@ -105,6 +107,35 @@ def fold(acc, s):
     return acc
 
 
+def runner_split(cmd, work, reps=3):
+    """One judge's runner again, in parts: start (no arguments), a new copy's first start, init (no vectors: image, code
+    map, fsca table), resets (header and V lines: one RAM reset each), parse (all but E lines), function (the rest)."""
+    import pathlib, shutil, statistics, subprocess, time  # noqa: E401  (moved here from tools/bench_rawc.py)
+    vec = pathlib.Path(cmd[4]).read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    first = next((i for i, ln in enumerate(vec) if ln.startswith("V")), len(vec))
+    files = {"empty": [], "resets": vec[:first] + [ln for ln in vec[first:] if ln.startswith("V")],
+             "parse": [ln for ln in vec if not ln.startswith("E")], "full": vec}
+    for k, lines in files.items():
+        (work / f"{k}.txt").write_text("".join(lines), encoding="utf-8", newline="")
+
+    def t(args, n=reps):
+        xs = []
+        for _ in range(n):
+            t0 = time.perf_counter()
+            subprocess.run(args, capture_output=True, timeout=300)
+            xs.append(time.perf_counter() - t0)
+        return statistics.median(xs)
+    fresh = work / "fresh_runner.exe"
+    shutil.copyfile(cmd[0], fresh)
+    out = {"new_exe_start": round(t([str(fresh)], 1), 4), "start": t([cmd[0]])}
+    for k in files:
+        out[k] = t([cmd[0], *cmd[1:4], str(work / f"{k}.txt"), cmd[5], str(work / "out.txt")])
+    s = {"new_exe_start": out["new_exe_start"], "start": out["start"], "init": out["empty"] - out["start"],
+         "resets": out["resets"] - out["empty"], "parse": out["parse"] - out["resets"],
+         "function": out["full"] - out["parse"], "whole": out["full"], "vectors": sum(ln.startswith("V") for ln in vec)}
+    return {k: round(v, 4) if isinstance(v, float) else v for k, v in s.items()}
+
+
 def summary_text(r):
     p, j, b, g = r["prepare"], r["judge"], r["bytes"], r["guards"]
     lines = [f"Raw C benchmark {r['run']}: {r['functions']} functions, {r['slots']} slots, {r['jobs']} jobs, "
@@ -127,6 +158,13 @@ def summary_text(r):
              f"copies {b['ghidra_copies'] / 2**20:.0f} MB (set-up)",
              f"guards: harness vs project {g['harness_vs_project']}; files changed outside the run folder: "
              f"{g['changed_outside_n']}"]
+    w = r.get("warm") or {}
+    if w:
+        lines.append(f"warm-up (not timed): toolchain {w.get('toolchain_s')} s {w.get('toolchain')}; one prepare outside the "
+                     f"sample ({w.get('addr')}) {w.get('prepare_s')} s rc {w.get('rc')}")
+    for k, v in (p.get("errors") or {}).items():
+        lines.append(f"prepare {k}: {v['n']}, first: {v['first']}")
+    lines += ["  log: " + ln for ln in p.get("log_tail") or []]
     lines += [f"  slowest {s['addr']}: {s['state']} {s['total_s']} s; " + ", ".join(
         f"{k} {v:.0f}" for k, v in list((s.get("passes") or {}).items())[:4]) for s in p["slowest"]]
     return "\n".join(lines) + "\n"

@@ -22,7 +22,7 @@ GAME_NOTE = ("THE GAME COPY: {gamecopy} is a copy of the game's own repository m
 NO_GAME = ("{gamedir} has no game copy for this fix ({why}), so change only the kit copy; a fix that needs the game's own files is "
            "a Needs from the user.")
 APP_RULE = "change anything in {kit}\\tools\\GameMonitor\\ (the Game Monitor app itself): a fix that does is refused and thrown away"
-TARGET = {"Dreamcast": "dreamcast_sh4", "Saturn": "saturn_sh2", "GameCube": "gamecube_ppc", "Xbox 360": "xbox360_ppc"}
+TARGET = {"Dreamcast": "dreamcast_sh4", "Saturn": "saturn_sh2", "GameCube": "gamecube_ppc", "Xbox 360": "xbox360_ppc", "Xbox": "xbox_x86"}
 
 
 def load(kind):

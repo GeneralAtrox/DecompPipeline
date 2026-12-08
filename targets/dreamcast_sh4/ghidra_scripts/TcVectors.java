@@ -29,6 +29,8 @@
 // and on the pointers mocked fetchers return. The rescue pass is kept when it gives more valid vectors (TcPrepare
 // reports "rescued"); a function the first pass serves never sees it, so its vectors are unchanged. In the rescue
 // pass a store outside RAM stops the run at the store, and the input its base came from is repaired (TcProvenance).
+// Cap pass (TcCap.pass), last and only when every pass left a set short: runs end at a call count, vector line c.
+// Wide rescue (TcRescue.wide), only when both passes left a set short: call-cap count cuts, input shrinks, 32 repairs (TcRepair).
 // Overtime rescue (TcFacts.oracleRescueS, TcCount): a first pass out of its budget gets that much more work for a
 // rescue pass with a tenth of the step limit in which a run hitting it gets its loop counts cut (TcCount.repair). It
 // is kept when both sets reach the rescue threshold; otherwise the function is refused as before, the reason saying
@@ -44,11 +46,11 @@ import ghidra.program.model.symbol.*;
 import java.util.*;
 
 public abstract class TcVectors extends TcOracle {
-    static final int MAX_REPAIRS = 12; // pointer repairs per vector (TcInputs.repairVec, TcCalls.repair)
+    static final int MAX_REPAIRS = 12, MAX_REPAIRS_RESCUE = 32; // repairs per vector (TcInputs.repairVec, TcCalls.repair); the wide rescue's (TcRescue.wide)
     static final int CAP_FAIL_FAST = 64; // tries per set before the call-cap fail-fast may end a pass
     String capNote = null;  // the call-cap fail-fast ended a pass; TcPrepare refuses with it when no vector is left
     static final int STEP_FAIL_FAST = 16; // first-pass dev tries before the step-limit fail-fast may end it
-    boolean earlyOvertime = false;  // the step-limit fail-fast ended the first pass (TcRescue.overtime)
+    boolean earlyOvertime = false, wide = false, cap = false, extra = false;  // the step-limit fail-fast ended the first pass (TcRescue.overtime); the wide rescue runs (TcRescue.wide); TcRescue.extra runs
     String earlyNote = "";
 
     StringBuilder vout = new StringBuilder(), eout = new StringBuilder();
@@ -58,7 +60,7 @@ public abstract class TcVectors extends TcOracle {
     Map<Long, Integer> siteHits = new TreeMap<>();
     List<TcReach.Entry> seeds = new ArrayList<>(); // the valid vectors, for the reach pass (TcReach)
     int[] valid = new int[2], tried = new int[2]; TcAlign align = new TcAlign();  // TcAlign: vectors left out
-    int repaired = 0; Set<Integer> dirsDev = new TreeSet<>(), dirsAll = new TreeSet<>();  // branch directions (TcDirs)
+    int repaired = 0, idBase = 0, idNext = 0, toppedUp = 0; Set<Integer> dirsDev = new TreeSet<>(), dirsAll = new TreeSet<>();  // branch directions (TcDirs)
 
     String fpscrLine() {
         return facts.fpscrModel && (facts.fpscrEntry & 3) != 0 ? "P " + hex(facts.fpscrEntry) + "\n" : "";
@@ -77,25 +79,26 @@ public abstract class TcVectors extends TcOracle {
         makeSets(proto, globals, hints, seed, ndev, nhidden, false);
         if (outside < 0 && outOfTime) {
             TcRescue.overtime(this, proto, globals, hints, seed, ndev, nhidden);
-            return;
+            TcCap.pass(this, proto, globals, hints, seed, ndev, nhidden);  // still out of time: compared at a call cap
+        } else if (outside < 0
+            && (valid[0] < Math.min(facts.minValid, ndev) || valid[1] < Math.min(facts.minValid, nhidden))) {
+            TcRescue first = TcRescue.take(this);
+            makeSets(proto, globals, hints, seed, ndev, nhidden, true);
+            if (outside < 0 && (outOfTime || Math.min(valid[0], valid[1]) <= Math.min(first.valid[0], first.valid[1]))) {
+                first.restore(this);  // no better: the first pass stands
+            } else rescued = true;
+            TcRescue.wide(this, proto, globals, hints, seed, ndev, nhidden);  // both passes short: the wide rescue
+            TcCap.pass(this, proto, globals, hints, seed, ndev, nhidden);  // still short: compared at a call cap (TcCap)
         }
-        if (outside >= 0 || outOfTime
-            || (valid[0] >= Math.min(facts.minValid, ndev) && valid[1] >= Math.min(facts.minValid, nhidden))) return;
-        TcRescue first = TcRescue.take(this);
-        makeSets(proto, globals, hints, seed, ndev, nhidden, true);
-        if (outside < 0 && (outOfTime || Math.min(valid[0], valid[1]) <= Math.min(first.valid[0], first.valid[1]))) {
-            first.restore(this);  // no better: the first pass stands
-        } else {
-            rescued = true;
-        }
+        TcRescue.extra(this, proto, globals, hints, seed, ndev, nhidden);  // after every join4 pass, a set short of written vectors: add-only
     }
 
     void makeSets(Proto proto, List<Long> globals, List<String> hints, long seed, int ndev, int nhidden,
                   boolean rescue) {
         String[] sets = {"dev", "hidden"};
         int[] want = {ndev, nhidden};
-        int id = 0, idTry = 0;
-        storeFaults = rescue;  // TcProvenance
+        int id = idBase, idTry = 0;  // idBase: an extra pass goes on from the ids written (TcRescue.extra)
+        storeFaults = rescue; capCount = wide || extra && rescue;  // TcProvenance; call-cap count cuts (TcRepair.capCut)
         boolean[] low = new boolean[4], lowPtr = new boolean[4];
         for (int i = 0; i < proto.params.size(); i++) {
             String st = proto.params.get(i).storage;
@@ -115,10 +118,13 @@ public abstract class TcVectors extends TcOracle {
         for (int s = 0; s < 2; s++) {
             rnd = new Random(seed * 31 + s * 0x5bd1e995L);
             while (valid[s] < want[s] && tried[s] < want[s] * 8) {
-                if (TcBudget.over(work(), end)) {
+                boolean enough = extra && facts.minValid > 0 && align.valid[s] >= Math.min(facts.minValid, want[s]);  // the checker's need met
+                if (TcBudget.over(work(), end)) {  // the hidden set stops with what it has when it has enough (extra passes only)
+                    if (s == 1 && enough && align.valid[0] >= Math.min(facts.minValid, want[0])) break;
                     outOfTime = true;
                     break vectors;
                 }
+                if (s == 0 && enough && TcBudget.wontFinish(work(), passStart, want[0] - valid[0] + want[1], valid[0], end)) break;  // the rest is the hidden set's
                 if (tried[s] >= CAP_FAIL_FAST && capped[s] * 4 >= tried[s] * 3
                     && (long) valid[s] * want[s] * 16 < (long) Math.min(facts.minValid, want[s]) * tried[s]) {
                     capNote = String.format("oracle: stopped after %d %s tries, %d valid, %d at the call limit (a loop"
@@ -143,15 +149,14 @@ public abstract class TcVectors extends TcOracle {
                     if (r.reason.startsWith("more than " + CALL_LIMIT + " calls")) capped[s]++;
                     if (r.stepLimited) limited[s]++;
                     invalid.merge(r.reason.replaceAll("[0-9a-f]{8}", "X").replaceAll("ram:\\w+", "X"), 1, Integer::sum);
-                    if (examples.size() < 6) examples.add(describeFailure(r, repairs));
+                    if (examples.size() < 6) examples.add(TcRepair.describe(r, repairs));
                     if (r.outside >= 0) {  // TcOracle.entersCallee
                         outside = r.outside;
                         break vectors;
                     }
                     continue;
                 }
-                if (repairs > 0) repaired++;
-                valid[s]++;
+                valid[s]++; if (repairs > 0) repaired++;
                 writeVector(id, sets[s], v, r);
                 if (facts.reachRuns > 0 || facts.targetedVectors) seeds.add(TcReach.entry(this, v, r));
                 if (s == 0) { covDev.addAll(r.cov); dirsDev.addAll(r.dirs); }
@@ -178,7 +183,7 @@ public abstract class TcVectors extends TcOracle {
         TcFguide.guide(v, proto, listing, body, mem, seed, id, idTry, rescue);
         applyHints(v, TcLate.ranges(v, TcLate.regs(this, v, hints, seed, id, idTry), seed, id, idTry));  // TcLate takes the register and genretfn lines
         entryFq = proto.fpuState ? fpuValues(seed, id, idTry + 1, v.fr) : null;
-        box[0] = v; return runRepaired(box, h, consts, rescue, nrep);
+        box[0] = v; return TcCap.run(this, box, h, consts, rescue, nrep);  // runRepaired; in a cap pass, to the cap
     }
 
     // One vector's run with its repairs (the overtime rescue's count cuts, TcProvenance, TcCalls, pointer, entry and
@@ -189,7 +194,8 @@ public abstract class TcVectors extends TcOracle {
         int repairs = 0;
         TcCount.Cuts cuts = new TcCount.Cuts();
         TcSentinel ends = new TcSentinel();
-        while (!r.ok && (r.faultAddr >= 0 || (countRepair && r.stepLimited) || r.callCapped) && repairs < MAX_REPAIRS) {
+        while (!r.ok && (r.faultAddr >= 0 || ((countRepair || extra && rescue) && r.stepLimited) || r.callCapped || r.sled != null) && repairs < (wide ? MAX_REPAIRS_RESCUE : MAX_REPAIRS)) {
+            if (r.sled != null) { if (!TcSledRun.repair(this, v, r, h)) break; repairs++; r = runOracle(v); continue; }  // its index, redrawn inside it
             // a table walk past its end: plant the end marker (TcSentinel); a rescue run falls back to a count cut
             if (r.callCapped || r.stepLimited && ends.walksToMarker(this, r, h)) {
                 if (ends.repair(this, v, r, h)) {
@@ -197,10 +203,10 @@ public abstract class TcVectors extends TcOracle {
                     r = runOracle(v);
                     continue;
                 }
-                if (r.callCapped) break;
+                if (r.callCapped) { if (!wide || !TcRepair.capCut(this, v, r, h, cuts)) break; repairs++; r = runOracle(v); continue; }  // the wide rescue: an input count cut (TcRepair)
             }
             if (r.stepLimited) {  // overtime rescue: cut the loop's counts (TcCount)
-                if (!r.count.repair(v, r, stepLimit, h, cuts)) {
+                if (!r.count.repair(v, r, stepLimit, h, cuts, extra && !countRepair)) {  // an extra pass: compared registers first
                     countSites = r.count.sites();
                     break;
                 }
@@ -213,10 +219,12 @@ public abstract class TcVectors extends TcOracle {
                 r = runOracle(v);
                 continue;
             }
+            if (extra && rescue && !countRepair && TcRepair.countCut(this, v, r, repairs)) { repairs++; r = runOracle(v); continue; }  // a record walk: cut its count (TcRepair)
             List<long[]> loads = new ArrayList<>();
             for (long[] ld : r.storeBase >= 0 ? TcProvenance.inputLoads(r.loads) : r.loads) loads.add(ld.clone());
             cuts.hide(v);  // a cut count stays a count (empty outside the overtime rescue)
             Vec nv = r.callFault ? TcCalls.repair(this, v, r.faultAddr, loads, r.calls.size())
+                : extra && rescue && !countRepair && TcRepair.chain(this, v, r.faultAddr, loads, h) != null ? v  // TcRepair.chain: alias, echo or a chunk
                 : repairVec(v, r.faultAddr, r.faultWrite, loads);
             cuts.restore(v);
             ends.restore(v);
@@ -224,7 +232,7 @@ public abstract class TcVectors extends TcOracle {
             if (nv != null) ends.restore(nv);
             if (nv == null && (r.callFault || !TcRepair.entry(this, v, r.faultAddr)
                 && !(rescue && TcRepair.ret(this, v, r.faultAddr, r.calls.size(), consts, h))
-                && !TcRepair.index(this, v, r.faultAddr, loads))) break;
+                && !(extra && rescue && TcRepair.gbr(this, v, r.faultAddr)) && !TcRepair.index(this, v, r.faultAddr, loads) && !(wide && TcRepair.shrink(this, v, r, loads)))) break;
             if (nv != null) v = TcLate.kept(v, nv);  // the repaired copy keeps the genretfn draws
             repairs++;
             r = runOracle(v);
@@ -269,11 +277,11 @@ public abstract class TcVectors extends TcOracle {
         for (int i = 0; i < v.patchAddr.size(); i++) {
             vout.append("M ").append(hex(v.patchAddr.get(i))).append(' ').append(bytesHex(v.patchData.get(i))).append('\n');
         }
-        vout.append(TcStrict.vec(r)).append("E\n");  // lines N, W (TcStrict)
+        vout.append(TcStrict.vec(r)).append(TcCap.vec(r)).append("E\n");  // lines N, W (TcStrict)
         eout.append("V ").append(id).append(' ').append(set).append('\n');
         eout.append("RET ").append(hex(r.r0)).append(' ').append(hex(r.fr0)).append('\n').append(TcHw.exit(r));
         if (entryRet != null) eout.append("RETX ").append(hex(r.retx)).append('\n');
-        if (r.halted) eout.append(r.spun ? "HALT SPIN\n" : "HALT\n");  // TcExit, TcSpin
+        if (r.halted) eout.append(TcCap.halt(r));  // HALT (TcExit), HALT SPIN (TcSpin), HALT CAP n (TcCap)
         for (String w : r.writes) eout.append("W ").append(w).append('\n');
         for (String c : r.calls) eout.append("CALL ").append(c).append('\n');
         eout.append("XF");
@@ -387,14 +395,5 @@ public abstract class TcVectors extends TcOracle {
             if (a < RAM_LO || a + v.patchData.get(i).length > RAM_HI) return false;
         }
         return true;
-    }
-
-    String describeFailure(Result r, int repairs) {
-        StringBuilder b = new StringBuilder(r.reason).append(" after ").append(repairs).append(" repair(s); last loads:");
-        for (int i = Math.max(0, r.loads.size() - 4); i < r.loads.size(); i++) {
-            long[] ld = r.loads.get(i);
-            b.append(String.format(" [pc %s: %d bytes @%s = %s]", hex(ld[0]), ld[2], hex(ld[1]), hex(ld[3])));
-        }
-        return b.toString();
     }
 }

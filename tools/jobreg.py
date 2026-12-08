@@ -19,7 +19,8 @@ uncommitted changes) or --commit/--stamp, the workspace (a local one's matched/,
 name, size and mtime), the function list (@FILE, --list FILE, --fn-list: by content), the checkout's config.local.json
 (by content; it is never printed), --input files, the command and the limits. Two keys are kept:
   inputs  everything but the limits (bounded.py N, timeout N, --timeout, --time-cap, --slots, --workers, --jobs,
-          --brake, --slot-wait, the wrapper's --timeout): what decides the result;
+          --brake, --slot-wait, the wrapper's --timeout): what decides the result; a benchmark (tools/bench_*.py)
+          keeps --slots, --jobs and --workers in its inputs, as the width is what it measures;
   key     inputs plus the limits.
 Before a job starts, under a lock on the registry (core/filelock), the wrapper
   refuses     (exit 3) a job whose inputs are running now (an OS claim the running wrapper holds: core/filelock.claim);
@@ -394,6 +395,8 @@ def settings(cfg=None):
     s = dict(DEFAULTS, **(cfg.get("job_registry") or {}))
     import tempfile
     base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
+    if os.name != "nt":  # Linux: a state folder that survives a reboot (the temp dir does not)
+        base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
     folder = pathlib.Path(s["dir"] or os.environ.get(DIR_ENV) or pathlib.Path(base) / "DecompPipeline" / "job_registry")
     return s, folder
 
@@ -529,6 +532,8 @@ def job_key(argv, a, cwd=None):
     cwd = pathlib.Path(cwd or os.getcwd())
     host, remote = _argv_host(argv)
     text, limits = _split_limits(argv)
+    if any(re.search(r"(^|[/\\])bench_\w+\.py$", t) for t in argv):  # a benchmark measures its widths: they decide its
+        text += " widths " + " ".join(x for x in limits if x.startswith(("--slots", "--jobs", "--workers")))  # result
     if a.timeout:
         limits.append(f"wrapper timeout {a.timeout:g}")
     lines = [f"command {text}"]
@@ -815,12 +820,12 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.action == "hook":
         return cmd_hook(a)
-    if a.action == "list":
-        return cmd_list(a)
-    return cmd_run(a, dry=a.action == "check")
+    return cmd_list(a) if a.action == "list" else cmd_run(a, dry=a.action == "check")
 
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["hook"]:  # the hook's fast path: no argument parser
         sys.exit(cmd_hook(type("A", (), {"mode": next((m for m in ("warn", "block") if m in sys.argv[2:]), None)})))
+    for _s in (sys.stdout, sys.stderr):  # a cp1252 console or log must not stop on a Japanese disc path in the command it prints
+        _s.reconfigure(errors="replace")
     sys.exit(main())

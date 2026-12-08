@@ -12,7 +12,7 @@ import shutil
 import threading
 import time
 
-from . import call_coverage, filelock, junk_ram, paths, proof, readable_stack, strict_judge, target_hooks, toolcfg
+from . import call_coverage, cap_mode, ccdriver, filelock, junk_ram, paths, proof, readable_stack, strict_judge, target_hooks, toolcfg
 from .compare import (IMAGE_BASE, REG_INDEX, SP, STACK_LO, Memory, _f, compare_vector, is_nan,  # noqa: F401
                       parse_results, parse_vectors, same_f32)
 from .lint import fused_lint, lint
@@ -159,28 +159,29 @@ def msvc_env(cfg):
 
 
 RUNTIME_SRCS = ("runner.c", "tc_rt.c", "tc_fpu.c", "tc_p4.c")
-CL_FLAGS = ("/nologo", "/O1", "/fp:strict", "/W4", "/WX")
+CL_FLAGS = ccdriver.Msvc.FLAGS  # the command lines are core/ccdriver's (MSVC on Windows, clang on Linux)
 
 
-def runtime_objs(cl, env, srcs=None, extra=None):
+def runtime_objs(cl, env, srcs=None, extra=None, drv=None):
     """The runtime's objects, made once per content (runtime files, compiler, INCLUDE, flags) into build/runtime_obj/
     KEY/ and linked by every build after (0.38 s of a 0.59 s build); each unit compiles alone. None when they do not
-    compile (a /WX warning): the full build reports it. srcs, extra: x360_check's; extra None: paths.judge_crt()."""
+    compile (a /WX warning): the full build reports it. srcs, extra: x360_check's; extra None: paths.judge_crt().
+    drv: the compiler's driver (core/ccdriver; None: this machine's)."""
+    drv = drv or ccdriver.get()
     extra = tuple(paths.judge_crt() if extra is None else extra)
-    h = hashlib.sha256(repr((CL_FLAGS, cl, os.stat(cl).st_size, os.stat(cl).st_mtime_ns, srcs, tuple(extra),
+    h = hashlib.sha256(repr((drv.FLAGS, cl, os.stat(cl).st_size, os.stat(cl).st_mtime_ns, srcs, tuple(extra),
                              next((v for k, v in env.items() if k.upper() == "INCLUDE"), ""))).encode())
     for f in sorted(paths.RUNTIME.iterdir()):
         if f.is_file():
             h.update(f.name.encode() + b"\0" + f.read_bytes() + b"\0")
     d = paths.BUILD / "runtime_obj" / h.hexdigest()[:16]  # build_prune passes it by (not a function folder)
-    objs = [d / f"{s[:-2]}.obj" for s in (srcs or RUNTIME_SRCS)]
+    objs = [d / f"{s[:-2]}{drv.obj}" for s in (srcs or RUNTIME_SRCS)]
     if all(o.is_file() for o in objs):
         return objs
     tmp = d.with_name(f"{d.name}.tmp{os.getpid()}_{threading.get_ident()}")
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
-    cmd = [cl, "/c", *CL_FLAGS, "/TC", *extra, f"/I{paths.RUNTIME}", f"/Fo{tmp}\\",
-           *(str(paths.RUNTIME / s) for s in (srcs or RUNTIME_SRCS))]
+    cmd = drv.runtime_cmd(cl, tmp, [str(paths.RUNTIME / s) for s in (srcs or RUNTIME_SRCS)], extra)
     rc, _out, reason = paths.run_bounded(cmd, 120, cwd=tmp, env=env)
     if rc != 0 or reason:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -199,17 +200,17 @@ def runtime_objs(cl, env, srcs=None, extra=None):
 RUNNERS_KEPT = 8  # runner builds kept per folder (build/ADDR/raw_runners): the latest
 
 
-def _flags(opt):
+def _flags(opt, drv=None):
     """The judge's flags, or (the nativiser's copies: tools/nativiser.py, dp_judge.py --cl-opt) with opt for /O1."""
-    return (*(CL_FLAGS if not opt else (opt if f == "/O1" else f for f in CL_FLAGS)), *paths.judge_crt())
+    return (drv or ccdriver.get()).flags(opt)
 
 
-def _runner_key(cl, env, build_dir, rt, opt=None):
+def _runner_key(cl, env, build_dir, rt, opt=None, drv=None):
     """The sha256 of everything a raw build reads: the compiler (path, size, mtime), its INCLUDE and LIB, the flags,
     work.c and thunk.c as copied, every file of runtime/ and whether its objects come from runtime_objs, and the
     judge's own build code (this file: the flags, MINMAX and its unoptimized rebuild)."""
     st = os.stat(cl)
-    h = hashlib.sha256(repr(("runner 1", _flags(opt), (cl, st.st_size, st.st_mtime_ns), rt is not None,
+    h = hashlib.sha256(repr(("runner 1", _flags(opt, drv), (cl, st.st_size, st.st_mtime_ns), rt is not None,
                              *(next((v for k, v in env.items() if k.upper() == n), "") for n in ("INCLUDE", "LIB")))
                             ).encode())
     for p in (build_dir / "work.c", build_dir / "thunk.c", pathlib.Path(__file__)):
@@ -225,7 +226,7 @@ def keep_runner(build_dir, kept, exe="runner.exe"):
     tmp = kept.with_name(f"{kept.name}.tmp{os.getpid()}_{threading.get_ident()}")
     try:
         tmp.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(build_dir / exe, tmp / exe)
+        shutil.copy(build_dir / exe, tmp / exe)  # copy, not copyfile: a Linux runner keeps its execute bit
         with filelock.locked(kept.parent):  # build/ADDR/raw_runners.lock
             if not (kept / exe).is_file():
                 shutil.rmtree(kept, ignore_errors=True)
@@ -248,54 +249,53 @@ def build(cfg, meta, work_file, build_dir, opt=None):
     build_dir.mkdir(parents=True)
     shutil.copyfile(work_file, build_dir / "work.c")
     (build_dir / "thunk.c").write_text(gen_thunk(meta), encoding="utf-8")
-    env = msvc_env(cfg)
-    env_path = next((v for k, v in env.items() if k.upper() == "PATH"), "")
-    cl = shutil.which("cl.exe", path=env_path)
-    if not cl:
-        raise RuntimeError("cl.exe not found in the Visual Studio environment")
-    rt = runtime_objs(cl, env)
-    kept = build_dir.parent / "raw_runners" / _runner_key(cl, env, build_dir, rt, opt)[:24]
+    drv = ccdriver.get(cfg)  # MSVC on Windows, clang on Linux (core/ccdriver)
+    env = drv.env(cfg)
+    cl = drv.find(env, cfg)
+    rt = runtime_objs(cl, env, drv=drv)
+    kept = build_dir.parent / "raw_runners" / _runner_key(cl, env, build_dir, rt, opt, drv)[:24]
     if (kept / "runner.exe").is_file():
-        shutil.copyfile(kept / "runner.exe", build_dir / "runner.exe")
+        shutil.copy(kept / "runner.exe", build_dir / "runner.exe")  # with its mode (Linux: executable)
         try:
             os.utime(kept)  # the latest kept stay
         except OSError:
             pass
         return True, []
-    ok, msgs = _build(build_dir, env, cl, rt, opt)
+    ok, msgs = _build(build_dir, env, cl, rt, opt, drv)
     if ok and not msgs:
         keep_runner(build_dir, kept)
     return ok, msgs
 
 
-def _build(build_dir, env, cl, rt, opt=None):
+def _build(build_dir, env, cl, rt, opt=None, drv=None):
+    drv = drv or ccdriver.get()
     srcs = list(RUNTIME_SRCS)  # zero-warning build: every warning at /W4 is an error, in work.c and our runtime alike
-    head = [cl, *_flags(opt), f"/I{paths.RUNTIME}", f"/Fo{build_dir}\\", "/FA", f"/Fa{build_dir}\\",
-            f"/Fe{build_dir / 'runner.exe'}"]
-    cmd = ([*head, "/Tc", str(build_dir / "work.c"), "/Tc", str(build_dir / "thunk.c"), *map(str, rt)] if rt else
-           [*head, "/TC", str(build_dir / "work.c"), str(build_dir / "thunk.c"), *(str(paths.RUNTIME / s) for s in srcs)])
-    rc, out, reason = paths.run_bounded(cmd, 120, cwd=build_dir, env=env)
+    out = ""
+    for cmd in drv.build_cmds(cl, build_dir, opt, rt, srcs):  # MSVC: one command; clang: work.s, then the runner
+        rc, log, reason = paths.run_bounded(cmd, 120, cwd=build_dir, env=env)
+        out += log
+        if rc != 0 or reason:
+            break
     keep = [ln for ln in out.splitlines() if ("error" in ln or "warning" in ln) and ".c" in ln]
     if rc != 0 or reason:
         errs = keep or out.splitlines()[-15:]
-        return False, [re.sub(r"^.*\\work\.c", "work.c", e) for e in errs][:20]
+        return False, [re.sub(r"^.*[\\/]work\.c", "work.c", e) for e in errs][:20]
     # The runner computes under DAZ (FPSCR.DN=1), and the optimizer turns a float compare-and-select into minss/maxss,
     # which takes a denormal operand as zero: the SH-4 moves the selected register bit for bit (TC 8c01484a stores a
     # denormal it chose with fcmp/gt; the /O1 build stored 0). Unoptimized, it stays a compare, branch and move.
-    if MINMAX.search((build_dir / "work.asm").read_text(encoding="utf-8", errors="replace")):
+    if MINMAX.search((build_dir / drv.listing).read_text(encoding="utf-8", errors="replace")):
         if opt:  # a nativised copy is judged as the port builds it: no unoptimized fallback
             return False, [f"float min/max (minss/maxss) at {opt}: a denormal operand differs under DAZ"]
-        cmd = [cl, "/nologo", "/c", "/Od", "/fp:strict", "/W4", "/WX", *paths.judge_crt(), "/TC",
-               f"/I{paths.RUNTIME}", f"/Fo{build_dir}\\", str(build_dir / "work.c")]
-        rc, out, reason = paths.run_bounded(cmd, 120, cwd=build_dir, env=env)
+        rc, out, reason = paths.run_bounded(drv.od_cmd(cl, build_dir), 120, cwd=build_dir, env=env)
+        if rc == 0 and not reason and drv.name != "msvc":  # MSVC's build left thunk's object; clang's went into the runner
+            rc, out, reason = paths.run_bounded(drv.unit_cmd(cl, build_dir, "thunk"), 120, cwd=build_dir, env=env)
         if rc == 0 and not reason:
-            objs = [build_dir / "work.obj", build_dir / "thunk.obj",
-                    *(rt or [build_dir / f"{s[:-2]}.obj" for s in srcs])]
-            cmd = [cl, "/nologo", f"/Fe{build_dir / 'runner.exe'}", *map(str, objs)]
-            rc, out, reason = paths.run_bounded(cmd, 120, cwd=build_dir, env=env)
+            objs = [build_dir / f"work{drv.obj}", build_dir / f"thunk{drv.obj}",
+                    *(rt or [build_dir / f"{s[:-2]}{drv.obj}" for s in srcs])]
+            rc, out, reason = paths.run_bounded(drv.link_cmd(cl, build_dir, objs), 120, cwd=build_dir, env=env)
         if rc != 0 or reason:
             return False, ["build without optimization (float min/max under DAZ) failed:", *out.splitlines()[-15:]]
-    return True, [re.sub(r"^.*\\work\.c", "work.c", e) for e in keep][:20]
+    return True, [re.sub(r"^.*[\\/]work\.c", "work.c", e) for e in keep][:20]
 
 
 def run_check(cfg, addr, work_file, sets=("dev", "hidden"), build_dir=None, harness_dir=None, fused=True, opt=None,
@@ -367,7 +367,7 @@ def run_check(cfg, addr, work_file, sets=("dev", "hidden"), build_dir=None, harn
         result["vectors"][s] = {"total": len(ids), "failing": len(fails), "failing_ids": fails[:50]}
         result["failing"] += len(fails)
         result["total"] += len(ids)
-    if onestart.wanted(two, jmode and not result["failing"] and "run_error" not in result):  # the junk-RAM pass
+    if onestart.wanted(two, jmode and result["total"] and not result["failing"] and "run_error" not in result):  # junk-RAM: none on 0
         junk_ram.judge(cfg, jmode, addr, meta, harness, cmd, out, vecs, exp, image, sets, lo, strict, result, two)
     if not result["first_diffs"] and result["failing"]:
         result["first_diffs"].append({"vector": None, "inputs": "", "diffs": ["(failures are only in the hidden set)"]})
@@ -397,7 +397,7 @@ def _describe_inputs(meta, vec):
 def _finish(result, sets, summary):
     min_valid = paths.config()["min_valid_vectors"]
     enough = all(result["vectors"].get(s, {}).get("total", 0) >= min_valid for s in sets)
-    result["verdict"] = "PASS" if (result["stage"] == "compare" and result["failing"] == 0 and enough
+    result["verdict"] = cap_mode.verdict(result, summary) if (result["stage"] == "compare" and result["failing"] == 0 and enough
                                    and "run_error" not in result) else "FAIL"
     result["coverage"] = {"blocks_total": summary.get("blocks_total"), "blocks_hit_dev": summary.get("blocks_hit_dev"),
                           "blocks_hit_all": summary.get("blocks_hit_all")}
@@ -434,8 +434,8 @@ def format_for_agent(result):
         lines += [f"  {e}" for e in result["build"]]
         return "\n".join(lines)
     v = result["vectors"].get("dev", {})
-    if result["verdict"] == "PASS":
-        lines.append(f"DEV PASS - all {v.get('total')} dev vectors match the original.")
+    if result["verdict"] in ("PASS", cap_mode.PASS_AT_CAP):  # "DEV PASS at cap": compared at a call count, not matched
+        lines.append(f"DEV {result['verdict']} - all {v.get('total')} dev vectors match the original.")
         lines.append("Stop now. (The hidden set is checked after your session ends.)")
         return "\n".join(lines)
     lines.append(f"DEV FAIL - {v.get('failing')} of {v.get('total')} dev vectors differ from the original.")

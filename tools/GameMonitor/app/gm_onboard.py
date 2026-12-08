@@ -9,28 +9,58 @@ import re
 import sys
 from pathlib import Path
 
+import gm_hosts
 import gm_prompt
 
 KIT = Path(__file__).resolve().parents[3]
 TOOL = KIT / "tools" / "AutoOnboard" / "autoonboard.py"
-STAGES = ["project", "machine", "disc", "extract", "census", "symbols"]  # the six that "--until symbols" covers
+STAGES = ["project", "machine", "disc", "extract", "census", "symbols"]  # the six that decide whether Onboard is done
+EXTRA = ["window"]  # also run by "--until window", shown once it has a verdict, never counted: a game onboarded before it stays done
 SAYS = {"project": "game folder and git", "machine": "this machine's build settings", "disc": "reads the disc", "extract": "pulls out the game's files",
-        "census": "lists every function", "symbols": "finds the game's names"}
-CONS = {"Dreamcast": "dreamcast", "Saturn": "saturn", "GameCube": "gamecube", "Xbox 360": "xbox360"}
-SUFFIX = {"dreamcast": (".gdi", ".cue"), "saturn": (".cue", ".iso", ".bin"), "gamecube": (".iso", ".gcm", ".rvz", ".wia", ".ciso"), "xbox360": (".iso", ".xex")}
-HOLD = Path(os.path.expanduser("~")) / ".claude" / "hooks" / "laptop2.hold"
-AGAIN = ("It keeps everything already there and only redoes what is not done; nothing is deleted or overwritten. On a game set up by hand it may read "
+        "census": "lists every function", "symbols": "finds the game's names", "window": "makes the empty game window"}
+CONS = {"Dreamcast": "dreamcast", "Saturn": "saturn", "GameCube": "gamecube", "Xbox 360": "xbox360", "Xbox": "xbox"}
+SUFFIX = {"dreamcast": (".gdi", ".cue"), "saturn": (".cue", ".iso", ".bin"), "gamecube": (".iso", ".gcm", ".rvz", ".wia", ".ciso"), "xbox360": (".iso", ".xex"), "xbox": (".iso", ".xbe")}
+# gm_srvcons.QUEUE adds, per console: the packed discs the tool itself opens (an Xbox 360 .7z) and disc files with no suffix (an Arcade package)
+HOLD = gm_hosts.HOLD  # laptop2.hold (gm_hosts.py: which machine has a hold file)
+AGAIN = ("It keeps everything already there and only redoes what is not done; nothing is deleted. The records of later steps are marked out of date, and an unfinished one is set aside in the game's .work/onboard/history folder. On a game set up by hand it may read "
          "the disc again into a new folder (several GB) and list every function again (hours).")
 LIMIT = 2900 * 2  # seconds the helper lets one run last (the tool's own stages are bounded inside it)
 
 
+def disc_seen(game):
+    """The disc the tool itself read (.work/onboard/disc.json, status ok) or an earlier run was given with --disc, if it still exists, else None.
+    A disc picked in the wizard is only ever on the command line, so LOCATIONS.md can say "not filled in yet" for a game whose disc was read."""
+    try:
+        v = json.loads((Path(game["dir"]) / ".work" / "onboard" / "disc.json").read_text(encoding="utf-8"))
+        img = (v.get("paths") or {}).get("image")
+        if v.get("status") == "ok" and img and os.path.exists(img):
+            return img
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    d = __import__("gm_wait").new_disc(game)  # a new game: the disc it was made from (the wizard's pick, or Add several games')
+    if d and os.path.exists(d):
+        return d
+    for w in __import__("gm_wait").waits():  # pressed in the wizard while its machine was busy: the disc it was given
+        if w["gid"] == game["id"] and w.get("disc") and os.path.exists(w["disc"]):
+            return w["disc"]
+    try:
+        import gm_runs
+        for r in gm_runs.runs_for(game["id"]):
+            a = [str(x) for x in r.get("argv") or []]
+            if "--disc" in a[:-1] and os.path.exists(a[a.index("--disc") + 1]):
+                return a[a.index("--disc") + 1]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
 def disc_of(game):
-    """The disc recorded in the game's LOCATIONS.md for the Main laptop (a path that exists), or None."""
+    """The disc recorded in the game's LOCATIONS.md for the Main laptop (a path that exists), else the one the tool or an earlier run used, or None."""
     p = game.get("locations")
     if not p or not os.path.exists(p):
-        return None
+        return disc_seen(game)
     text, mach, base, col = Path(p).read_text(encoding="utf-8", errors="replace"), None, Path(game["dir"]), None
-    suf = SUFFIX.get(CONS.get(game["console"], ""), ())
+    suf = SUFFIX.get(CONS.get(game["console"], ""), ()) + tuple(__import__("gm_srvcons").of(game["console"]).get("opens", ()))
     for line in text.splitlines():
         if line.startswith("## "):
             mach, col = ("main" if "main laptop" in line.lower() else "other"), None
@@ -49,7 +79,12 @@ def disc_of(game):
             c = Path(m) if re.match(r"[A-Za-z]:\\", m) else base / m
             if c.exists():
                 return str(c)
-    return None
+    return disc_seen(game)
+
+
+def disc_for(game):
+    """A queue's game added with no disc named: the recorded one (disc_of), else the first disc or packed disc in its own folder."""
+    return disc_of(game) or __import__("gm_srvbatch")._fresh(game["dir"], SUFFIX.get(CONS.get(game["console"], ""), ()))
 
 
 def remote_dp():
@@ -63,7 +98,7 @@ def command(game, machine, remote_project=None, disc=None):
     if not con:
         raise ValueError("The kit's onboarding tool cannot do %s games." % game["console"])
     disc = disc or disc_of(game)  # a disc the wizard listed, or the one LOCATIONS.md records
-    argv = [sys.executable, str(TOOL), "--project", game["dir"], "--console", con, "--name", game["name"], "--until", "symbols"]
+    argv = [sys.executable, str(TOOL), "--project", game["dir"], "--console", con, "--name", game["name"], "--until", "window"]
     if disc:
         argv += ["--disc", disc]
     return where_to_run(argv, machine, remote_project)
@@ -74,14 +109,13 @@ def where_to_run(argv, machine, remote_project=None):
     if machine == "Main laptop":
         argv += ["--here", "--user-started"]  # he started it from this page: the tool lets the heavy stages run, below normal priority
     else:
-        dp = remote_dp()
-        dp = dp.get(machine.lower()) if isinstance(dp, dict) else dp  # machines.local.json: {"laptop2": path, "magnus": path}
+        dp = gm_hosts.dp_of(machine)  # a built-in machine: machines.local.json onboard_remote_dp; an added one: its own kit folder
         if not dp:
             raise ValueError("Where the onboarding copy of DecompPipeline lives on %s is not recorded (the tool's --remote-dp, or "
                              "onboard_remote_dp in machines.local.json), so it cannot run there yet." % machine)
         if not remote_project:
             raise ValueError("The game's folder on %s is not recorded in its LOCATIONS.md (the tool needs --remote-project)." % machine)
-        argv += ["--host", machine.lower(), "--remote-project", remote_project, "--remote-dp", dp]
+        argv += ["--host", gm_hosts.host_of(machine), "--remote-project", remote_project, "--remote-dp", dp, "--dedicated"]  # he picked this machine: the run may use all of it
     return argv, "py -3.12 " + " ".join('"%s"' % a if " " in a else a for a in argv[1:] if a != sys.executable)
 
 
@@ -98,29 +132,56 @@ def eligibility(game, disc=None):
 
 
 def remote_path(game, m):
-    """The game's folder on machine m as its LOCATIONS.md records it, or None (the same reading the prompt's PROJECT line uses)."""
+    """The game's folder on machine m as its LOCATIONS.md records it, or None (the same reading the prompt's PROJECT line uses).
+    A machine he added: its games folder with the game's place under Integrations (gm_hosts.game_dir_on)."""
+    if gm_hosts.is_added(m):  # the folder its Onboard ran in there (its verdicts), so a later check naming another games folder never moves a game in flight
+        there, d = gm_hosts.onboarded_on(game)
+        return d if there == m and d else gm_hosts.game_dir_on(game, m)
     for e in (game.get("loc") or {}).get(m, []):
         if (re.search(r"project|checkout|clone|new work goes in|workspace", e["what"], re.I) and not re.search(r"absent|removed|no ", e["what"], re.I)
                 and "..." not in e["path"] and "dpwork" not in e["path"]):
             return e["path"]
-    return None
+    there, d = gm_hosts.onboarded_on(game)  # its Onboard ran there over ssh: the folder the tool's verdicts name
+    return d if there == m else None
+
+
+def is_new(game):
+    """No onboarding stage has run for this game yet, here or on another machine (its verdicts come back here)."""
+    return state_from(verdicts(game)) is None if game.get("dir") else True
+
+
+def onboard_path(game, m):
+    """remote_path, and for a new game the folder its Onboard makes there (Onboard is the step that sets a game up on a machine).
+    A new game counts as new until its Onboard has run on another machine: while its first Onboard runs, the stages it already
+    finished are not a home elsewhere (2026-12-07, the route check: the step's page answer failed right after the wizard's start)."""
+    there = gm_hosts.onboarded_on(game)[0]
+    return remote_path(game, m) or (gm_hosts.new_game_dir(game, m) if m != "Main laptop" and (is_new(game) or there in (None, m)) else None)
 
 
 def picks(game, disc=None, cmd=None):
     """Machines to offer: [{m, ok, why}], the default first. A held laptop2 or an unrecorded remote says so plainly.
     cmd: another step's command builder with the same arguments (Raw C and Boot reuse this)."""
-    cmd = cmd or command
+    ob = cmd is None  # Onboard itself: every machine is listed, each with one true reason when it cannot take it
+    cmd, where = cmd or command, onboard_path if cmd is None else remote_path
     first = gm_prompt.machine(game["console"])
-    out = []
-    for m in ([first, "Main laptop"] if first != "Main laptop" else ["Main laptop"]):
-        if m == "laptop2" and HOLD.exists():
-            out.append({"m": m, "ok": False, "why": "laptop2 is on hold, so nothing runs there."})
+    out, rest = [], [n for n in gm_hosts.names() if n not in (first, "Main laptop") and not gm_hosts.is_added(n)] if ob else []
+    for m in ([first, "Main laptop"] if first != "Main laptop" else ["Main laptop"]) + rest + gm_hosts.added_names():  # then the machines he added
+        if gm_hosts.on_hold(m):
+            out.append({"m": m, "ok": False, "why": "%s is on hold, so nothing runs there." % m})
+            continue
+        if ob and gm_hosts.no_bios(m, game["console"]):
+            out.append({"m": m, "ok": False, "why": "%s has no %s BIOS, so %s games are set up on %s." % (m, game["console"], game["console"], first)})
+            continue
+        off = gm_hosts.offer(game, m) if gm_hosts.is_added(m) else None  # not set up yet, or the game's files are on another machine
+        if off:
+            out.append(off)
             continue
         try:
-            cmd(game, m, remote_path(game, m), disc)
-            out.append({"m": m, "ok": True, "why": ""})
+            cmd(game, m, where(game, m), disc)
+            out.append(dict({"m": m, "ok": True, "why": ""}, **({"autostop": True} if gm_hosts.stops(m) else {})))
         except ValueError as e:  # plain words on screen, the tool's own terms under Details
-            plain = ("%s is on, but this game is not set up there yet, so this step cannot run there." % m) if m != "Main laptop" else "It cannot run on this laptop yet."
+            plain = ("It cannot run on this laptop yet." if m == "Main laptop" else "The app does not know where the kit is on %s yet." % m if "DecompPipeline lives" in str(e) else str(e) if "cannot do" in str(e)
+                     else "%s is on, but this game is not set up there yet, so this step cannot run there." % m)
             out.append({"m": m, "ok": False, "why": plain, "det": str(e)})
     return out
 
@@ -136,20 +197,22 @@ def read_stages(game, names, says, since=0, keep_done=False):
             v = json.loads((d / (s + ".json")).read_text(encoding="utf-8"))
             if old and not (keep_done and v.get("status") in ("ok", "not-applicable")):
                 raise OSError("older than this run")
-            out.append({"stage": s, "say": says.get(s, s), "status": v.get("status", "none"), "message": v.get("message", ""), "at": v.get("at", "")})
+            out.append({"stage": s, "say": says.get(s, s), "status": v.get("status", "none"), "message": v.get("message", ""), "at": v.get("at", ""), "was": v.get("was", ""),
+                        "missing": v.get("missing") or [], "supply": v.get("supply") or ""})
         except (OSError, ValueError):
             out.append({"stage": s, "say": says.get(s, s), "status": "none", "message": "", "at": ""})
     return out
 
 
 def verdicts(game, since=0):
-    """The six stages from the tool's verdict files."""
-    return read_stages(game, STAGES, SAYS, since, keep_done=True)
+    """The six stages from the tool's verdict files, then each EXTRA stage that has a verdict (marked extra)."""
+    extra = [dict(x, extra=True) for x in read_stages(game, EXTRA, SAYS, since, keep_done=True) if x["status"] != "none"]
+    return read_stages(game, STAGES, SAYS, since, keep_done=True) + extra
 
 
 def state_from(stages):
-    """done / failed / part from the six verdicts, or None when none of them ran."""
-    st = [x["status"] for x in stages]
+    """done / failed / part from the six verdicts (extras left out), or None when none of them ran."""
+    st = [x["status"] for x in stages if not x.get("extra")]
     if all(x == "ok" or x == "not-applicable" for x in st):
         return "done"
     if "error" in st:

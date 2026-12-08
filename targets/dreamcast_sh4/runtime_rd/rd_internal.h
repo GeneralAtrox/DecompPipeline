@@ -35,6 +35,7 @@ extern const int rd_nprotos;
 
 /* rd_mem.c */
 int rd_is_code(u32 addr);
+u32 rd_code(u32 a);
 int rd_page_guarded(u32 addr);
 void rd_page_open(u32 addr);
 void rd_page_close(u32 addr);

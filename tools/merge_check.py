@@ -14,8 +14,11 @@ These are the rules nothing else enforces, each a scan of the tracked files:
   kill    no kill by image name (taskkill /IM, pkill, killall, Stop-Process -Name): stop only a PID you started
   index   every tools/, tools/AutoOnboard/ and core/ .py says what it does in a docstring; one new since the rule
           names "Nearest existing: <tool> - <why it doesn't fit>"; docs/TOOLS.md's tool list is the generated one
+  selfcheck  every step of every console resolves the kit's own imports and scripts, imports written inside functions too
+          (tools/AutoOnboard/onboard_selfcheck.py); a third-party package this machine lacks is only printed, not refused
   landing the commits being merged (merge base..HEAD) keep AGENTS.md's proof rules: a kit host-C change carries an
-          ASan: line (tools/asan_landing.py); not allow-listed. (The Fails-before: trailer went with the test-first
+          ASan: line (tools/asan_landing.py), and a change to the user's onboarding route a Route: line from a
+          fresh-disc route check (tools/route_landing.py, tools/route_check.py); not allow-listed. (The Fails-before: trailer went with the test-first
           rule the user dropped, 2026-11-25.)
 Known hits are listed in tools/merge_allow.txt (check, count, path, what). A hit past its allowance is refused, and the
 allow-list may only shrink: a merge that adds a line to it or raises a count over the base's copy is refused too.
@@ -233,7 +236,27 @@ def check_index(root, files):
     return out
 
 
-CHECKS = (check_size, check_game, check_drift, check_x360, check_path, check_kill, check_index)
+def check_selfcheck(root, files):
+    """The tree's own `autoonboard.py --console all --selfcheck`: a kit module, kit script or stage file a step needs that is missing or
+    does not parse is a finding (2026-12-07: the boot stage alone failed minutes in on `import gdrom`)."""
+    script = root / "tools" / "AutoOnboard" / "autoonboard.py"
+    try:
+        r = subprocess.run([sys.executable, str(script), "--console", "all", "--selfcheck"], capture_output=True, timeout=300, cwd=root)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return [("selfcheck", "tools/AutoOnboard/onboard_selfcheck.py", f"the self-check did not run ({type(e).__name__})", 1)]
+    line = next((ln for ln in reversed(r.stdout.decode("utf-8", "replace").splitlines()) if ln.startswith("SELFCHECK ")), None)
+    if line is None:
+        return [("selfcheck", "tools/AutoOnboard/onboard_selfcheck.py", "no result: " + (r.stderr.decode("utf-8", "replace").strip().splitlines() or ["?"])[-1][:120], 1)]
+    out = []
+    for con, res in json.loads(line[10:])["consoles"].items():
+        out += [("selfcheck", h["file"], f"{con}: kit module {h['module']} {h['why']} (step {h['steps'][0]})", 1) for h in res["kit"]]
+        out += [("selfcheck", "tools/AutoOnboard", f"{con}: kit script {h['path']} missing (step {h['steps'][0]})", 1) for h in res["tools"]]
+        for h in res["packages"]:
+            print(f"merge_check: note: {con}: Python package {h['package']} is not installed on this machine (step {h['steps'][0]})")
+    return out
+
+
+CHECKS = (check_size, check_game, check_drift, check_x360, check_path, check_kill, check_index, check_selfcheck)
 
 
 def landing(root, ref):
@@ -242,7 +265,8 @@ def landing(root, ref):
     if not mb:
         return []
     import asan_landing
-    return [f"landing: {b}" for b in asan_landing.problems(f"{mb}..HEAD", cwd=root)]
+    import route_landing
+    return [f"landing: {b}" for b in asan_landing.problems(f"{mb}..HEAD", cwd=root) + route_landing.problems(f"{mb}..HEAD", cwd=root)]
 
 
 def parse_allow(text):

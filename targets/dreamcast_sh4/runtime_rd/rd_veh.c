@@ -278,7 +278,7 @@ static LONG call_trap(CONTEXT *c)
 {
     const u32 *sp = (const u32 *)(uintptr_t)c->Esp;
     if (sp[0] < g_mod_lo || sp[0] >= g_mod_hi) return EXCEPTION_CONTINUE_SEARCH;
-    u32 target = tcrt_fold(c->Eip), r[4] = {0}, fr[8] = {0}, st[8] = {0}, lo[4] = {0}; /* 0x0c... form too */
+    u32 target = rd_code(c->Eip), r[4] = {0}, fr[8] = {0}, st[8] = {0}, lo[4] = {0}; /* 0x0c... form, code mirrors */
     const RdProto *p = find_proto(target);
     char ret = p && p->ret != '?' ? p->ret : rd_guess_ret(sp, c->Ebp, g_mod_lo, g_mod_hi);
     int ni = 0, nf = 0, ns = 0;

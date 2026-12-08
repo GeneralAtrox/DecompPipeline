@@ -35,8 +35,13 @@ import re
 from dataclasses import dataclass, field
 
 from .decode import CTRL, SYSR, SYSTEM, Insn, decode, disasm
-from .gconst import in_const, table_unsigned, wide_const
-from .framestore import nan_stores
+from . import jmpshape
+from .gconst import def_table, in_const, table_unsigned, wide_const
+from .jumptab import call_widths, loaded_table, sled_stop, sled_table, width_table
+from .csize import compact, fill_call_args, fit  # noqa: F401  (compact: tools/tx_keep, dp_judge)
+from .framestore import (fpscr_pool_word, fpscr_restore, fpscr_spill, fpu_quiet_after, fr_after_call, saved_only)
+from .framestore import arith_made, bit_sources, nan_mixed
+from .framestore import float_arith as arith_in
 from .sqmodel import SQ_HELPERS, SQ_WRITE, sq_callee_bytes, sq_callee_helpers
 
 
@@ -106,6 +111,7 @@ class Signature:
     t_state: bool = False           # T handed over like r8..r14: a callee's T read after it (meta "t_out"), or the
                                     # function's own, read by its callers (meta "t_export"; TcTflag)
     stack_offsets: dict | None = None   # {parameter name: byte offset of its stack slot at entry} (meta stack_offset)
+    r_live: dict | None = None      # {callee: r8..r14 the oracle's mocked call changes} (meta "r_live", TcLive)
 
     @classmethod
     def from_meta(cls, meta):
@@ -121,7 +127,8 @@ class Signature:
                    frozenset(r for regs in (meta.get("r_out") or {}).values() for r in regs.split(","))
                    | frozenset(meta.get("r_exports") or ()),
                    *fpscr_sz(meta.get("fpscr_sz")), t_state=bool(meta.get("t_out") or meta.get("t_export")),
-                   stack_offsets={p["name"]: p.get("stack_offset", -1) for p in meta["params"] if p["storage"] == "stack"})
+                   stack_offsets={p["name"]: p.get("stack_offset", -1) for p in meta["params"] if p["storage"] == "stack"},
+                   r_live={int(c, 16): frozenset(r for r in v if r in STATE) for c, v in (meta.get("r_live") or {}).items()})
 
     @classmethod
     def generic(cls, addr):
@@ -147,6 +154,17 @@ DR_OPS = {"fadd": "sh4_dadd", "fsub": "sh4_dsub", "fmul": "sh4_dmul", "fdiv": "s
           "fcmp/eq": "sh4_dcmpeq", "fcmp/gt": "sh4_dcmpgt", "float": "sh4_dfloat", "ftrc": "sh4_dftrc",
           "fcnvsd": "sh4_fcnvsd", "fcnvds": "sh4_fcnvds"}
 FPSCR_PR = 0x00080000
+# an integer register compared with itself as a whole operand (never fr: fr == fr is a NaN test)
+SELF_CMP = re.compile(r"(?:(?<=\()|(?<== )|(?<=& )|(?<=\| )|(?<=!))\b(r1[0-5]|r[0-9]) (==|!=) \1\b(?=\)|;| &&| \|\|| \?)")
+# `(K & x) == C` with a bit of C outside K is constant in the game itself (clang's -Wtautological-bitwise-compare)
+MASK_CMP = re.compile(r"\((?:(0x[0-9a-f]+)u & (\w+)|(\w+) & (0x[0-9a-f]+)u)\) (==|!=) (0x[0-9a-f]+)u\b")
+
+
+def _mask_cmp(m):
+    k, c = int(m.group(1) or m.group(4), 16), int(m.group(6), 16)
+    if c & ~k:
+        return "0u" if m.group(5) == "==" else "1u"
+    return m.group(0)
 
 
 def F(k):
@@ -333,7 +351,7 @@ def reads(i: Insn):
         return {n}
     if o == "movca.l":
         return {"r0", n}
-    if o in ("clrs", "sets", "ldtlb"):
+    if o in ("clrs", "sets", "ldtlb") or (o in ("sub", "xor") and n == m):   # (`xor rN,rN` is 0 whatever rN held)
         return set()
     if o in ("nop", "rts", "rte", "sleep", "bra", "bsr", "bsrl", "bt", "bf", "bt/s", "bf/s", "trapa", "illegal", "clrt",
              "sett", "clrmac", "div0u", "mov#", "mova", "mov.l@pc", "mov.w@pc", "movt") or o.endswith("@gbr_ld"):
@@ -384,7 +402,8 @@ class FunctionTranslator:
         # the function's ranges in the workspace's catalog ([(lo, hi)], hi exclusive: state/function_bodies.txt), for
         # the catalog's ranges of the function's body (state/function_bodies.txt) are its body too, where meta.json's
         # blocks miss some: PS2 8c17e520's last block (`rts` and its slot), Spawn 8c063f20's 8c063f30..8c063f4e
-        self.ranges = list(ranges or ())
+        # (but a range starting at a callee meta lists: the oracle calls it there, Dynamite Cop 8c02a800's 8c02a684)
+        self.ranges = [(lo, hi) for lo, hi in ranges or () if lo == entry or lo not in (sig.callees or {})]
         self.entries = set(entries or ())
         self.comments = comments
         self.insns: dict[int, Insn] = {}     # every decoded instruction (primary and slots)
@@ -392,6 +411,7 @@ class FunctionTranslator:
         self.slots: set[int] = set()
         self.leaders: set[int] = {entry}
         self.switches: dict[int, list] = {}  # computed-jump address -> [targets]
+        self.sleds: dict[int, int] = {}      # braf address -> slots: the census's unbounded sleds (jumptab.sled_table)
         self.used: set[str] = set()
         self.labels_used: set[int] = set()
         self.notes: list[str] = []
@@ -408,12 +428,12 @@ class FunctionTranslator:
         self._set_in = None         # set_args: the argument registers set since the entry or the last call
         self._ident_in = None       # float_idents: the identity constants each float register may hold
         self._arith_in = None       # float_arith: the float registers that certainly hold an arithmetic result
-        self._nan_st = None         # nan_stores: the stores of such a result whose word is read back as an integer
         self._fpscr_free = None     # fpscr_free: the sts/lds fpscr that only set FPSCR's untracked bits
         self.fpscr_why = None       # fpscr_free: why it refused, where the reason is known
         self.recursive = False      # the function calls itself: the body is the helper `body`, given r15 and PR
         self.sp_input = False       # the port form: every function's body is `body`, given r15 and PR (as recursive)
         self.call_helper = False    # calls to callees DP's meta does not list go through the tx_call helper (size)
+        self.fill_args = True       # fill_call_args (off: fit's last resort for size)
         self.emitted: dict[int, list] = {}  # non-branch instruction -> its C lines (before any mutation)
         self.span: dict[int, list] = {}     # node -> [first, end) of its lines in the emitted items
         self.simplify = set()               # sh4translate.simplify.PASSES to apply
@@ -525,7 +545,8 @@ class FunctionTranslator:
         decided = {}
         for _ in range(8):
             self._traverse(decided)
-            final = {a: self._decide(a) for a in self.primary if self.insns[a].op in ("jsr", "bsrf", "jmp", "braf")}
+            final = {a: self._decide(a) for a in self.primary
+                     if self.insns[a].op in ("jsr", "bsrf", "jmp", "braf") or a in self.dec_used}
             if final == self.dec_used:
                 self.switches = {a: list(d[1]) for a, d in final.items() if d and d[0] == "table"}
                 return
@@ -534,76 +555,18 @@ class FunctionTranslator:
 
     def _decide(self, a):
         i = self.insns[a]
+        op = self.jsr_local.get(a, i.op)  # (a call into the body, now a bsrl: decided as the call it was)
         c = wide_const(self, a, R(i.m))
         if c is not None:
-            return ("const", fold_p0((c + a + 4) & U32 if i.op in ("bsrf", "braf") else c))
+            return ("const", fold_p0((c + a + 4) & U32 if op in ("bsrf", "braf") else c))
         if i.op in ("jmp", "braf"):
             t = self.resolve_table(a)
             if t:
                 return ("table", tuple(fold_p0(x) for x in t))
-            t = self.width_table(a) if i.op == "braf" else None
+            t = (width_table(self, a) or sled_table(self, a) if i.op == "braf" else loaded_table(self, a)) or def_table(self, a)
             if t:
                 return ("table", t)
         return None
-
-    def width_table(self, a):
-        """Targets of a braf into the code after it whose offset the code before it bounds (hand-written asm: `and #7,r0; shll2 r0; braf
-        r0` jumps into a run of bra's; PS2 8c189000 shifts flag bits into r9 by rotcl in a local subroutine, then `shll2 r9; braf r9`). A
-        forward pass from the entry values each register by its bit width and its known-zero low bits (a local subroutine's rts returns to
-        its own call; a mocked callee changes r0); the targets are a + 4 + (k << tz) below 1 << w. None when that is more than 64 targets
-        or one is no code of the body."""
-        reg = int(R(self.img.insn(a).m)[1:])
-        st = self._widths().get(a)
-        if st is None:
-            return None
-        w, tz = st[reg]
-        n = 1 << max(w - tz, 0)
-        if n > 64:
-            return None
-        out = tuple((a + 4 + (k << min(tz, 31))) & U32 for k in range(n))
-        if tz == 2 and not all(self.local(t) for t in out):
-            self._bra_run(out)
-        return out if all(self.local(t) and self.img.has(t, 2) for t in out) else None
-
-    def _bra_run(self, slots):
-        """The case slots of a `shll2 rN; braf rN` table that the body misses (Ghidra cannot see where a braf on a flag word goes, so the
-        slots and the cases they `bra` to are code in no function: Spawn 8c0703ba's clip table at 8c070d3a, `nop nop`, then `bra X; nop`
-        six times, the cases up to 8c070e5f). When every missing slot is two nops, or a `bra` with a nop in its slot to code of the body or
-        to code below the next body address after the run, and no other function's entry lies in what is missing, that code is body too
-        (self.ranges, as the catalog's own ranges are)."""
-        miss = [t for t in slots if not self.local(t)]
-        if not miss or not self.local(slots[-1] + 4) or miss != list(slots[len(slots) - len(miss):]):
-            return
-        lo, tops = miss[0], []
-        for t in miss:
-            if not self.img.has(t, 4):
-                return
-            i, j = self.img.insn(t), self.img.insn(t + 2)
-            if i.op == "nop" and j.op == "nop":
-                continue
-            if i.op != "bra" or j.op != "nop" or not self.img.has(i.ea, 2):
-                return
-            if not self.local(i.ea):
-                tops.append(i.ea)
-        hi = max(tops + [slots[-1] + 4])
-        while not self.local(hi) and hi - lo < 0x800:
-            hi += 2
-        if not self.local(hi) or any(lo <= e < hi for e in self.entries if e != self.entry):
-            return
-        if any(not self.local(i.ea) and not lo <= i.ea < hi for i in (self.img.insn(t) for t in miss if self.img.insn(t).op == "bra")):
-            return
-        a = lo
-        while a < hi:
-            if self.local(a):
-                a += 2
-                continue
-            e = a
-            while e < hi and not self.local(e):
-                e += 2
-            if not self.img.has(a, e - a):
-                return
-            self.ranges.append((a, e))
-            a = e
 
     def _widths(self):
         """{address: (w, tz) per r0..r15 before it} over the paths width_table follows (context-sensitive returns)."""
@@ -676,7 +639,7 @@ class FunctionTranslator:
                     if r is not None:
                         nxt = [(x + 4, r)]
                 elif i.op in ("bsr", "bsrf", "jsr"):
-                    nxt = [(x + 4, (top,) + s[1:])]
+                    nxt = [(x + 4, call_widths(self, x, s))]
                 elif i.op in ("braf", "jmp"):
                     d = self.dec_used.get(x)
                     nxt = [(t, s) for t in (d[1] if d and d[0] == "table" else ())]
@@ -684,7 +647,7 @@ class FunctionTranslator:
                     nxt = [(i.ea, s)]
                 elif i.op in ("bt", "bf", "bt/s", "bf/s"):
                     nxt = [(x + (4 if slot else 2), s), (i.ea, s)]
-                elif i.op not in ("rte", "illegal", "sleep", "trapa"):
+                elif i.op not in ("rte", "illegal", "sleep"):
                     nxt = [(x + 2, step(s, i))]
                 for y, sy in nxt:
                     old = ins.get(y)
@@ -709,6 +672,7 @@ class FunctionTranslator:
         self.fall_out = {}
         self.pr_targets = set()
         self.local_calls = set()
+        self.jsr_local = {}
         work, seen = [self.entry], set()
         while work:
             a = work.pop()
@@ -726,7 +690,7 @@ class FunctionTranslator:
             self.insns[a] = i
             self.primary.add(a)
             succ = []
-            if i.op in ("illegal", "sleep", "rte", "trapa"):
+            if i.op in ("illegal", "sleep", "rte"):
                 raise TranslateError(f"unsupported instruction at {a:08x}: {disasm(i)}")
             if i.delayed:
                 s = self.img.insn(a + 2)
@@ -737,6 +701,14 @@ class FunctionTranslator:
             if i.op in ("jsr", "bsrf", "jmp", "braf"):
                 d = decided[a] if a in decided else self._decide(a)
                 self.dec_used[a] = d
+                if i.op in ("jsr", "bsrf") and d and d[0] == "const" and self.local(d[1]) and d[1] != self.entry \
+                        and not self.halts_at(d[1]):
+                    # a jsr/bsrf of a constant inside the body (a shared tail the packet lists as its own code): DP's
+                    # oracle runs it there (TcOracle.entersCallee: leaving the body is a call, entering it is not),
+                    # so it is a local subroutine, as a bsr into the body is
+                    self.jsr_local[a] = i.op
+                    i = self.insns[a] = dataclasses.replace(i, op="bsrl", ea=d[1])
+                    self.local_calls.add(a)
             if i.delayed and self.insns[a + 2].op == "lds" and self.insns[a + 2].imm == 2 and not (
                     i.op == "bra" and not self.local(i.ea)):
                 # (in the slot of a tail jump PR is restored for the callee to return with: the function's own return
@@ -819,7 +791,8 @@ class FunctionTranslator:
 
     def symexec(self, lo, hi):
         """Symbolic values of the registers after running [lo, hi) straight-line: ('c', v) constant,
-        ('x', reg, scale, add) affine in reg's value at lo, ('ld', size, base, reg, scale, add) a table load."""
+        ('x', reg, scale, add) affine in reg's value at lo, ('ld', size, base, reg, scale, add) a table load (then
+        extra, an added constant, and mul, the entry's multiplier: entry * mul + extra)."""
         st = {R(k): ("x", R(k), 1, 0) for k in range(16)}
         a = lo
         while a < hi:
@@ -849,6 +822,8 @@ class FunctionTranslator:
                     v = ("x", x[1], x[2] * k, x[3] * k)
                 elif k and x[0] == "c":
                     v = ("c", (x[1] * k) & U32)
+                elif k and x[0] == "ld":    # a table entry scaled before the jump (WinCE: extu.b; shll; braf)
+                    v = x[:6] + ((x[6] if len(x) > 6 else 0) * k, (x[7] if len(x) > 7 else 1) * k)
                 elif o == "add#" and x[0] in "xc":
                     v = (x[0], x[1], x[2], x[3] + i.imm) if x[0] == "x" else ("c", (x[1] + i.imm) & U32)
                 elif o == "add":
@@ -861,10 +836,10 @@ class FunctionTranslator:
                         v = ("x", x[1], x[2], x[3] + y[1])
                     elif x[0] == "x" and y[0] == "x" and x[1] == y[1]:
                         v = ("x", x[1], x[2] + y[2], x[3] + y[3])     # add r1,r1: GCC's index doubling
-                    elif x[0] == "ld" and y[0] == "c" and len(x) == 6:
-                        v = x + (y[1],)
-                    elif x[0] == "c" and y[0] == "ld" and len(y) == 6:
-                        v = y + (x[1],)
+                    elif x[0] == "ld" and y[0] == "c":
+                        v = x[:6] + ((x[6] if len(x) > 6 else 0) + y[1],) + x[7:]
+                    elif x[0] == "c" and y[0] == "ld":
+                        v = y[:6] + ((y[6] if len(y) > 6 else 0) + x[1],) + y[7:]
                 st[n] = v or ("?",)
             elif o in ("mov.w@r0_ld", "mov.l@r0_ld", "mov.b@r0_ld", "mov.w@_ld", "mov.l@_ld"):
                 size = {"b": 1, "w": 2, "l": 4}[o[4]]
@@ -972,6 +947,7 @@ class FunctionTranslator:
             return None
         size, base, reg, scale, add = v[1], v[2], v[3], v[4], v[5]
         extra = v[6] if len(v) > 6 else 0
+        emul = v[7] if len(v) > 7 else 1
         b = self.bound(blk, reg)
         if b is None:
             return None
@@ -991,7 +967,7 @@ class FunctionTranslator:
             else:
                 e = self.img.data[ea - self.img.base]
                 e = e - 0x100 if e & 0x80 and not uns else e
-            t = (e + extra + (a + 4 if i.op == "braf" else 0)) & U32
+            t = (e * emul + extra + (a + 4 if i.op == "braf" else 0)) & U32
             if t & 1 or not self.img.has(t, 2):
                 return None
             out.append(t)
@@ -1057,7 +1033,8 @@ class FunctionTranslator:
         elif target_expr.startswith("0x"):
             regs = set(cal.get(int(target_expr[:-1], 16), self.ALL_ARGS))
         else:
-            regs = set().union(*cal.values()) | self.set_args(self.cur) if cal else set(self.ALL_ARGS)
+            # (meta lists no callee at all: still only what the function set, all the oracle's CA line holds)
+            regs = set().union(*cal.values()) | self.set_args(self.cur)
         listed = cal is not None and target_expr.startswith("0x") and int(target_expr[:-1], 16) in cal
         if cal is not None:
             # an address in the function's own frame goes along even where DP does not compare it (its R12 rule):
@@ -1087,6 +1064,13 @@ class FunctionTranslator:
                 L.append(f"a.rlo[{k}] = r{k};")
                 self.use(f"r{k}")
         return pre + L
+
+    def entry_args(self):
+        """r4..r7 that no parameter names but a callee DP's meta lists takes, or a call emitted hands on (call_reads: an
+        unlisted callee gets them all): the original hands it the caller's value (Dynamite Cop 8c0b0aa0 passes its entry
+        r7 to 8c0b0f40; Tech Romancer 8c06d0e0 falls into 8c06d0e2), which the runtime holds at entry (the vector's R)."""
+        took = {r for regs in [*(self.sig.callees or {}).values(), *self.call_reads.values()] for r in regs}
+        return took & {"r4", "r5", "r6", "r7"} - {st for _, _, st in self.sig.params}
 
     def frame_regs(self, a):
         """The registers that may hold an address in the function's own stack frame (r15 plus or minus something) right before the call at
@@ -1221,60 +1205,8 @@ class FunctionTranslator:
         return {}
 
     def float_arith(self, a):
-        """The float registers that hold an arithmetic result on every path to the instruction at a (a delay slot
-        included): a forward must-analysis from fadd, fsub, fmul, fdiv, fmac, fsqrt, fsrra, fipr and ftrv through
-        register moves. A NaN such a result holds is, in the judge's reference, the one quiet NaN 0x7fc00000 (its
-        emulator keeps no payload), where the PC's FPU makes 0xffc00000 or keeps an operand's: flds of one (its bits
-        to FPUL, then to an integer register, where the judge compares bits) takes it as the reference does."""
-        if self._arith_in is None:
-            made = {"fadd", "fsub", "fmul", "fdiv", "fmac", "fsqrt", "fsrra"}
-
-            def step(f, i):
-                o, fn = i.op, F(i.n)
-                w = fpu_writes(i) or set()
-                g = f - w
-                if o in made:
-                    return g | {fn}
-                if o == "fipr":
-                    return g | {F(i.n + 3)}
-                if o == "ftrv":
-                    return g | {F(i.n + k) for k in range(4)}
-                if o == "fmov" and F(i.m) in f:
-                    return g | {fn}
-                if o == "fmov.d":
-                    (bn, xn, yn), (bm, xm, ym) = pair(i.n), pair(i.m)
-                    if bn == bm == "fr":
-                        return g | {F(x) for x, y in ((xn, xm), (yn, ym)) if F(y) in f}
-                return g
-
-            def node(f, a):
-                i = self.insns[a]
-                slot = self.insns.get(a + 2) if i.delayed else None
-                if slot:
-                    f = step(f, slot)
-                if i.op in ("bsr", "bsrf", "jsr"):
-                    return f - {"fr0"}      # a callee hands back fr0 only
-                return step(f, i)
-            fin = {self.entry: frozenset()}
-            work = [self.entry]
-            while work:
-                x = work.pop()
-                out = frozenset(node(set(fin[x]), x))
-                for y in self.succ.get(x, ()):
-                    if y not in self.insns:
-                        continue
-                    old = fin.get(y)
-                    new = out if old is None else old & out
-                    if new != old:
-                        fin[y] = new
-                        work.append(y)
-            self._arith_in = fin
-            self._arith_step = step
-        if a in self._arith_in:
-            return set(self._arith_in[a])
-        if a - 2 in self._arith_in and a - 2 in self.insns and self.insns[a - 2].delayed:
-            return self._arith_step(set(self._arith_in[a - 2]), self.insns[a - 2])
-        return set()
+        """The float registers that hold an arithmetic result on every path to the instruction at a (framestore)."""
+        return arith_in(self, a)
 
     def fpscr_free(self):
         """The addresses of `sts fpscr,Rn` and `lds Rm,fpscr` that leave out nothing DP's judge compares: the value read goes only through
@@ -1292,7 +1224,12 @@ class FunctionTranslator:
                                                   "ftrv", "fcnvsd", "fcnvds") for i in self.insns.values())
         keep = 0x00380000 | (0x00040003 if rounds else 0)   # FR, SZ, PR (and DN, RM)
         modes0 = not any(i.op in ("fschg", "fpchg") for i in self.insns.values())   # SZ = PR = 0 throughout
-        if not stss or any(self.insns[a].op in ("sts.l", "lds.l") and SYSR.get(self.insns[a].imm) == "fpscr" for a in self.insns):
+        fps = self.sig.fpscr_state
+        mem = {a for a, i in self.insns.items() if i.op in ("sts.l", "lds.l") and SYSR.get(i.imm) == "fpscr"}
+        # (an `sts.l fpscr,@-r15` saves the caller's FPSCR in the frame: its `lds.l @r15+,fpscr` restores it, fpu_modes
+        # takes the modes saved; Speed Devils' renderers save it, fschg, and restore it in their epilogue)
+        frame_saved = any(self.insns[a].op == "sts.l" and R(self.insns[a].n) == "r15" for a in mem)
+        if (not stss or mem) and not (fps and (stss or ldss or mem)):
             self._fpscr_free = set()
             return self._fpscr_free
 
@@ -1309,21 +1246,73 @@ class FunctionTranslator:
             pass
 
         used = set()
+        # With meta fpscr_state the runtime holds the whole FPSCR (sh4_sts_fpscr reads it as the original does), so a value read
+        # may go anywhere (tested, stored, handed on: SegaRally2's float compares test the cause bits and pass FPSCR to their
+        # handler); only what an lds loads is checked. `xor` with a constant may flip PR (fpu_modes follows it), and `and`/`or`/
+        # `xor` with a register whose possibly-set bits (msk) leave FR, SZ, PR (RM, DN) alone keeps them (pr_keep). An lds of a
+        # value not followed so is still right where no FPU instruction whose meaning the modes change can run after it
+        # (fpu_quiet_after: NFL 2K 8c0670e8 sets FPSCR from its parameter), and `lds.l` of a pool constant is that constant.
+        self._pr_keep = set()
+
+        def mstep(i, c, msk):
+            """msk after i: {register: the bits it may have set} where fewer than all (constants, `and`, copies)."""
+            o, n, m = i.op, R(i.n), R(i.m)
+            g = {k: v for k, v in msk.items() if k not in writes(i)}
+
+            def mk(r):
+                return c[r] if r in c else msk.get(r, U32)
+            v = (mk(n) & mk(m) if o == "and" else mk(n) | mk(m) if o in ("or", "xor") else mk(m) if o == "mov"
+                 else mk("r0") & (i.imm & 0xff) if o == "and#" else mk("r0") | (i.imm & 0xff) if o in ("or#", "xor#")
+                 else U32)
+            if v != U32:
+                g["r0" if o.endswith("#") else n] = v
+            c2 = konst(i, c)    # (a constant is its own bits, kept where paths with different constants meet)
+            g.update({r: c2[r] for r in writes(i) if r in c2})
+            return g
 
         def step(st, i):
-            may, must, c = st
+            may, must, c, neg, msk = st     # neg: copies held complemented (a `not`: Dynamite Cop 8c0da934 clears SZ so)
             o, n, m = i.op, R(i.n), R(i.m)
             rd = set(reads(i))
+            msk2 = mstep(i, c, msk)
             if o == "sts" and SYSR.get(i.imm) == "fpscr":
-                return may | {n}, must | {n}, konst(i, c)
+                return may | {n}, must | {n}, konst(i, c), neg - {n}, msk2
             if o == "lds" and SYSR.get(i.imm) == "fpscr":
-                if i.addr in ldss and m in must:
+                if i.addr in ldss and (m in must and m not in neg or m not in may and fpscr_restore(self, i, c, rounds)
+                                       or fps and fpu_quiet_after(self, i.addr)):
                     used.add(i.addr)
-                    return may - {m}, must - {m}, c       # its value is spent (a later read of m is ordinary)
+                    if fps and m in must and m not in neg:  # (fps: m still holds the FPSCR it loaded, followed on: the
+                        return may, must, c, neg, msk2     # WinCE compiler's sts; xor PR; lds; op; xor PR; lds)
+                    return may - {m}, must - {m}, c, neg, msk2    # its value is spent (a later read of m is ordinary)
                 raise Bad
+            if o == "lds.l" and SYSR.get(i.imm) == "fpscr":
+                k = fpscr_pool_word(self, m, c)
+                if not (k is not None and not k & 0x00100000 and (not rounds or k & 0x00040003 == 0x00040001)
+                        or fpu_quiet_after(self, i.addr) or fps and m == "r15" and frame_saved):
+                    raise Bad
+                used.add(i.addr)
+            if o == "sts.l" and SYSR.get(i.imm) == "fpscr":
+                used.add(i.addr)
             if rd & may:
-                if o in ("and", "or") and n in may and m not in may and m in c:
-                    k = c[m]
+                if o == "not" and m in may and self.sig.fpscr_state:
+                    return (may | {n}, (must | {n}) if m in must else must - {n}, konst(i, c),
+                            (neg - {n}) | ({n} if m not in neg else set()), msk2)
+                if fpscr_spill(self, i, may):
+                    return may, must, konst(i, c), neg, msk2
+                # (with fps a change that leaves this check is no FPSCR copy any more: an ordinary value, refused only
+                # where an lds loads it; SegaRally2 8c089358 takes RM from it with `and #3`)
+                if fps and modes0 and o == "xor" and n in may and m not in may and m in c:
+                    if not c[m] & keep & ~FPSCR_PR:     # (PR flipped: followed; on the complement the same bits flip)
+                        return may, must, konst(i, c), neg, msk2
+                elif fps and o in ("and", "or", "xor") and n in may and m not in may and m not in c and m in msk:
+                    if not msk[m] & (keep | FPSCR_PR):
+                        self._pr_keep.add(i.addr)
+                        return may, must, konst(i, c), neg, msk2
+                elif o in ("and", "or") and (n in may and m not in may and m in c or fps and m in may and n not in may and n in c):
+                    sw = n not in may   # (the constant in n, the copy in m: WinCE's `not r11,r11; sts fpscr,r12; and r12,r11`)
+                    k, src = (c[n], m) if sw else (c[m], n)
+                    if src in neg:   # on the complement: or k clears k, and k sets ~k
+                        o, k = ("and" if o == "or" else "or"), ~k & U32
                     if self.sig.fpscr_state and modes0:
                         # PR is followed (fpu_modes: double precision code) and the runtime's FPSCR takes it (lds)
                         k = k & ~FPSCR_PR if o == "or" else k | FPSCR_PR
@@ -1332,14 +1321,20 @@ class FunctionTranslator:
                                           f"at {i.addr:08x}, which DP's raw C cannot follow")
                     if o == "and" and modes0:
                         k |= 0x00180000     # clearing SZ or PR keeps them 0 (PR: as fpu_modes follows it)
-                    if (k & keep) != (keep if o == "and" else 0):
+                    if (k & keep) == (keep if o == "and" else 0):
+                        if sw:  # n becomes the copy (held complemented as m is)
+                            return (may | {n}, (must | {n}) if m in must else must - {n}, konst(i, c),
+                                    (neg - {n}) | ({n} if m in neg else set()), msk2)
+                        return may, must, konst(i, c), neg, msk2
+                    if not fps:
                         raise Bad
-                    return may, must, konst(i, c)
-                if o == "mov" and m in may:
-                    return may | {n}, (must | {n}) if m in must else must - {n}, konst(i, c)
-                raise Bad
+                elif o == "mov" and m in may:
+                    return (may | {n}, (must | {n}) if m in must else must - {n}, konst(i, c),
+                            (neg - {n}) | ({n} if m in neg else set()), msk2)
+                if not fps:
+                    raise Bad
             w = set(writes(i))
-            return may - w, must - w, konst(i, c)
+            return may - w, must - w, konst(i, c), neg - w, msk2
 
         def node(st, a):
             i = self.insns[a]
@@ -1350,32 +1345,37 @@ class FunctionTranslator:
                 may = st[0]
                 tgt = i.ea if i.op == "bsr" else st[2].get(R(i.n)) if i.op == "jsr" else None
                 regs = (self.sig.callees or {}).get(tgt) if tgt is not None else None
-                if may & {"r4", "r5", "r6", "r7"} and (regs is None or may & set(regs)):
+                if may & {"r4", "r5", "r6", "r7"} and (regs is None or may & set(regs)) and not fps:
                     raise Bad
-                if may & {"r0", "r1", "r2", "r3"} and self.call_helper:
+                if may & {"r0", "r1", "r2", "r3"} and self.call_helper and not fps:
                     raise Bad
                 lost = {f"r{k}" for k in range(8)} | {"pr"}
-                return st[0] - lost, st[1] - lost, {k: v for k, v in st[2].items() if k not in lost}
-            if not self.succ.get(a):        # an exit: a return or a tail call
+                return (st[0] - lost, st[1] - lost, {k: v for k, v in st[2].items() if k not in lost}, st[3] - lost,
+                        {k: v for k, v in st[4].items() if k not in lost})
+            if not self.succ.get(a) and not fps:        # an exit: a return or a tail call
                 if st[0] & ({f"r{k}" for k in range(8, 15)} | ({"r0", "r1"} if self.sig.ret != "void" or self.sp_input else set())):
                     raise Bad
             return step(st, i)
 
         def join(x, y):
-            return x[0] | y[0], x[1] & y[1], {k: v for k, v in x[2].items() if y[2].get(k) == v}
-        fin = {self.entry: (frozenset(), frozenset(), {})}
+            if (x[3] ^ y[3]) & (x[0] | y[0]):
+                raise Bad
+            return (x[0] | y[0], x[1] & y[1], {k: v for k, v in x[2].items() if y[2].get(k) == v}, x[3] | y[3],
+                    {k: x[4][k] | y[4][k] for k in x[4].keys() & y[4].keys()})
+        fin = {self.entry: (frozenset(), frozenset(), {}, frozenset(), {})}
         work = [self.entry]
         try:
             while work:
                 x = work.pop()
-                may, must, c = node((set(fin[x][0]), set(fin[x][1]), dict(fin[x][2])), x)
-                out = (frozenset(may), frozenset(must), c)
+                may, must, c, neg, msk = node((set(fin[x][0]), set(fin[x][1]), dict(fin[x][2]), set(fin[x][3]),
+                                               dict(fin[x][4])), x)
+                out = (frozenset(may), frozenset(must), c, frozenset(neg), msk)
                 for y in self.succ.get(x, ()):
                     if y not in self.insns:
                         continue
                     old = fin.get(y)
                     new = out if old is None else join(old, out)
-                    new = (frozenset(new[0]), frozenset(new[1]), new[2])
+                    new = (frozenset(new[0]), frozenset(new[1]), new[2], frozenset(new[3]), new[4])
                     if new != old:
                         fin[y] = new
                         work.append(y)
@@ -1404,9 +1404,21 @@ class FunctionTranslator:
             s = ["r0 = tx_call(" + target_expr + ", r0, r1, r2, r3, r4, r5, r6, r7, r15);"]
         else:
             s = self.call_args(target_expr) + [f"r0 = tc_call({target_expr}, &a);"]
+        jmp = (not tail and not halt and self.f.little and target_expr.startswith("0x") and
+               jmpshape.kind(self.img.u16, jmpshape.code_addr(int(target_expr[:-1], 16))) == "setjmp")
+        if jmp:  # a host setjmp at the call site: a guest longjmp comes back here (jmpshape.py, tc_rt.h)
+            self.use("r4", "r15")
+            env = "r4" if s[-1].startswith("r0 = tx_call(") else "a.r[0]"
+            s[-1] = (f"if (tc_setjmp_site({env}, r15)) {{ r15 = tc_setjmp_sp(); r0 = tc_setjmp_back(); }} "
+                     f"else {s[-1]}")
         a = self.cur
         if not tail and not halt:
+            back = [] if self.fpu_all or self.sp_input else sorted(fr_after_call(self).get(a, ()), key=regkey)
+            if back:    # (scratch floats read after the call: the runtime's, as the mocked callee left them)
+                self.use(*back)
+                s = [f"sh4_set_fr({r[2:]}, {r});" for r in back] + s
             s.append(f"@FR0:{a}@")
+            s += [f"{r} = sh4_fr({r[2:]});" for r in back]
             x = self.sz_exit(self.insns[a], {R(self.insns[a].m): int(target_expr[:-1], 16)}
                              if target_expr.startswith("0x") else {}, getattr(self, "sz_call", {}).get(a))
             if x is not None:   # the callee's SZ at return (sz_exits): the judge's mocked callee keeps the mode
@@ -1427,7 +1439,16 @@ class FunctionTranslator:
             # PR may hold one of this body's addresses (lds Rm,pr): the callee returns there. Every r8..r14 is
             # copied back, so the variables are the runtime's again whichever way the code goes on.
             return [f"@SYNC_OUT:{a}@"] + s + ["@SYNC_IN_ALL@", f"@RETURN_CLEAN:{a}@"]
-        return [f"@SYNC_OUT:{a}@"] + s + ([f"@RETURN_CLEAN:{a}@"] if tail else [f"@SYNC_IN:{a}@"])
+        back_in = "@SYNC_IN_ALL@" if jmp else f"@SYNC_IN:{a}@"  # after a longjmp: r8..r14 as setjmp saw them
+        return [f"@SYNC_OUT:{a}@"] + s + ([f"@RETURN_CLEAN:{a}@"] if tail else [back_in])
+
+    def sentinel_exit(self, a, tgt):
+        """A computed call or jump to the function's own return address (the judge's sentinel: a vector whose table
+        index reads the saved PR, Crazy Taxi 8c06a72c, 8c063862) is the end of the run, as it is for the oracle: the
+        C returns there instead of calling it. Not in the port form, whose PR is its caller's real one."""
+        if self.sp_input or self.recursive:
+            return []
+        return [f"if ({tgt} == {h(self.f.sentinel)}) {{", f"@RETURN:{a}@", "}"]
 
     def sq_marks(self, target_expr):
         """The sq_mark lines before a call (r4..r7 still its arguments): per callee of Signature.sq_callee the target
@@ -1507,9 +1528,32 @@ class FunctionTranslator:
         store through the store-queue window (Signature.sq_window), every store also marks its bytes in the queues
         and pref sends a queue (the SQ_HELPERS model)."""
         L = self.emit_plain(i, consts)
+        st = store_ea(i)
+        away = st and st[0] != "r15" and not st[0].startswith("r15 ")   # stack slots: framestore's own NaN model
+        mixed = nan_mixed(self)
+        ar = self.float_arith(i.addr) if st and i.op.startswith(("fmov.s@", "fmov.d@")) else ()
+        # the built-in check: bits that can be seen come from a register that is an arithmetic result on every path
+        # (f_bits) or on none, or the function makes the reference's NaN at each operation (framestore.nan_mixed)
+        assert mixed or not bit_sources(i) & (arith_in(self, i.addr, True) - self.float_arith(i.addr)), hex(i.addr)
+        if mixed and arith_made(i):
+            self.helpers.update(("u2f", "f2u", "f_bits", "f_nan"))
+            L = L + [f"{x} = f_nan({x});" for x in sorted(arith_made(i))]
+        if ar:
+            # an arithmetic result goes to memory as the reference makes it (f_bits), wherever the word is: a queue's
+            # bytes reach RAM by pref, byte by byte, where the judge forgives no NaN payload (Hydro Thunder 8c04c314,
+            # 8c04b898; a pair's halves, Dynamite Cop 8c0ae900 `fmov dr6,@-r6`), a word stored then read back by mov.l
+            # reaches an argument or return value as bits (Spirit of Speed 8c043644 `fmov.s fr6,@r5` ...
+            # `mov.l @(4,r5),r7`; Toy Commander 8c09a518 tests a frame word's sign), and a word of the own frame is a
+            # callee's stack argument, compared as bits, when a later call finds it there (Dynamite Cop 8c0537d8: a
+            # pushed sum left below r15, then @(8,r15) of the next call)
+            def nan_bits(m):
+                if re.sub(r"sh4_xf\((\d+)\)", r"xf\1", m.group(2)) not in ar:
+                    return m.group(0)
+                self.helpers.update(("f2u", "f_bits"))
+                return f"wr32({m.group(1)}, f_bits({m.group(2)}));"
+            L = [re.sub(r"\bwrf32\((.+), (fr\d+|sh4_xf\(\d+\))\);$", nan_bits, x) for x in L]
         if self.sig.sq_window:
-            st = store_ea(i)
-            if st and st[0] != "r15" and not st[0].startswith("r15 "):
+            if away:
                 self.helpers.add("sq")
                 L = [SQ_WRITE.sub(r"sq_wr\1(&sq, ", x) for x in L]
             if i.op == "pref":
@@ -1611,6 +1655,10 @@ class FunctionTranslator:
                 L.append(self.mem_st(s, f"sh4_stc_gbr() + {i.imm}u", "r0", None))
             else:
                 raise TranslateError(f"no C for {disasm(i)} at {i.addr:08x}")
+        elif o in ("sub", "xor") and n == m:
+            # the idiom for zero (`xor r7,r7`, Hydro Thunder 8c0502d4): reads nothing, so no entry value is needed
+            cu(n)
+            L.append(f"{n} = 0u;")
         elif o in ("add", "sub", "and", "or", "xor"):
             cu(m, n)
             opc = {"add": "+", "sub": "-", "and": "&", "or": "|", "xor": "^"}[o]
@@ -1795,8 +1843,7 @@ class FunctionTranslator:
             elif src == "gbr":
                 val = "sh4_stc_gbr()"
             else:
-                cu("vbr")
-                val = "vbr"
+                val = "sh4_stc_vbr()"  # VBR is runtime state (tc_rt.h; the oracle's TcHw), as GBR
             if o == "stc":
                 L.append(f"{n} = {val};")
             else:
@@ -1820,8 +1867,7 @@ class FunctionTranslator:
             elif dst == "gbr":
                 L.append(f"sh4_ldc_gbr({val});")
             else:
-                cu("vbr")
-                L.append(f"vbr = {val};")
+                L.append(f"sh4_ldc_vbr({val});")
             if o == "ldc.l":
                 L.append("}")
         elif o in ("shad", "shld"):
@@ -1844,6 +1890,11 @@ class FunctionTranslator:
         elif o in ("ocbi", "ocbp", "ocbwb"):
             cu(n)
             L.append(f"sh4_{o}({n});")
+        elif o == "trapa":
+            # a software trap (a library's assert or debugger break, e.g. `tst; bt; trapa`): SPC is the next
+            # instruction, so a handler that only returns (rte) goes on there. The oracle stops at it (TrapAlways),
+            # so no judged vector reaches it; the port logs it once per address (sh4_rt.c)
+            L.append(f"sh4_trapa(0x{i.imm:02x}u, 0x{i.addr:08x}u);")
         elif o in SYSTEM or o in ("stc.sys", "stc.l.sys", "ldc.sys", "ldc.l.sys"):
             raise TranslateError(f"system instruction at {i.addr:08x}: {disasm(i)}")
         else:
@@ -1954,10 +2005,6 @@ class FunctionTranslator:
                 L += [f"{fn} = rdf32({rm});", f"{rm} += 4u;"]
             elif mode == "@r0_ld":
                 L.append(f"{fn} = rdf32(r0 + {rm});")
-            elif i.addr in nan_stores(self):   # (its bits are read back: as the reference holds them)
-                self.helpers |= {"f2u", "f_bits"}
-                at = {"@_st": rn, "@-_st": rn, "@r0_st": f"r0 + {rn}"}[mode]
-                L += [f"{rn} -= 4u;"] * (mode == "@-_st") + [f"wr32({at}, f_bits({fm}));"]
             elif mode == "@_st":
                 L.append(f"wrf32({rn}, {fm});")
             elif mode == "@-_st":
@@ -1969,7 +2016,9 @@ class FunctionTranslator:
         elif o == "fmov.d" or o.startswith("fmov.d@"):
             L += self.emit_pair_move(i)
         elif o in ("lds", "lds.l"):             # Rm -> FPUL
-            if SYSR[i.imm] == "fpscr" and i.addr in self.fpscr_free() and self.sig.fpscr_state:
+            if SYSR[i.imm] == "fpscr" and i.addr in self.fpscr_free() and self.sig.fpscr_state and o == "lds.l":
+                L += [f"sh4_lds_fpscr(rd32({rm}));", f"{rm} += 4u;"]
+            elif SYSR[i.imm] == "fpscr" and i.addr in self.fpscr_free() and self.sig.fpscr_state:
                 L.append(f"sh4_lds_fpscr({rm});")     # (FR, SZ and PR as they were: fpscr_free)
             elif SYSR[i.imm] == "fpscr" and i.addr in self.fpscr_free():
                 L.append("/* FPSCR back with FR, SZ and PR as they were: the bits it changes are not DP's state */")
@@ -1979,7 +2028,9 @@ class FunctionTranslator:
             else:
                 L += [f"fpul = {rm};"] if o == "lds" else [f"fpul = rd32({rm});", f"{rm} += 4u;"]
         elif o in ("sts", "sts.l"):             # FPUL -> Rn
-            if SYSR[i.imm] == "fpscr" and i.addr in self.fpscr_free() and self.sig.fpscr_state:
+            if SYSR[i.imm] == "fpscr" and i.addr in self.fpscr_free() and self.sig.fpscr_state and o == "sts.l":
+                L += [f"{rn} -= 4u;", f"wr32({rn}, sh4_sts_fpscr());"]
+            elif SYSR[i.imm] == "fpscr" and i.addr in self.fpscr_free() and self.sig.fpscr_state:
                 L.append(f"{rn} = sh4_sts_fpscr();")
             elif SYSR[i.imm] == "fpscr" and i.addr in self.fpscr_free():
                 L += [f"{rn} = 0u; /* FPSCR, read only to change bits that are not DP's state (fpscr_free) */"]
@@ -2150,6 +2201,8 @@ class FunctionTranslator:
                 else:
                     tgt = expr
             L += slot_lines
+            if const is None and o != "bsr":
+                L += self.sentinel_exit(a, tgt)
             if self.pr_read:
                 self.use("pr")
                 L.append(f"@PR:{a}:{h(a + 4)}@")
@@ -2189,7 +2242,9 @@ class FunctionTranslator:
                         L.append(f"case {h(x)}: goto {self.label(x)};")
                 L.append("default: break;")
                 L.append("}")
-            L += self.call_stmt("g_", tail=True)
+            if o == "jmp":
+                L += self.sentinel_exit(a, "g_")
+            L += sled_stop(self, a) or self.call_stmt("g_", tail=True)
             L.append("}")
             return L, None
         raise TranslateError(f"not a branch: {disasm(i)}")
@@ -2211,7 +2266,8 @@ class FunctionTranslator:
             if any(i.op in ("fcnvsd", "fcnvds") for i in self.insns.values()):
                 raise TranslateError("fcnvsd/fcnvds with FPSCR.PR=0 (undefined) or set where DP cannot follow it")
             return
-        free = self.fpscr_free() if ldss else set()
+        ldls = any(i.op == "lds.l" and SYSR.get(i.imm) == "fpscr" for i in self.insns.values())
+        free = self.fpscr_free() if ldss or ldls else set()
         self._fpscr_free = None     # (worked out again where it is emitted, after the renaming below)
 
         def step(st, x):
@@ -2227,11 +2283,30 @@ class FunctionTranslator:
             elif o in ("or", "and") and n in fp and m in c:
                 k = bool(c[m] & FPSCR_PR)    # PR set (or) or cleared (and) is known whatever it was
                 fp2[n] = (1 if k else fp[n]) if o == "or" else (fp[n] if k else 0)
+            elif o in ("or", "and") and m in fp and n in c:     # (the constant in n: fpscr_free's swapped form)
+                k = bool(c[n] & FPSCR_PR)
+                fp2[n] = (1 if k else fp[m]) if o == "or" else (fp[m] if k else 0)
+            elif o == "xor" and n in fp and m in c:     # PR flipped where the constant has it (fpscr_free checked the rest)
+                fp2[n] = fp[n] if not c[m] & FPSCR_PR or fp[n] is None else fp[n] ^ 1
+            elif x.addr in getattr(self, "_pr_keep", ()) and n in fp:   # (bits that leave PR alone: fpscr_free)
+                fp2[n] = fp[n]
             elif o == "mov" and m in fp:
                 fp2[n] = fp[m]
             elif o == "lds" and SYSR.get(x.imm) == "fpscr" and x.addr in free:
-                pr = fp.get(m)  # None: not known here (TC 8c0611d8 or-s a shifted constant), as where paths meet
-            return sz, pr, fp2, self.const_step(x, c)
+                pr = fp.get(m, 0 if m in c else None)   # None: not known (TC 8c0611d8; a word from the frame)
+            elif o == "sts.l" and SYSR.get(x.imm) == "fpscr" and n == "r15" and fp.get("#fsv", ()) is not None:
+                fp2["#fsv"] = fp.get("#fsv", ()) + ((sz, pr),)     # (the modes the frame now holds, popped below)
+            elif o == "lds.l" and SYSR.get(x.imm) == "fpscr" and x.addr in free and m == "r15" and fp.get("#fsv"):
+                (sz, pr), fp2["#fsv"] = fp["#fsv"][-1], fp["#fsv"][:-1]
+            elif o == "lds.l" and SYSR.get(x.imm) == "fpscr" and x.addr in free:
+                k = fpscr_pool_word(self, m, c)         # (a pool constant, else a word fpu_quiet_after allows)
+                pr = None if k is None else int(bool(k & FPSCR_PR))
+            c2 = self.const_step(x, c)
+            if o in ("shll", "shll2", "shll8", "shll16") and n in c:   # (a PR mask built as `mov #8,r2; shll16 r2`)
+                c2[n] = (c[n] << {"shll": 1, "shll2": 2, "shll8": 8, "shll16": 16}[o]) & U32
+            elif o == "not" and m in c:     # (its complement, for `and`: as fpscr_free's konst)
+                c2[n] = ~c[m] & U32
+            return sz, pr, fp2, c2
 
         # A return goes where PR points (pr_flow): a local subroutine's rts to its own call's return only, in the
         # modes it was called with (PS2 8c18bf20 calls one subroutine with SZ=0 and SZ=1). Where PR is not followed
@@ -2556,6 +2631,7 @@ class FunctionTranslator:
             ret = "return;"
         elif sig.ret == "f32":
             self.use("fr0")
+            frs = frs if "fr0" in frs else sorted(frs + ["fr0"], key=regkey)  # (a body that never writes fr0 returns its 0)
             ret = "return fr0;"
             self.helpers.add("u2f")
             ret_clean = "return u2f(r0);"       # after a tail call: the callee's fr0 is its r0's bits
@@ -2630,7 +2706,7 @@ class FunctionTranslator:
                     body.append(ind + f"pr = {v};")
             else:
                 body.append(ind + y)
-        body = fill_call_args(body)
+        body = fill_call_args(body) if self.fill_args else body
         out = ['#include "tc_rt.h"', ""]
         if any("tx_call(" in x for x in body):
             out += [
@@ -2664,7 +2740,7 @@ class FunctionTranslator:
         else:
             out.append(sig.text)
         out.append("{")
-        decl = regs + [x for x in ("t", "ss", "sq", "sm", "mach", "macl", "pr", "vbr", "fpul") if x in self.used]
+        decl = regs + [x for x in ("t", "ss", "sq", "sm", "mach", "macl", "pr", "fpul") if x in self.used]
         import re as _re
         decl += sorted(set(_re.findall(r"\barg_s\d\b", "\n".join(body))))
         direct = {}
@@ -2684,6 +2760,10 @@ class FunctionTranslator:
             if direct:
                 pat = _re.compile(r"\b(" + "|".join(direct) + r")\b")
                 body = [x if x.strip().startswith("/*") else pat.sub(lambda m: direct[m.group(1)], x) for x in body]
+        if self.simplify:   # `mov r3,r2; cmp/eq r3,r2` inlined is `r3 == r3`: its value (clang's -Wtautological-compare)
+            body = [x if x.strip().startswith("/*") else MASK_CMP.sub(_mask_cmp, SELF_CMP.sub(lambda m: "1u" if m.group(2) == "==" else "0u", x))
+                    for x in body]
+            body = [_re.sub(r"^(\s*)if \(1u\) (goto \w+;)$", r"\1\2", x) for x in body if not _re.match(r"\s*if \(0u\) goto \w+;$", x)]
         if "struct" in self.simplify and not self.instrument:
             from . import structure as _st
             _st.CURRENT = f"{self.entry:08x}"     # names the function in SH4_CFG_LOG / SH4_CFG_DUMP diagnostics
@@ -2721,7 +2801,11 @@ class FunctionTranslator:
                     out.append(f"    (void){name};")
                 continue
             if st not in regs or (self.simplify and st not in self.sim_live_in) or st in direct:
-                if st in direct and _re.search(rf"\b{name}\b", "\n".join(body)):
+                txt = "\n".join(body)
+                # (a parameter the body only assigns, `param_r4 += 32u` where the original's pref read it: clang's
+                # -Wunused-but-set-parameter wants a read, so it gets one)
+                sets = len(_re.findall(rf"\b{name}\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)|\b{name}\s*(?:\+\+|--)|(?:\+\+|--)\s*{name}\b", txt))
+                if st in direct and len(_re.findall(rf"\b{name}\b", txt)) > sets:
                     continue
                 out.append(f"    (void){name};")     # (also a direct one the body never names: a halt)
         for r in regs:
@@ -2735,6 +2819,8 @@ class FunctionTranslator:
             elif r in extra:
                 out.append(f"    {r} = in_{r};")
             elif (8 <= k <= 14 or r in self.sig.r_out) and r in self.live_in[self.entry]:
+                out.append(f"    {r} = sh4_r({k});")
+            elif r in self.entry_args() and (live0 is None or r in live0):
                 out.append(f"    {r} = sh4_r({k});")
             elif k == 15:
                 out.append(f"    r15 = {'sp' if self.recursive or self.sp_input else h(self.f.entry_sp)};")
@@ -2767,7 +2853,7 @@ class FunctionTranslator:
             given = {m.group(1) for m in (_re.match(r"    (\w+) = ", x) for x in out) if m}
             unset = sorted(x for x in self.sim_live_real & set(decl + frs)
                            if x not in given and x not in self.state
-                           and _re.fullmatch(r"r[4-7]|fr[4-9]|fr1[01]", x))
+                           and _re.fullmatch(r"r[4-7]|fr[4-9]|fr1[01]", x) and not saved_only(self, x))
             if unset:
                 raise TranslateError(f"reads {', '.join(unset)} at entry, which no parameter or runtime state gives")
         if decl or frs:
@@ -2800,6 +2886,8 @@ class FunctionTranslator:
             hs.append("/* The bits of an arithmetic result, a NaN as the judge's reference makes it (0x7fc00000). */")
             hs.append("static u32 f_bits(f32 x) { u32 u = f2u(x); "
                       "return (u & 0x7fffffffu) > 0x7f800000u ? 0x7fc00000u : u; }")
+        if "f_nan" in self.helpers:
+            hs.append("static f32 f_nan(f32 x) { return u2f(f_bits(x)); }")
         if hs:
             hs = ["/* The bits of a float as an integer and back (the SH-4's FPUL and register moves, fabs). */"] + hs
         if "sq" in self.helpers:
@@ -2895,9 +2983,9 @@ def sink_steps(body):
 
 
 def fold_p0(a):
-    """A jump or call target in its 0x8c... form: main RAM is also visible through its P0 mirror 0x0c000000..0x0cffffff,
-    and DP's oracle runs a jump there as one to the 0x8c... address (TcBase.fold; only P0 folds)."""
-    return a | 0x80000000 if 0x0c000000 <= a < 0x0d000000 else a
+    """A jump or call target in its 0x8c... form, as TcBase.fold: the P0 mirror 0x0c..., and with fold_p0.ce (project.json
+    ce_user_window, set by targets/dreamcast_sh4/translate.py) a Windows CE program's window 0x00010000..0x00ffffff."""
+    return a | 0x80000000 if 0x0c000000 <= a < 0x0d000000 else a | 0x8c000000 if getattr(fold_p0, 'ce', 0) and 0x10000 <= a < 0x1000000 else a
 
 
 def store_ea(i: Insn):
@@ -2932,65 +3020,41 @@ def store_ea(i: Insn):
 SPIN_GOTO = re.compile(r"^goto L_([0-9a-f]{8});$")
 
 
-FIELD_LINE = re.compile(r"^\s*a\.(r|fr|s|rlo)\[(\d)\] = (.*);$")
-FIELD_ORDER = [("r", k) for k in range(4)] + [("fr", k) for k in range(8)] + [("s", k) for k in range(8)] + [("rlo", k) for k in range(4)]
-
-
-def fill_call_args(body):
-    """Every call writes the same TcArgs fields: those any call of the function writes, 0 where its callee takes
-    nothing there. (DP's draft step takes a field's value from the assignments right before the call, or from the
-    block's initializer only when no statement ever writes that field.)"""
-    used = {(m.group(1), int(m.group(2))) for x in body for m in [FIELD_LINE.match(x)] if m}
-    if not used:
-        return body
-    want = [f for f in FIELD_ORDER if f in used]
-    out = []
-    for x in body:
-        if "tc_call(" not in x:
-            out.append(x)
-            continue
-        got = {}
-        while out and FIELD_LINE.match(out[-1]):
-            m = FIELD_LINE.match(out.pop())
-            got.setdefault((m.group(1), int(m.group(2))), m.group(3))
-        ind = x[:len(x) - len(x.lstrip())]
-        out += [f"{ind}a.{f}[{k}] = {got.get((f, k), '0')};" for f, k in want]
-        out.append(x)
-    return out
-
-
 def translate_function(image, entry, sig, facts=None, body=None, entries=None, comments=True, simplify=None,
-                       ranges=None, spin=None, sp_input=False, written=None, sz_from_caller=False):
+                       ranges=None, spin=None, sp_input=False, written=None, sz_from_caller=False, sleds=None):
     """simplify: the sh4translate.simplify passes to apply (None: all of them; () for none). ranges: the function's
     catalog ranges (FunctionTranslator.ranges). spin: its wait loops' ranges (FunctionTranslator.spin, spin_ranges).
     sp_input: the port form (FunctionTranslator.sp_input): the body takes r15 and PR as inputs, and the function
     itself passes the judge's entry values, so the judged text also runs in a port with a real stack. written: the
     pool bytes the program writes at run time (written_code). sz_from_caller: its callers run it with FPSCR.SZ 0 or 1
-    (fpscr_sz_from_caller): a body for each, chosen at entry (by_mode)."""
+    (fpscr_sz_from_caller): a body for each, chosen at entry (by_mode). sleds: {braf: slots}, the census's branch
+    sleds in this function (jumptab.sleds_of)."""
     from .simplify import PASSES
     passes = set(PASSES if simplify is None else simplify)
 
-    def make(cm, helper=False, sz=0):
+    def make(cm, helper=False, sz=0, lean=False):
         try:
-            return made(cm, helper, body, sz)
+            return made(cm, helper, body, sz, lean)
         except TranslateError as e:
             # Ghidra's body can stop short of the machine code's own flow (a branch into a delay slot that then runs
             # on past it): the flow is followed from the entry instead, up to the other functions' entries
             if body is None or not str(e).startswith("flow reaches"):
                 raise
-            return made(cm, helper, None, sz)
+            return made(cm, helper, None, sz, lean)
 
-    def made(cm, helper, extent, sz):
+    def made(cm, helper, extent, sz, lean=False):
         ft = FunctionTranslator(image, entry, sig, facts or TargetFacts(), extent, entries, cm, ranges, spin,
                                 written, sz)
         ft.simplify = passes
         ft.call_helper = helper
-        ft.sp_input = sp_input
+        ft.fill_args = not lean
+        ft.sp_input, ft.sleds = sp_input, dict(sleds or ())
         return ft.translate()
     if sz_from_caller or tuple(sig.sz_entry) == (0, 1):
-        return fit(lambda cm, helper=False: by_mode(make(cm, helper, 0), make(cm, helper, 1), sig.name), comments)
+        return fit(lambda cm, helper=False, lean=False: by_mode(make(cm, helper, 0, lean), make(cm, helper, 1, lean),
+                                                                sig.name), comments)
     if tuple(sig.sz_entry) == (1,):     # its callers all run it with SZ=1 (meta "fpscr_sz")
-        return fit(lambda cm, helper=False: make(cm, helper, 1), comments)
+        return fit(lambda cm, helper=False, lean=False: make(cm, helper, 1, lean), comments)
     return fit(make, comments)
 
 
@@ -3061,70 +3125,3 @@ def spin_ranges(project):
 
 
 SPIN_RANGE = re.compile(r"(?<![0-9a-fA-F])([0-9a-fA-F]{8})\.\.([0-9a-fA-F]{8})(?![0-9a-fA-F])")
-
-
-def fit(make, comments=True):
-    """The translation under DP's 60 KB work.c cap: without comments, then compact, then with the calls to
-    callees DP's meta does not list through the tx_call helper (make(comments, helper) translates)."""
-    src = make(comments)
-    if comments and len(src) > 58000:
-        src = make(False)
-    if len(src) > 58000:
-        src = compact(src)
-    if len(src) > 58000:
-        src = compact(make(False, True))
-    return src
-
-
-def compact(src, helper_min=5):
-    """The same C without optional whitespace. A space is kept only between two identifier/number characters (`u32 r0`, `goto L_x`) or
-    between two operator characters (where `a - -b` must not become `a--b`), so no token changes. (The output has no string literals.)"""
-    def idc(c):
-        return c.isalnum() or c == "_"
-    ops = set("+-*/%&|^<>=!~")
-    out = []
-    for ln in src.splitlines():
-        ln = ln.strip()
-        if ln.startswith("#"):
-            out.append(ln)      # the #include line stays as it is
-            continue
-        r = []
-        for k, ch in enumerate(ln):
-            if ch == " " and r and k + 1 < len(ln):
-                left, right = r[-1], ln[k + 1]
-                if not (idc(left) and idc(right)) and not (left in ops and right in ops):
-                    continue
-            r.append(ch)
-        out.append("".join(r))
-    # Sign-extending loads through a static helper: `(u32)(s32)(s16)rd16(x)` is a call whose result is cast, so
-    # `sx16(x)` with sx16 returning that same expression is the same value.
-    helpers = []
-    for bits, cast in ((8, "(u32)(s32)(s8)rd8("), (16, "(u32)(s32)(s16)rd16(")):
-        uses = sum(x.count(cast) for x in out)
-        if uses >= helper_min:
-            out = [x.replace(cast, f"sx{bits}(") for x in out]
-            helpers.append(f"static u32 sx{bits}(u32 a){{return {cast}a);}}")
-    if helpers:
-        k = next(j for j, x in enumerate(out) if x.startswith("#include"))
-        out[k + 1:k + 1] = helpers
-    # Several statements to a line (never the #include line). A call ends its line, so a line holds the TcArgs
-    # statements of one call only (DP's R12 lint reads them line by line: Spawn 8c5ad9ec).
-    joined, cur = [], ""
-    for x in out:
-        if x.startswith("#") or not x:
-            if cur:
-                joined.append(cur)
-            joined.append(x)
-            cur = ""
-        elif cur and len(cur) + len(x) <= 160:
-            cur += (" " if idc(cur[-1]) and idc(x[0]) else "") + x
-        else:
-            if cur:
-                joined.append(cur)
-            cur = x
-        if "tc_call" in x and cur:
-            joined.append(cur)
-            cur = ""
-    if cur:
-        joined.append(cur)
-    return "\n".join(joined) + "\n"

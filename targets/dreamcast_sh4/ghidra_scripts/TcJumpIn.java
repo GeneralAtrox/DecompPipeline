@@ -191,6 +191,29 @@ public class TcJumpIn extends GhidraScript {
         }
     }
 
+    /** f's entry is reached only by jumps from g's body: no call, no other jump, no code falling into it. f is then a
+     *  loop's head and g, which f runs into, its test that jumps back to it. Dynamite Cop 8c085b9e leaves its body by
+     *  `jmp @r3` (= 0x0c0893c4) to the test 8c0893c4, whose `jmp @r2` (= 0x0c087dba) goes back to the head 8c087dba,
+     *  and the head's code runs into the test: TcSeed made both functions (mirror tail calls). TcEntries' fall-in rule
+     *  joined the test to the head, so the head's only jump came from its own body, no rule here could join it, and
+     *  8c085b9e (48 ranges) ended at 8c087dba with the loop a function of its own: both untestable. Left apart (the
+     *  fall-in rule asks this), this script joins both to the function with the frame, as it did before that rule. */
+    static boolean loopsBack(ghidra.program.model.listing.Program p, Function f, Function g) {
+        Listing listing = p.getListing();
+        Address x = f.getEntryPoint();
+        Instruction before = listing.getInstructionBefore(x);
+        Instruction owner = before != null && before.isInDelaySlot() ? before.getPrevious() : before;
+        if (owner != null && owner.getFlowType().hasFallthrough() && x.equals(before.getMaxAddress().next())) return false;
+        boolean back = false;
+        for (Reference r : p.getReferenceManager().getReferencesTo(x)) {
+            if (!r.getReferenceType().isFlow()) continue;
+            Instruction in = listing.getInstructionAt(r.getFromAddress());
+            if (in == null || !isJump(in) || !g.getBody().contains(r.getFromAddress())) return false;
+            back = true;
+        }
+        return back;
+    }
+
     /** One pass of the rule; returns how many entries joined. Repeated to a fixpoint. */
     int joinRound(Listing listing, FunctionManager fm, ReferenceManager rm, PrintWriter pw) throws Exception {
         Map<Address, Function> join = new LinkedHashMap<>();  // G's entry -> F

@@ -26,6 +26,8 @@ typedef struct {
 } PortTcRet;
 
 typedef void (*PortTcGlue)(const PortTcArgs *a, PortTcRet *o);
+/* A call to one of the boot ROM's system-call entries (runtime/bios_dc.c): 1 when answered (o set), else 0. */
+int port_bios_call(uint32_t target, const PortTcArgs *a, PortTcRet *o);
 
 typedef struct {
     uint32_t addr;
@@ -42,6 +44,8 @@ typedef struct {
  * from tc_call's glue, the frame's first 8 words are the call's stack words (TcArgs.s), named or not. */
 uint32_t port_tx_enter(uint32_t frame, uint32_t args);
 void port_tx_leave(uint32_t sp, uint32_t args);
+uint32_t *port_tx_floor(void); /* the innermost frame's floor (tx_jmp.c puts it back at a longjmp) */
+uint32_t *port_tx_top(void);   /* the running stack's top (tx_rt.c caller_stack): a guest thread's own (guest_ctx.c) */
 void port_tx_wr32(uint32_t addr, uint32_t value);
 float port_tx_u2f(uint32_t bits);
 uint32_t port_tx_f2u(float value);

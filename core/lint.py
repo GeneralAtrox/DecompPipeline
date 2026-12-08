@@ -40,20 +40,25 @@ def strip_comments(src):
     return "".join(out)
 
 
+MAX_C = 120000  # bytes of work.c (60 KB until 2026-12-03, a size an agent could Read in one go; the user raised it:
+#                  Dynamite Cop 8c085b9e is 64.9 KB in the translator's compact form and readable C is no longer a stage)
+TOO_BIG = f"work.c is larger than {MAX_C // 1000} KB"
+
+
 def module_unit(meta, not_entry):
     """The function is a module unit (D2, core/asm_modules): a catalog_overrides "not_entry" piece lies in its blocks,
-    so its work.c is the translator's C of the whole unit (PS2 Lib_RenderModelA 8c188422, 114 KB). The 60 KB cap is
-    there so an agent can Read a work.c in one go; nobody reads a unit's C, the translator's fit() bounds it."""
+    so its work.c is the translator's C of the whole unit (PS2 Lib_RenderModelA 8c188422, 114 KB). The MAX_C cap
+    keeps a work.c a size someone can read; nobody reads a unit's C, the translator's fit() bounds it."""
     pieces = {int(a, 16) & 0x1FFFFFFF for a in not_entry or ()}
     return any(int(lo, 16) & 0x1FFFFFFF <= a <= int(hi, 16) & 0x1FFFFFFF
                for lo, hi in meta.get("blocks") or () for a in pieces)
 
 
 def lint(src, meta, not_entry=()):
-    """not_entry: project.json catalog_overrides "not_entry" (core/check); a module unit may pass 60 KB."""
+    """not_entry: project.json catalog_overrides "not_entry" (core/check); a module unit may pass MAX_C."""
     errors = []
-    if len(src) > 60000 and not module_unit(meta, not_entry):
-        errors.append("work.c is larger than 60 KB")
+    if len(src) > MAX_C and not module_unit(meta, not_entry):
+        errors.append(TOO_BIG)
     code = strip_comments(src)
     lines = code.splitlines()
     includes = 0

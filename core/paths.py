@@ -7,12 +7,13 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import threading
 import time
 
-from . import filelock, fsca
+from . import filelock, fsca, kill_limit
 from . import scope as scope_mod
 from . import toolcfg
 
@@ -39,7 +40,45 @@ RUNTIME = TARGET / "runtime"
 
 STATE = ROOT / "state"
 # Ghidra refuses project paths with some characters (e.g. an apostrophe): "ghidra_dir" moves both elsewhere.
-_GHIDRA_BASE = pathlib.Path(PROJECT["ghidra_dir"]) if PROJECT.get("ghidra_dir") else ROOT
+_GHIDRA_OK = re.compile(r"[A-Za-z0-9 _~-][A-Za-z0-9 ._~-]*")  # Ghidra 12.1.2 on MAGNUS, 2026-12-04 (tools/AutoOnboard/onboard_safename)
+
+
+def _ghidra_ok(p):
+    return all(_GHIDRA_OK.fullmatch(e) for e in pathlib.PureWindowsPath(p).parts[1:])
+
+
+def _ghidra_base():
+    """ghidra_dir when set; else ROOT when Ghidra takes its path; else a junction to ROOT (Spawn In the Demon's Hand, 2026-12-04),
+    so the project's files stay in the game folder: <kit>/ghidra_links/<ghidra_name>-<sha1 of ROOT, 8>, or under %LOCALAPPDATA%
+    when the kit's own path is refused (a kit under .work: Ghidra refuses an element starting with '.')."""
+    if PROJECT.get("ghidra_dir"):
+        return pathlib.Path(PROJECT["ghidra_dir"])
+    if os.name != "nt" or _ghidra_ok(ROOT):
+        return ROOT
+    link = ghidra_link(ROOT, PROJECT["ghidra_name"])
+    assert (link / "project.json").is_file(), f"the junction {link} does not reach {ROOT}"
+    return link
+
+
+def ghidra_link(target, name):
+    """target itself when Ghidra takes its path, else a junction to it (the files stay in target):
+    <kit>/ghidra_links/<name>-<sha1 of target, 8>, or under %LOCALAPPDATA% when the kit's own path is refused.
+    tools/regress_project also reaches a probe's Ghidra work dir under tests/.work this way."""
+    target = pathlib.Path(target)
+    if os.name != "nt" or _ghidra_ok(target):
+        return target
+    name = "%s-%s" % (re.sub(r"[^A-Za-z0-9_-]", "_", name), hashlib.sha1(str(target).lower().encode()).hexdigest()[:8])
+    tops = [TOOL / "ghidra_links", pathlib.Path(os.environ.get("LOCALAPPDATA", "")) / "DecompPipeline" / "ghidra_links"]
+    link = next((t / name for t in tops if _ghidra_ok(t)), None)
+    assert link, f"Ghidra refuses {target} and every place for a junction to it: set project.json ghidra_dir"
+    if not link.exists():
+        target.mkdir(parents=True, exist_ok=True)
+        link.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True, timeout=30)
+    return link
+
+
+_GHIDRA_BASE = _ghidra_base()
 GHIDRA_PROJECT = _GHIDRA_BASE / "ghidra"
 GHIDRA_NAME = PROJECT["ghidra_name"]
 INPUTS = ROOT / "oracle" / "TcInputs.java"  # this game's input generator (evolved only through the watcher gate)
@@ -131,11 +170,56 @@ def target_scripts():
             out[p.name] = p
     return out
 
+TOUCH_S = 600  # a held content folder or file has its mtime refreshed (and its folder pruned) at most this often
+_HELD = {}  # sync_scripts: the sources' stats -> (folder, last touch); write_facts: text -> (path, last touch)
+
+def touch_held(memo, key, out):
+    """out (a content folder or file) still there and refreshed within TOUCH_S: True, nothing to do. Else False:
+    the caller makes it again. Refreshing every use (a utime and a prune scan per function: 2026-12-07, about 4 ms of
+    each prepare's Python) is what UNUSED_S does not need; once in TOUCH_S keeps it far from the 7-day cut."""
+    held = memo.get(key)
+    now = time.monotonic()
+    if held and held[0] == out and now - held[1] < TOUCH_S and os.path.exists(out):
+        return True
+    memo[key] = (out, now)
+    return False
+
+def _sources_key():
+    """The stats (name, size, mtime) of every source sync_scripts copies, from directory listings (one call per
+    folder, no stat per file on Windows), and target.json's, which names the shared folders."""
+    tj = TARGET / "target.json"
+    dirs = [TARGET_SCRIPTS] + [SHARED_SCRIPTS / d for d in _shared_dirs(tj)]
+    key = [tuple(os.stat(tj))[6:9], tuple(os.stat(INPUTS))[6:9] if INPUTS.exists() else None]
+    for d in dirs:
+        with os.scandir(d) as it:
+            key.append((str(d), tuple(sorted((e.name, e.stat().st_size, e.stat().st_mtime_ns)
+                                             for e in it if e.name.endswith(".java")))))
+    return tuple(key)
+
+def _shared_dirs(tj, _memo={}):
+    st = os.stat(tj)
+    k = (str(tj), st.st_size, st.st_mtime_ns)
+    if k not in _memo:
+        _memo.clear()
+        _memo[k] = json.loads(tj.read_text(encoding="utf-8")).get("shared_scripts") or []
+    return _memo[k]
+
 def sync_scripts():
     """Assemble the target's scripts (target_scripts) and this project's TcInputs.java into SCRIPTS/<content_name>/;
     returns that folder. Written once, never changed: a checkout with other scripts gets another folder, so no
     checkout rewrites the scripts another checkout's Ghidra compiles and runs (one shared folder did: any checkout's
-    sync changed every other's prepares). Each use refreshes the folder's mtime; prune_unused drops old ones."""
+    sync changed every other's prepares). Each use refreshes the folder's mtime (at most once in TOUCH_S); prune_unused
+    drops old ones. Held per process while the sources' stats stay the same (2026-12-07: reading and hashing every
+    script was 7 to 13 ms of every prepare's Python); any edit of a source makes the folder anew."""
+    key = ("scripts", _sources_key())
+    held = _HELD.get(key)
+    if held and touch_held(_HELD, key, held[0]):
+        return held[0]
+    out = _sync_scripts()
+    _HELD[key] = (out, time.monotonic())
+    return out
+
+def _sync_scripts():
     want = target_scripts()
     want["TcInputs.java"] = INPUTS
     data = {name: src.read_bytes() for name, src in want.items()}
@@ -248,8 +332,10 @@ def fn_left(timeout):
     return timeout if d is None else max(0.0, min(timeout, d - time.monotonic()))
 
 
-def run_bounded(cmd, timeout, cwd=None, env=None, stdin_text=None, on_line=None, stop_flag=None):
-    """Run a command with a hard timeout; the whole process tree is killed when it expires.
+def run_bounded(cmd, timeout, cwd=None, env=None, stdin_text=None, on_line=None, stop_flag=None, cpu_limit=False):
+    """Run a command with a hard timeout; the whole process tree is killed when it expires. cpu_limit (one
+    function's Ghidra prepare): past the timeout it runs on until its tree has also used that much quiet-machine CPU
+    time, at most kill_limit.WALL_X timeouts of wall time (core/kill_limit.py).
 
     Returns (returncode or None when killed, combined output, reason).
     """
@@ -267,6 +353,7 @@ def run_bounded(cmd, timeout, cwd=None, env=None, stdin_text=None, on_line=None,
     lines = []
     reason = None
     deadline = time.monotonic() + timeout
+    lim = kill_limit.Limit(proc.pid, timeout, fresh=True) if cpu_limit else None
     def pump():
         for line in proc.stdout:
             lines.append(line)
@@ -276,7 +363,7 @@ def run_bounded(cmd, timeout, cwd=None, env=None, stdin_text=None, on_line=None,
     t = threading.Thread(target=pump, daemon=True)
     t.start()
     while proc.poll() is None:
-        if time.monotonic() > deadline:
+        if time.monotonic() > deadline and (lim is None or lim.spent()):
             reason = "timeout"
             kill_tree(proc)
             break

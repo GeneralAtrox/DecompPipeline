@@ -92,6 +92,8 @@ u8 rd8(u32 a)
 {
     a = tcrt_fold(a);
     if (g_vram && tcrt_vram(a, 1)) return (u8)(tcrt_vram_word(a) >> (8 * (a & 3u)));
+    u32 hv;
+    if (tcrt_hw_load(a, 1, &hv)) return (u8)hv; /* the register blocks as storage (header line h, tc_p4.c) */
     return check(a, 1, 0) ? g_ram[a - TCRT_RAM_BASE] : 0;
 }
 
@@ -99,6 +101,8 @@ u16 rd16(u32 a)
 {
     a = tcrt_fold(a);
     if (g_vram && tcrt_vram(a, 2) && aligned(a, 2, 0)) return (u16)(tcrt_vram_word(a) >> (8 * (a & 2u)));
+    u32 hv;
+    if (aligned(a, 2, 0) && tcrt_hw_load(a, 2, &hv)) return (u16)hv;
     if (!aligned(a, 2, 0) || !check(a, 2, 0)) return 0;
     const u8 *p = g_ram + (a - TCRT_RAM_BASE);
     return (u16)(p[0] | (p[1] << 8));
@@ -108,6 +112,8 @@ u32 rd32(u32 a)
 {
     a = tcrt_fold(a);
     if (g_vram && tcrt_vram(a, 4) && aligned(a, 4, 0)) return tcrt_vram_word(a);
+    u32 hv;
+    if (aligned(a, 4, 0) && tcrt_hw_load(a, 4, &hv)) return hv;
     if (!aligned(a, 4, 0) || !check(a, 4, 0)) return 0;
     const u8 *p = g_ram + (a - TCRT_RAM_BASE);
     return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
@@ -149,44 +155,13 @@ void wrf32(u32 a, f32 v) { wr32(a, f2u(v)); }
 
 static u32 next_return(void) { return g_ncalls < TCRT_RETS ? g_rets[g_ncalls] : 0; }
 
-int tcrt_sq_window; /* header line S (TcSq): tcrt_fold maps the store-queue window onto RAM */
+int tcrt_sq_window, tcrt_ce_window; /* header lines S (TcSq: the store-queue window) and w (TcBase.CE_WINDOW): tcrt_fold */
 
 char tcrt_sq_line[1024]; /* line S itself: its callee words are for xemu (TcSq.header) */
 
 void tcrt_set_sq_window(void) { tcrt_sq_window = 1; }
 
-/* TcLive: the callees that change r8..r14, or hand back r4..r7 (TcOut), vectors.txt header lines K, kept across
- * vectors, and the vector's draws (line A). After the mocked call number k to such a callee, rN += its delta: the
- * constant, one of its set (draw k), or 0x20 * (1 + draw % 3) when unknown, exactly as the oracle's mocked call.
- * Register 16 is T (TcTflag): T = (draw k >> 8) & 1. */
-#define MAX_LIVE 256
-static struct { u32 target, reg, n, d[4]; } g_live[MAX_LIVE];
-static u32 g_nlive;
-static u32 g_draws[16];
-
-void tcrt_add_live(u32 target, u32 reg, u32 n, const u32 d[4])
-{
-    if (g_nlive >= MAX_LIVE || reg < 4 || reg > 14 && reg != 16 || n > 4) return;
-    g_live[g_nlive].target = tcrt_fold(target);
-    g_live[g_nlive].reg = reg;
-    g_live[g_nlive].n = n;
-    memcpy(g_live[g_nlive].d, d, sizeof g_live[0].d);
-    g_nlive++;
-}
-
-void tcrt_set_draws(const u32 draws[16]) { memcpy(g_draws, draws, sizeof g_draws); }
-
-static void live_apply(u32 target, u32 k)
-{
-    u32 draw = g_draws[k % 16];
-    for (u32 i = 0; i < g_nlive; i++) {
-        if (g_live[i].target != target) continue;
-        if (g_live[i].reg == 16) { g_t = draw >> 8 & 1u; continue; } /* T (TcTflag) */
-        u32 n = g_live[i].n;
-        u32 *rn = g_live[i].reg >= 8 ? &g_gs[g_live[i].reg - 8] : &g_ro[g_live[i].reg - 4];
-        *rn += n == 1 ? g_live[i].d[0] : n ? g_live[i].d[draw % n] : 0x20u * (1u + draw % 3u);
-    }
-}
+#include "tc_live.h" /* header lines K and line A: the callees' changes of r8..r14, r4..r7 and T (TcLive) */
 
 static void log_call(u32 target, const TcArgs *args)
 {
@@ -240,18 +215,26 @@ void tc_spin(void)
     longjmp(tcrt_halt_jmp, 1);
 }
 
+static jmp_buf g_jmp_site; /* tc_rt.h tc_setjmp_site: nothing comes back to it in a test run */
+jmp_buf *tc_jmp_arm(u32 env, u32 sp) { (void)env, (void)sp; return &g_jmp_site; }
+u32 tc_setjmp_sp(void) { return 0; }
+u32 tc_setjmp_back(void) { return 0; }
+
+#include "tc_cap.h" /* cap mode (line c, TcCap): the run ends after its n-th call */
 #include "tc_flag.h" /* a run flag (header line f, TcCalls): the Nth call to the listed callee clears or sets a word */
 
 u32 tc_call(u32 target, const TcArgs *args)
 {
     u32 rv = next_return();
-    log_call(tcrt_fold(target), args);
+    target = tcrt_code(target); /* folded, a code address through any mirror (tc_live.h) */
+    log_call(target, args);
     for (int k = 0; k < 4; k++) g_ro[k] = args->r[k]; /* the callee got them; a K line moves its output */
-    live_apply(tcrt_fold(target), g_ncalls); /* after the record: the callee saw the old rN */
-    if (g_ncalls < MAX_CALLS) tcs_call(g_ncalls, tcrt_fold(target), g_call_log[g_ncalls]); /* tc_strict.h */
-    flag_apply(tcrt_fold(target));
+    live_apply(target, g_ncalls); /* after the record: the callee saw the old rN */
+    if (g_ncalls < MAX_CALLS) tcs_call(g_ncalls, target, g_call_log[g_ncalls]); /* tc_strict.h */
+    flag_apply(target);
     g_ncalls++;
     tcrt_fpu_result(rv); /* the oracle's mocked callee leaves its result in r0 and fr0 */
+    cap_check(); /* tc_cap.h: the vector's cap reached, the run ends here */
     return rv;
 }
 
@@ -453,6 +436,7 @@ void tcrt_reset(void)
     tcrt_p4_reset();
     g_ncalls = 0;
     g_flag_seen = 0;
+    g_cap = 0;
     g_nfaults = 0;
     g_code_read = 0;
     tcrt_fpu_reset();
@@ -540,7 +524,7 @@ void tcrt_report(FILE *out, u32 r0, u32 fr0_bits)
 {
     fprintf(out, "RET %08x %08x\n", r0, fr0_bits);
     if (g_has_retx) fprintf(out, "RETX %08x\n", g_retx);
-    if (tcrt_halted) fprintf(out, tcrt_halted == 2 ? "HALT SPIN\n" : "HALT\n");
+    report_halt(out); /* HALT, HALT SPIN, HALT CAP n (tc_cap.h) */
     if (g_woverflow) fprintf(out, "FAULT too-many-writes\n");
     qsort(g_wlist, g_wcount, sizeof(u32), cmp_u32);
     u32 i = 0;

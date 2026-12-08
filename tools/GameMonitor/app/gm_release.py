@@ -84,13 +84,13 @@ def argv_for(game, dry):
     return ["pwsh", "-NoProfile", "-NonInteractive", "-Command", cmd], shown
 
 
-def eligibility(game, disc=None):
-    """The Approve the release button: (ok, plain reason, job, details)."""
+def eligibility(game, disc=None, checks=None):
+    """The Approve the release button: (ok, plain reason, job, details). checks: the page's already computed _checks, so they run once."""
     if not game.get("dir"):
         return False, "This game has no folder on the main laptop yet.", "find", ""
     if not SCRIPT.is_file():
         return False, "The app does not know where the release script is on this laptop.", None, gm_settings.problem() or str(SCRIPT)
-    why, job = _first_off(_checks(game, plan(game)))
+    why, job = _first_off(checks if checks is not None else _checks(game, plan(game)))
     if why:
         return False, why, job, "Read from %s (nothing writes it yet) and the catalogue." % (Path(game["dir"]) / ".work" / "release" / "record.json")
     return True, "", None, ""
@@ -127,7 +127,7 @@ def state_from(stages):
 def extra(game):
     p = plan(game)
     ch = _checks(game, p)
-    ok, why, job, det = eligibility(game)
+    ok, why, job, det = eligibility(game, checks=ch)
     dry_ok = bool(p["repo"]) and not p["missing"]
     shown = dshown = ""
     if dry_ok:

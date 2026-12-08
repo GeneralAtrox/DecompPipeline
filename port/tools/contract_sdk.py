@@ -11,15 +11,24 @@ SDK_MODULES = {
     "sy_heap": (("`syMallocInit`, `syMalloc`, `syFree`, `syMallocFinish`; the guest C library's `malloc`, `free` "
                  "(Shinobi's, on the same allocator) as `sy_guest_malloc`, `sy_guest_free`"),
                 "only those names"),
-    "sy_sys": ("Shinobi system services: cable (VGA), config, RTC (host time), TMU timer",
-               "`SYE_CBL_VGA`, `SYS_RTC_DATE`; game.json `console`"),
+    "sy_sys": ("Shinobi system services: cable (VGA), config, RTC (host time), TMU timer. Added without a hand step "
+               "when the registry names one and game.json has `console` (`port/tools/sdk_auto.py`)",
+               "none (its own cable value and date record); game.json `console`"),
+    "sy_g2": (("Shinobi's G2 bus FIFO checks (`syG2FifoIsEmpty`, `syG2AicaFifoIsEmpty`) and the waits on them: the "
+               "port has no FIFO, so it is always empty. Added without a hand step when the registry names one "
+               "(`port/tools/sdk_auto.py`)"),
+              "none"),
     "sy_chain": (("Shinobi's interrupt chain (`syChainAddHandler`, `syChainDeleteHandler`): the vertical blank "
                   "event runs; the others are kept, logged, never run"),
                  "`SYCHAIN`, `SyChainFunc`"),
-    "gdfs": ("gdFs over the disc image, synchronous; CD-DA status only",
-             "`GDFS`, `GDFS_DIRREC`, `GDD_DRVSTAT_*`, `GDD_SEEK_*`, `SdkProc`"),
-    "adxf": ("CRI's ADX file system (ADXF) over the `gdfs` module, synchronous reads",
-             "`ADXF`, `GDFS`; the `gdfs` module in `sdk`"),
+    "gdfs": (("gdFs over the disc image, synchronous; CD-DA status only. Added without a hand step when the "
+              "registry names one and `gdFsInit` (`port/tools/sdk_auto.py`)"),
+             "none (`GDFS`, `GDFS_DIRREC`, `GDD_DRVSTAT_*`, `GDD_SEEK_*`, `SdkProc` from the game's headers, else "
+             "`sdk/sdk_types.h` through game.h)"),
+    "adxf": (("CRI's ADX file system (ADXF) over the `gdfs` module, synchronous reads; AFS partitions "
+              "(`ADXF_LoadPartition`, `ADXF_OpenAfs`). Added with `gdfs` without a hand step when the registry names "
+              "one and `gdFsInit` (`port/tools/sdk_auto.py`)"),
+             "none (`ADXF`, `GDFS` as for `gdfs`)"),
     "am_heap": ("`amHeapAlloc`, `amHeapFree` in a host-backed sound RAM",
                 "`SdkProc`"),
     "am_sys": (("Audio64's AM start-up (1.x): driver choice, file and memory callbacks, `amInit` loading the driver "

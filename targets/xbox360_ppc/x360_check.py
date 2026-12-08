@@ -14,8 +14,8 @@ import pathlib
 import re
 import shutil
 
+from core import ccdriver, paths, strict_judge
 from core import check as core_check
-from core import paths, strict_judge
 
 import x360_compare as cmp
 
@@ -96,11 +96,12 @@ void tc_thunk(const u64 *r, const f64 *f, u64 *out_r3, f64 *out_f1)
 """
 
 
-def fma_define(cfg):
+def fma_define(cfg, drv=None):
+    """drv: the compiler's driver (core/ccdriver; None: MSVC's /D form)."""
     mode = cfg.get("fma", "two_roundings")
     if mode not in FMA_MODES:
         raise ValueError(f'target.json "fma" must be one of {sorted(FMA_MODES)}, not {mode!r}')
-    return f"/DTC_FMA_FUSED={FMA_MODES[mode]}"
+    return (drv or ccdriver.Msvc()).define("TC_FMA_FUSED", FMA_MODES[mode])
 
 
 def build(cfg, meta, work_file, build_dir):
@@ -108,11 +109,9 @@ def build(cfg, meta, work_file, build_dir):
     build_dir.mkdir(parents=True)
     shutil.copyfile(work_file, build_dir / "work.c")
     (build_dir / "thunk.c").write_text(gen_thunk(meta), encoding="utf-8")
-    env = core_check.msvc_env(cfg)
-    env_path = next((v for k, v in env.items() if k.upper() == "PATH"), "")
-    cl = shutil.which("cl.exe", path=env_path)
-    if not cl:
-        raise RuntimeError("cl.exe not found in the Visual Studio environment")
+    drv = ccdriver.get(cfg)  # MSVC on Windows, clang on Linux (core/ccdriver; DP_JUDGE_CC picks one)
+    env = drv.env(cfg)
+    cl = drv.find(env, cfg)
     # Zero-warning build: every warning at /W4 is an error, in work.c and in the runtime alike. /fp:strict: one
     # IEEE operation per C operation, as the PowerPC computes (no contraction into a fused multiply-add).
     # The runtime is compiled once per content and flags (core/check.runtime_objs: the compiler, every runtime file,
@@ -120,15 +119,15 @@ def build(cfg, meta, work_file, build_dir):
     # its exit-state form, was most of a build. None (it does not compile): the build compiles it itself, as before.
     # Objects, not a .lib: a .lib member whose symbols the C under test all defines would be dropped silently; linked
     # objects keep the duplicate-symbol error.
-    rt = core_check.runtime_objs(cl, env, SOURCES, (fma_define(cfg),))
-    head = [cl, "/nologo", "/O1", "/fp:strict", "/W4", "/WX", fma_define(cfg), f"/I{paths.RUNTIME}",
-            f"/Fo{build_dir}\\", f"/Fe{build_dir / 'runner.exe'}"]
-    cmd = ([*head, "/Tc", str(build_dir / "work.c"), "/Tc", str(build_dir / "thunk.c"), *map(str, rt)] if rt else
-           [*head, "/TC", str(build_dir / "work.c"), str(build_dir / "thunk.c"),
-            *(str(paths.RUNTIME / s) for s in SOURCES)])
-    rc, out, reason = paths.run_bounded(cmd, 120, cwd=build_dir, env=env)
+    # clang (core/ccdriver Clang): the same build at its flags for /O1 /fp:strict /W4 /WX, one command (no listing needed here).
+    extra = (fma_define(cfg, drv),)
+    rt = core_check.runtime_objs(cl, env, SOURCES, extra, drv=drv)
+    out, rc, reason = "", 0, None
+    for cmd in drv.plain_cmds(cl, build_dir, extra, rt, SOURCES):
+        rc, log, reason = paths.run_bounded(cmd, 120, cwd=build_dir, env=env)
+        out += log
     keep = [ln for ln in out.splitlines() if ("error" in ln or "warning" in ln) and ".c" in ln]
-    msgs = [re.sub(r"^.*\\work\.c", "work.c", e) for e in keep][:20]
+    msgs = [re.sub(r"^.*[\\/]work\.c", "work.c", e) for e in keep][:20]
     if rc != 0 or reason:
         return False, msgs or out.splitlines()[-15:]
     return True, msgs

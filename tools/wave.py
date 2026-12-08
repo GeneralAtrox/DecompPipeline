@@ -29,8 +29,8 @@ Steps of `run`, each recorded in STATE (state.json) when done, so a run after a 
   6 requeue   only with --requeue, after the summary (and the release, with --release-at-end): each workspace's
               flips go to tools/requeue.py --project WS @fmac-flips-KEY.txt (what an operator ran by hand; the
               requeued functions are judged and re-matched by the usual jobs), once per workspace.
-The guard: every GUARD_POLL_S, RAM >= 88% kills the running child's own tree (taskkill /T) and waits for 5 readings
-under 85% before the next chunk; STOP_FILE (`wave.py stop`) kills it and exits 3 with the HOLD kept. A STOP written
+The guard: every GUARD_POLL_S, RAM >= admit.guard_pct (half into the kept buffer, 88-91.5%) kills the child's tree, waits for 5 readings
+under admit.resume_pct (85-87.3%) before the next chunk; STOP_FILE (`wave.py stop`) kills it, exits 3, HOLD kept. A STOP written
 before a run started was for the waves running then: the run ignores it and leaves it (core/wave_ctl). Progress lines
 and an ETA go to wave.log; the end writes summary.json (time, prepares, served vs fresh, failures, stale per ws).
 """
@@ -108,7 +108,24 @@ def ram():
 
 
 def kill_tree(pid):
-    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=60)
+    """pid and its tree, by PID. Linux: psutil's children (the child shares this process's group, so no killpg). Linux server,
+    2026-12-06: taskkill there raised FileNotFoundError at the RAM guard, wave.py ended and its prepare child's 16 Ghidra JVMs
+    ran on with no game around them for 15 minutes, holding the memory the next pass waited for (no pass ran, so no results
+    were streamed home from 02:52 to 03:07)."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=60)
+        return
+    import psutil
+    try:
+        root = psutil.Process(pid)
+        procs = root.children(recursive=True) + [root]
+    except psutil.Error:
+        return
+    for p in procs:
+        try:
+            p.kill()
+        except psutil.Error:
+            pass
 
 
 def guarded(cmd, limit, st, cwd=None):
@@ -124,10 +141,10 @@ def guarded(cmd, limit, st, cwd=None):
     reader = threading.Thread(target=lambda: [lines.append(ln.rstrip("\n")) or log("  | " + ln.rstrip("\n"))
                                               for ln in p.stdout], daemon=True)
     reader.start()
-    why = None
+    why, kill_at = None, __import__("core.admit").admit.guard_pct(KILL_AT)
     while p.poll() is None:
         r = ram()
-        if r >= KILL_AT:
+        if r >= kill_at:
             why = "guard"
         elif wave_ctl.stop_asked(STOP_FILE):
             why = "stop"
@@ -149,14 +166,14 @@ def guarded(cmd, limit, st, cwd=None):
 
 
 def wait_ram(after_kill):
-    """Before a chunk: under KILL_AT, and after a guard kill RESUME_READINGS readings in a row under RESUME_UNDER."""
+    """Before a chunk: under the guard, and after a guard kill RESUME_READINGS readings in a row under the resume line."""
     need, ok = (RESUME_READINGS if after_kill else 1), 0
     while ok < need:
         if wave_ctl.stop_asked(STOP_FILE):
             log("STOP while waiting for RAM")
             sys.exit(3)
-        r = ram()
-        ok = ok + 1 if r < (RESUME_UNDER if after_kill else KILL_AT) else 0
+        r, adm = ram(), __import__("core.admit").admit
+        ok = ok + 1 if r < (adm.resume_pct(RESUME_UNDER) if after_kill else adm.guard_pct(KILL_AT)) else 0
         time.sleep(10 if ok < need else 0)
     return ram()
 

@@ -17,19 +17,24 @@ function machinesPage() {
   const m = S.pg.mach;
   if (!m) return `<h1>Machines</h1><div class="mu">Reading what the app started...</div>`;
   const runs = m.working.filter(w => w.kind === "run"), games = m.working.filter(w => w.kind === "game");
-  const card = x => `<div class="card"><h2>${esc(x.name)}</h2>
-    <div class="kv"><span>Hold</span><span>${x.hold === null ? NOREC : x.hold ? `<span class="amber">On hold: nothing new runs there</span>` : "Not on hold"}</span></div>
-    <h3>Working now</h3>${x.work.length ? `<ul class="cl">${x.work.map(workLine).join("")}</ul>` : `<div class="mu">Nothing the app started is running here.</div>`}
-    ${det(`${x.hold_file ? `<div>Hold file (read live): <code>${esc(x.hold_file)}</code></div>` : `<div>No hold file is recorded for this machine.</div>`}
-      ${x.checkout ? `<div>The app's job folder here: <code>${esc(x.checkout)}</code></div>` : x.name === "Main laptop" ? "" : `<div>The app's job folder here: ${NOREC}.</div>`}`)}</div>`;
-  return `<div class="row" style="justify-content:space-between"><h1>Machines</h1>
-    <button class="b dng"${m.working.length ? at("pauseopen") : " disabled"}>Pause everything</button></div>
-  <div class="note">Only what this app started is listed. It shows a run on laptop2 or MAGNUS as of the last time the app read it; it does not ask on its own.</div>
-  ${m.working.length ? "" : `<div class="mu" style="margin-bottom:6px">Nothing is running, so there is nothing to pause.</div>`}
-  <div class="grid g3">${m.machines.map(card).join("")}</div>
-  ${autoSettings()}
-  ${det(`<div>Pause everything stops each run by the process number the app recorded when it started it, and that process's children. It never stops anything by name, and never a game you started yourself outside this app.</div>
-    <div>${runs.length} run${runs.length === 1 ? "" : "s"} and ${games.length} game${games.length === 1 ? "" : "s"} you started from here are running now.</div>`)}`;
+  const added = m.machines.filter(x => x.added), local = m.machines.filter(x => !x.added);
+  const localCard = x => `<div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(x.name)}</h2>
+    ${x.hold ? `<span class="badge warn">On hold</span>` : `<span class="badge ok">Ready</span>`}</div>
+    <div style="margin-top:6px">${x.work.length ? `<ul class="cl">${x.work.map(workLine).join("")}</ul>` : `<div class="mu">Idle</div>`}</div>
+    ${det(`${x.hold_file ? `<div>Hold file: <code>${esc(x.hold_file)}</code></div>` : ""}${x.checkout ? `<div>Job folder: <code>${esc(x.checkout)}</code></div>` : ""}`)}</div>`;
+  const serverCard = x => `<div class="card">${cloudBox(x) || (`<h2>${esc(x.name)}</h2>` + hostBox(x) + spaceBox(x))}</div>`;
+  return `<div class="row" style="justify-content:space-between;margin-bottom:10px">
+    <h1 style="margin:0">Machines</h1>
+    <div class="row">
+      <button class="b"${at("haddtog")}>${S.showAdd ? "Close Add machine" : "+ Add a machine"}</button>
+      <button class="b dng"${m.working.length ? at("pauseopen") : " disabled"}>Pause everything</button>
+    </div></div>
+  ${S.showAdd ? addMachineCard() : ""}
+  ${added.length ? added.map(serverCard).join("") : ""}
+  <h3>Local machines</h3>
+  <div class="grid g3">${local.map(localCard).join("")}</div>
+  <details style="margin-top:10px"><summary>Automatic run &amp; machine tick settings</summary>${autoSettings()}</details>
+  ${det(`<div>Pause everything stops each run by its recorded PID (${runs.length} run${runs.length === 1 ? "" : "s"}, ${games.length} game${games.length === 1 ? "" : "s"} active).</div>`)}`;
 }
 
 function pauseDlg() {

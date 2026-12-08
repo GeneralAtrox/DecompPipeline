@@ -58,6 +58,7 @@ def load():
     """All consoles and games. Nothing here is written back."""
     cat = (read_json(CATALOGUE) or {}).get("games", [])
     consoles, games, used = [], [], set()
+    new = {str(n.get("dir") or "").lower(): n for n in __import__("gm_wait").new_games()}  # the wizard's and the queue's new games, by folder
     for cd in console_dirs():
         cname = CONSOLE_NAME.get(cd.name.lower(), cd.name)
         loc_c = cd / "LOCATIONS.md"
@@ -74,8 +75,13 @@ def load():
                 continue  # a folder with nothing that marks it as a game
             if ce:
                 used.add(ce["id"])
-            gid = ce["id"] if ce else "f-" + n
-            g = {"id": gid, "name": ce["title"] if ce else (read_json(prog_p) or {}).get("game") or gd.name, "console": cname,
+            # Display name: catalogue title, progress.json, the name the onboarding tool recorded (the user's typed name; the folder name
+            # may not carry it, "&" is written "and" there), then the folder name. A game with no catalogue entry has its id from the
+            # recorded name, else the folder name (progress.json's name is not used: Dragon Force II keeps f-dragonforce2).
+            rec = (read_json(gd / ".work" / "onboard" / "project.json") or {}).get("name") or (new.get(str(gd).lower()) or {}).get("name")  # a record set aside: the name it was queued under
+            name = ce["title"] if ce else (read_json(prog_p) or {}).get("game") or rec or gd.name
+            gid = ce["id"] if ce else "f-" + norm(rec or gd.name)
+            g = {"id": gid, "name": name, "console": cname,
                  "dir": str(gd), "catalogue": bool(ce), "repo": ce.get("repository", "") if ce else "",
                  "progress": read_json(prog_p) if prog_p.exists() else None, "locations": str(loc_p) if loc_p.exists() else "",
                  "loc": parse_locations(loc_p) if loc_p.exists() else None}
@@ -89,4 +95,11 @@ def load():
             for c in consoles:
                 if c["name"] == games[-1]["console"]:
                     c["games"].append(ce["id"])
+    seen = {g["id"] for g in games} | {g["dir"].lower() for g in games if g["dir"]}
+    for n in __import__("gm_wait").new_games():  # started or queued from the wizard, before its folder marks it as a game (gm_wait.py)
+        if n["id"] not in seen and n["dir"].lower() not in seen and Path(n["dir"]).is_dir():
+            games.append(dict(n, catalogue=False, repo="", progress=None, locations="", loc=None))
+            for c in consoles:
+                if c["name"] == n["console"]:
+                    c["games"].append(n["id"])
     return {"consoles": [c for c in consoles if c["games"]], "games": games, "settings": gm_settings.problem()}

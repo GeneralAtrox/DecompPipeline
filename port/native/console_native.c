@@ -183,6 +183,7 @@ void port_exit(const char *why, int code)
     work_count_report();
     game_log_end(end_words(why, code), code, code != 0);
     port_log_flush();
+    host_stopped(why, code, HOST_STOPPED_AUTO);
     ExitProcess((UINT)code);
 }
 

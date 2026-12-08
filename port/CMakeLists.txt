@@ -174,7 +174,7 @@ if(PORT_TX)
   set_property(TARGET txc PROPERTY C_STANDARD 11)
 endif()
 if(PORT_TX_ALL)  # the translated build, also when every wrapper went to natc (PORT_TX empty)
-  set(PORT_TX_RUNTIME runtime/tx/tx_rt.c runtime/tx/tx_spin.c ${PORT_TX_CALLS})
+  set(PORT_TX_RUNTIME runtime/tx/tx_rt.c runtime/tx/tx_spin.c runtime/tx/tx_jmp.c ${PORT_TX_CALLS})
 endif()
 
 # The PowerVR renderer's shaders: fxc (Windows SDK) compiles pvr/pvr.hlsl into headers at build time.
@@ -215,16 +215,6 @@ add_custom_command(OUTPUT ${PORT_SHADER_HEADERS}
 
 add_executable(port ${PORT_HOST} ${PORT_RUNTIME} ${PORT_TX_RUNTIME} ${PORT_SDK_SOURCES} ${PORT_GAME_SOURCES} ${PORT_GENERATED} "${PORT_GEN}/port_entry.c"
                ${PORT_SHADER_HEADERS})
-# Console-specific, opt-in frontend. Its local artwork lives in a separate DLL.
-option(PORT_DREAMCAST_FRONTEND "Build the Dreamcast startup and interactive system menu" OFF)
-if(PORT_DREAMCAST_FRONTEND)
-  set(dc_frontend "${CMAKE_CURRENT_SOURCE_DIR}/../console frontends/dreamcast")
-  add_subdirectory("${dc_frontend}" dreamcast_frontend)
-  target_sources(port PRIVATE "${dc_frontend}/port_host.c")
-  target_compile_definitions(port PRIVATE PORT_DREAMCAST_FRONTEND=1)
-  target_link_libraries(port PRIVATE dreamcast_frontend)
-  set_target_properties(dreamcast_frontend PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
-endif()
 target_include_directories(port BEFORE PRIVATE "${PORT_GEN}/include" "${PORT_READABLE_INCLUDE}" runtime runtime/tx pvr
                            sdk base "${PORT_RD_RT}" "${PORT_SHADERS}")
 # base/host_libm.h first in every host C++ file: the CRT's inline sinf etc. under host names, apart from the game's

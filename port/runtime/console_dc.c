@@ -13,6 +13,7 @@
 #include "scene_json.h"
 #include "host.h"
 #include "game_log.h"
+#include "path_utf8.h"
 
 
 
@@ -111,7 +112,7 @@ static int check_available(int i)
     DWORD at;
     if (!k_checks[i].needs[0]) return 1;
     snprintf(path, sizeof path, "%s/%s", host_data_folder(), k_checks[i].needs);
-    at = GetFileAttributesA(path);
+    at = port_file_attributes(path);
     if (at != INVALID_FILE_ATTRIBUTES && !(at & FILE_ATTRIBUTE_DIRECTORY)) return 1;
     if (!g_check_told[i]) port_log("menu: %s is greyed: %s is not there\n", k_checks[i].label, path);
     if (!g_check_told[i]) game_log_line("menu: %s is greyed: %s is not there", k_checks[i].label, path);

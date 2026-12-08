@@ -25,6 +25,7 @@ import struct
 from core import mid_entries, sh4_asm
 
 LOOKAHEAD = 16
+RECORD_GAP = 3  # zero words a table of records may hold between its function words (tables())
 NEAR = 0x100  # a table word outside every body is taken as code when it is this close to a body (after or before)
 
 
@@ -67,11 +68,13 @@ def tables(image, base, body_rows, starts, pools=frozenset()):
     """{addr: [("table", word address)]}: words of data tables of functions (mid_entries.TABLE_RUN code addresses in a
     row, at least half of them function starts; the words outside every body and every literal pool the listings
     load) that point outside every body, less than NEAR bytes after a body's end or before a body's start, even and
-    no function start."""
+    no function start. Up to RECORD_GAP zero words between two code addresses keep the run going: a table of records
+    whose first word is the function (Hydro Thunder 8c0e4458: {function, 0, 0} records, whose 8c02ef80, 8c038414 ...
+    sit after the bodies before them)."""
     ends = [hi for _, hi in body_rows]
     los = [lo for lo, _ in body_rows]
     out = {}
-    run = []
+    run, gap = [], [0]
 
     def near(a):
         k = bisect.bisect_right(ends, a) - 1
@@ -90,8 +93,12 @@ def tables(image, base, body_rows, starts, pools=frozenset()):
         if (not inside(body_rows, at) and at not in pools and a is not None and a % 2 == 0
                 and base <= a < base + len(image) and (a in starts or inside(body_rows, a) or near(a))):
             run.append((at, a))
+            gap[0] = 0
+        elif w == 0 and run and gap[0] < RECORD_GAP:
+            gap[0] += 1
         else:
             close()
+            gap[0] = 0
     close()
     return out
 
@@ -129,4 +136,30 @@ def refused(verdicts, addrs):
         v, d = verdicts.get(a, ("unchecked", ""))
         if v not in ADDABLE:
             out.append((a, f"{v} {d}".strip()))
+    return out
+
+
+def table_siblings(image, body_rows, called):
+    """{addr: called addr} of the other words of each jump table holding a called address that lies inside a body:
+    the run of words (any RAM mirror) around a word equal to it that point into the same body. SHC's block move
+    (Dynamite Cop 8c0ad698) jumps through such a table into its unrolled copy; a run reaches one target at a time."""
+    out = {}
+    words = [int.from_bytes(image[i:i + 4], "little") for i in range(0, len(image) - 3, 4)]
+    fold = [((w & 0x1FFFFFFF) | 0x80000000) if w >> 29 in (0, 4, 5) else 0 for w in words]
+    for c in called:
+        a = int(c, 16)
+        k = bisect.bisect_right(body_rows, (a, 1 << 40)) - 1
+        if k < 0 or not body_rows[k][0] <= a < body_rows[k][1]:
+            continue
+        lo, hi = body_rows[k]
+        for i, w in enumerate(fold):
+            if w != a:
+                continue
+            j = i
+            while j > 0 and lo <= fold[j - 1] < hi:
+                j -= 1
+            while j < len(fold) and lo <= fold[j] < hi:
+                if fold[j] % 2 == 0 and f"{fold[j]:08x}" != c:
+                    out.setdefault(f"{fold[j]:08x}", c)
+                j += 1
     return out

@@ -3,8 +3,9 @@
 One judge process tops out near 360 functions/min on laptop2 with its CPUs a third busy: its per-function Python work
 (keys, parsing, the build's bookkeeping) shares one interpreter lock. This splits the function list into N parts (every
 Nth function, so slow and fast ones spread), runs N translate_backlog children of jobs/N threads each (--child) and
-merges what they report back into the one run's: each child's --rows line is forwarded to the --rows file as the child
-produces it (a run killed part way keeps them), and at the end the parent writes the --json rows, the --history line,
+merges what they report back into the one run's: each child writes its --rows lines to a file of its own and this process
+forwards them to the --rows file (tools/rows_check.append, under a cross-process lock) as the child produces them
+(a run killed part way keeps them), and at the end the parent writes the --json rows, the --history line,
 state/translator_verdicts.json and the summary, as one process would. With --follow the parent reads the list file
 and hands each arriving function to the children in turn.
 
@@ -25,7 +26,7 @@ import tempfile
 import threading
 import time
 
-ROW = "\x1eROW\t"  # a child's --rows line on its stdout (translate_backlog --child)
+import rows_check
 
 
 def shares(jobs, n):
@@ -41,26 +42,33 @@ def run(a, tb, paths, translate_stage, addrs):
         sys.exit(f"translator stage is off for this workspace: {why}")
     n = max(1, min(a.procs, a.jobs, len(addrs) if addrs is not None else a.procs) or 1)
     from core import check
-    env = check.msvc_env(cfg)  # the shared runtime objects once, before N children race to make them (as report)
-    cl = shutil.which("cl.exe", path=next((v for k, v in env.items() if k.upper() == "PATH"), ""))
-    if cl:
-        check.runtime_objs(cl, env)
+    from core import ccdriver  # the shared runtime objects once, before N children race to make them (as report)
+    ccdriver.warm(cfg)
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="dp_split_"))
     sink, procs, rows_out = threading.Lock(), [], pathlib.Path(a.rows) if a.rows else None
     feeds = [tmp / f"follow_{i}.txt" for i in range(n)]
+    child_rows = [tmp / f"rows_{i}.tsv" for i in range(n)]
     base = [sys.executable, str(tb.TOOL / "tools" / "translate_backlog.py"), "--project", a.project, "--child",
             "--procs", "1"] + (["--record"] if a.record else []) + (["--keep", a.keep] if a.keep else [])
 
-    def pump(p):
+    def pump(p):  # the children's output is only log text: their rows travel in files (forward)
         for line in p.stdout:
-            if line.startswith(ROW):
-                if rows_out is not None:
-                    with sink, open(rows_out, "a", encoding="utf-8", newline="\n") as f:
-                        f.write(line[len(ROW):].rstrip("\n") + "\n")
-            else:
-                with sink:
-                    sys.stdout.write(line)
-                    sys.stdout.flush()
+            with sink:
+                sys.stdout.write(line)
+                sys.stdout.flush()
+
+    offs = [0] * n
+
+    def forward():  # each child's --rows file, whole lines only, to the run's --rows file under the cross-process lock
+        for i, f in enumerate(child_rows):
+            try:
+                data = f.read_bytes()[offs[i]:]
+            except OSError:
+                continue
+            end = data.rfind(b"\n") + 1
+            if end:
+                rows_check.append(rows_out, data[:end].decode("utf-8"))
+                offs[i] += end
 
     def feed():  # --follow: each arriving function to the next child, then END to all
         k = 0
@@ -82,7 +90,8 @@ def run(a, tb, paths, translate_stage, addrs):
             else:
                 (lst := tmp / f"only_{i}.txt").write_text("".join(x + "\n" for x in addrs[i::n]), encoding="utf-8")
                 src = ["--only", f"@{lst}"]
-            p = subprocess.Popen(base + src + ["--jobs", str(j), "--json", str(tmp / f"part_{i}.json")], cwd=tb.TOOL,
+            p = subprocess.Popen(base + src + ["--jobs", str(j), "--json", str(tmp / f"part_{i}.json")]
+                                 + ["--rows", str(child_rows[i])], cwd=tb.TOOL,
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True,
                                  encoding="utf-8", errors="replace")
             procs.append(p)
@@ -90,9 +99,14 @@ def run(a, tb, paths, translate_stage, addrs):
             pumps[-1].start()
         if addrs is None:
             threading.Thread(target=feed, daemon=True).start()
+        while rows_out is not None and any(p.poll() is None for p in procs):
+            forward()  # a run killed part way keeps the rows so far
+            time.sleep(0.5)
         rcs = [p.wait() for p in procs]
         for t in pumps:
             t.join(60)
+        if rows_out is not None:
+            forward()
     except BaseException:
         for p in procs:  # only the children this run started, by their own PIDs
             paths.kill_tree(p)
@@ -113,12 +127,15 @@ def run(a, tb, paths, translate_stage, addrs):
         if r["addr"] in seen:
             twice.append(r["addr"])
         seen.add(r["addr"])
-    lost = sorted(set(addrs) - seen) if addrs is not None else []
+    lost = sorted(set(addrs) - seen) if addrs is not None and not tb.spot_stop.requested() else []  # a taken-back server leaves the rest
     if twice or lost:
         sys.exit(f"translate_backlog: merged rows wrong: {len(lost)} lost {lost[:8]}, {len(twice)} twice {twice[:8]}")
     order = {x: k for k, x in enumerate(addrs or [])}
     rows.sort(key=lambda r: order.get(r["addr"], len(order)))
     tb.summarise(a, paths, translate_stage, st, rows, total, addrs or [], f"{a.jobs} jobs in {n} processes")
+    if addrs is None and tb.spot_stop.requested():
+        tb.spot_stop.SKIPPED += 1  # a --follow run: its children stopped at the request
+    tb.spot_stop.finish("translate_backlog", len(rows), len(addrs) if addrs else None)
     return rows
 
 

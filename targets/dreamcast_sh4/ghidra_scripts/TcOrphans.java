@@ -124,8 +124,7 @@ public class TcOrphans extends GhidraScript {
                 if (!candidate(listing, fm, a, lo, hi)) continue;
                 Data d = listing.getDefinedDataContaining(a);
                 if (d != null) clearListing(d.getMinAddress(), d.getMaxAddress());
-                disassemble(a);
-                if (listing.getInstructionAt(a) != null) n++;
+                if (TcPrune.decodes(currentProgram, a, monitor)) n++;  // else data: TcPrune removed it, every run
                 else excluded.add(a);
             }
         }
@@ -261,7 +260,7 @@ public class TcOrphans extends GhidraScript {
     /** True when g, run from its own entry, restores a register it never saved: its code is the middle of another
      *  function's prologue (TC 8c02a814, Spawn library 8c062d6a). A function that saves what it restores is a real
      *  function the compiler placed after its caller (Spawn 8c020560 restores r13, r14 and runs into 8c0205a4). */
-    boolean popsUnpushed(Function g) {
+    static boolean popsUnpushed(Program currentProgram, Function g) {
         Set<String> pushed = new HashSet<>(), popped = new HashSet<>();
         for (Instruction in : currentProgram.getListing().getInstructions(g.getBody(), true)) {
             String s = in.toString().toLowerCase().replaceFirst("^_", "");  // Ghidra marks delay slots with "_"
@@ -292,7 +291,7 @@ public class TcOrphans extends GhidraScript {
             }
             Function f = fm.getFunctionContaining(prev.getAddress());
             if (f == null || f == g || merge.containsKey(f.getEntryPoint())) continue;  // chains: one link per round
-            if (!popsUnpushed(g)) continue;
+            if (!popsUnpushed(currentProgram, g)) continue;
             merge.put(x, f);
         }
         for (Map.Entry<Address, Function> m : merge.entrySet()) {
@@ -319,7 +318,7 @@ public class TcOrphans extends GhidraScript {
                 Instruction br = listing.getInstructionBefore(prev.getAddress());
                 ends = br != null && br.getFallThrough() == null;
             }
-            if (ends && popsUnpushed(g)) dead.add(x);
+            if (ends && popsUnpushed(currentProgram, g)) dead.add(x);
         }
         for (Address x : dead) {
             fm.removeFunction(x);

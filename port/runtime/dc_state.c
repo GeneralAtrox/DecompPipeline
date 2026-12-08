@@ -36,6 +36,7 @@
 #include "session.h"
 #include "game_log.h"
 #include "host.h"
+#include "path_utf8.h"
 
 u8 *pvr_vram(void); /* pvr/pvr_state.c */
 
@@ -61,9 +62,9 @@ static int g_saves_moved;
 static void states_path(char *out, size_t cap, const char *name)
 {
     const char *data = host_data_folder();
-    if (data && *data) CreateDirectoryA(data, NULL); /* a run without --data-directory: the folder may not be there yet */
+    if (data && *data) port_create_directory(data, NULL); /* a run without --data-directory: the folder may not be there yet */
     snprintf(out, cap, "%s\\states", data && *data ? data : ".");
-    CreateDirectoryA(out, NULL);
+    port_create_directory(out, NULL);
     if (name) {
         size_t n = strlen(out);
         snprintf(out + n, cap - n, "\\%s", name);
@@ -164,14 +165,14 @@ static int dc_save(SaveStateOut *o)
     states_path(path, sizeof path, "save.ptrec");
     snprintf(header, sizeof header, "%s\nsave state at vblank %u\n", port_console.version, vb);
     if (!session_write(path, header)) {
-        DeleteFileA(path);
+        port_delete_file(path);
         port_log("state: not saved: a Dreamcast state is the session recording from boot, and this run keeps none (--record off) "
                  "or it was cut short\n");
         game_log_line("state: not saved: this run keeps no whole session recording (--record off, or past its size limit)");
         return 0;
     }
     rec = read_file(path, &n);
-    DeleteFileA(path);
+    port_delete_file(path);
     if (!rec) return 0;
     check_make(&c, vb);
     ok = save_state_block(o, "REPLAY", 1, rec, n) && save_state_block(o, "CHECK", 1, &c, sizeof c);
@@ -199,10 +200,10 @@ static void clear_folder(const char *dir)
     WIN32_FIND_DATAA d;
     HANDLE h;
     snprintf(pat, sizeof pat, "%s\\*", dir);
-    if ((h = FindFirstFileA(pat, &d)) == INVALID_HANDLE_VALUE) return;
+    if ((h = port_find_first_file(pat, &d)) == INVALID_HANDLE_VALUE) return;
     do
-        if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) snprintf(f, sizeof f, "%s\\%s", dir, d.cFileName), DeleteFileA(f);
-    while (FindNextFileA(h, &d));
+        if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) snprintf(f, sizeof f, "%s\\%s", dir, d.cFileName), port_delete_file(f);
+    while (port_find_next_file(h, &d));
     FindClose(h);
 }
 
@@ -235,7 +236,7 @@ static void resume_start(void)
         input_live_option("--live-input", "on");
         strcpy_s(g_save_dir_was, sizeof g_save_dir_was, host_arg("--save-dir") ? host_arg("--save-dir") : "");
         states_path(saves, sizeof saves, "replay-saves");
-        CreateDirectoryA(saves, NULL);
+        port_create_directory(saves, NULL);
         clear_folder(saves);
         host_set_save_dir(saves);
         g_saves_moved = 1;

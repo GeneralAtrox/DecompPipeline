@@ -28,6 +28,9 @@ def workspaces(game):
         out = [{"name": "decomp", "path": str(d)}]
     elif d.is_dir():
         out = [{"name": p.name, "path": str(p)} for p in sorted(d.iterdir()) if (p / "state").is_dir() and (p / "project.json").exists()]
+    for p in sorted(Path(game["dir"]).glob("decomp-*")):  # a Dreamcast game's other programs (onboard_dc_multi)
+        if (p / "state").is_dir() and (p / "project.json").exists():
+            out.append({"name": p.name, "path": str(p)})
     rw = Path(game["dir"]) / ".work" / "remote-ws"
     for p in sorted(rw.iterdir()) if rw.is_dir() else []:
         if (p / "source.json").is_file() and (p / "state").is_dir():

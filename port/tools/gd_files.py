@@ -13,6 +13,9 @@ import re
 import struct
 import sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
+from disc_sheet import console_safe, read_sheet_text  # noqa: E402
+
 HD_LBA = 45000
 RAW, DATA, HEAD = 2352, 2048, 16
 
@@ -22,7 +25,7 @@ def _tracks_cue(path):
     at LBA 45000 and later files follow it; INDEX 01 is the pregap kept at the start of each file."""
     base = os.path.dirname(path)
     out, file, track, data, file_lba, prev = [], None, 0, False, HD_LBA, None
-    for line in open(path, encoding="latin-1"):
+    for line in read_sheet_text(path).splitlines():
         line = line.strip()
         m = re.match(r'FILE "([^"]+)"', line)
         if m:
@@ -46,7 +49,7 @@ def _tracks_cue(path):
 def _tracks_gdi(path):
     base = os.path.dirname(path)
     out = []
-    for line in open(path, encoding="latin-1").read().splitlines()[1:]:
+    for line in read_sheet_text(path).splitlines()[1:]:
         m = re.match(r'\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+("[^"]+"|\S+)\s+(-?\d+)', line)
         if m and int(m.group(3)) == 4 and int(m.group(2)) >= HD_LBA and int(m.group(4)) == RAW:
             out.append((int(m.group(2)), os.path.join(base, m.group(5).strip('"')), int(m.group(6))))
@@ -111,6 +114,7 @@ class Disc:
 
 
 def main(argv):
+    console_safe()
     if len(argv) < 2 or argv[0] not in ("list", "copy"):
         raise SystemExit(__doc__)
     disc = Disc(argv[1])

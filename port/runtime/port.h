@@ -27,11 +27,16 @@
 #define GUEST_SQ_VIEWS 4u
 /* The SH-4's P4 control registers at 0xff000000..0xff00ffff (CCN: CCR, QACR0/1, TEA, EXPEVT, ...): plain read/write
  * memory, so a register reads as the last value written (0 before any write). Readable C writes them as stores
- * (a display mode set writes QACR0/1 = 12, area 3). QACR0/1 do not route the store-queue window: it stays area 3, as the
- * oracle (TcSq) and xemu model it; guest_p4_report says when the game left another area in them. */
+ * (a display mode set writes QACR0/1 = 12, area 3; the port starts them so). A store into the window still lands in
+ * area 3 (RAM), as the oracle (TcSq) and xemu model it, unless game.json sq_queue_only (on with sdk/kamui_ta.c); the
+ * play build's translated sends honour QACR0/1 (port/tools/tx_sqfast.py, port_sq_away). */
 #define GUEST_P4_CCN 0xff000000u
 #define GUEST_P4_QACR0 0xff000038u
 #define GUEST_P4_QACR1 0xff00003cu
+#define QACR_AREA3 0x0cu
+typedef void (*PortSqSink)(u32 phys, const u32 *block);
+void port_sq_away(u32 a, u32 qacr, const u32 *block); /* a send to an area other than RAM (guest_mem.c) */
+void port_sq_set_ta(PortSqSink sink);                  /* where area 4's sends go (sdk/kamui_ta.c) */
 
 /* guest_mem.c */
 int guest_mem_init(void);
@@ -39,6 +44,10 @@ extern unsigned int g_move_count[32]; /* game.json move_tables counts: 0 = the o
 int guest_is_ram(u32 addr);
 u32 guest_fold(u32 addr); /* 0x0c... -> 0x8c... */
 int guest_load(u32 addr, const u8 *data, u32 size);
+void port_bios_init(void); /* bios_dc.c: the boot ROM's system-call vectors, set once the boot file is loaded */
+const u8 *port_boot_image(u32 *size); /* main.c: the boot file as loaded, before the thunks (its base: PORT_IMAGE_BASE) */
+/* guest_mem.c: the register block 0x005f0000..0x005fffff (index = (phys - 0x005f0000) / 4), a view only the kit uses */
+volatile u32 *guest_hw_regs(void);
 void guest_p4_report(void); /* QACR0/1 at exit, and whether they leave area 3 */
 
 /* gdi.c: a Dreamcast disc image (.gdi or Redump .cue), read-only */

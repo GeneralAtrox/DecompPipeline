@@ -58,6 +58,16 @@ int rd_is_code(u32 addr)
     return off < TCRT_RAM_SIZE && ((g_code[off >> 3] >> (off & 7)) & 1);
 }
 
+/* A call target through an address-space mirror, as the raw runner's tcrt_code (runtime/tc_live.h) and the oracle's
+ * TcMirror.code: the P0 fold as every access, and any other view of an address in RAM (0xac..., 0x2c..., 0xcc...) as
+ * its 0x8c... form when an instruction is there. An address with no code keeps its form. */
+u32 rd_code(u32 a)
+{
+    u32 f = tcrt_fold(a), p = (a & 0x1fffffffu) | 0x80000000u;
+    if (f != a || a >= 0xe0000000u || p == a || p - TCRT_RAM_BASE - 0x10000u >= TCRT_RAM_SIZE - 0x10000u) return f;
+    return rd_is_code(p) ? p : a;
+}
+
 int rd_page_guarded(u32 addr)
 {
     addr = tcrt_fold(addr);

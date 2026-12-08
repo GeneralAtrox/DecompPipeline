@@ -144,12 +144,24 @@ def settled_write(write, ws, console, out, name):
 
 def before_boot(port):
     """Before the boot stage builds: an earlier gap boot ends first (it runs build/onboard's port.exe); with the switch
-    off its marker goes, so the single run's log is read as today."""
+    off its marker goes, so the single run's log is read as today. Returns the time the try starts (ran_now)."""
     if state(port) is not None:
         settle(port)
         if not on():
             for n in (MARK, PID, GATE_LOG):
                 (rdir(port) / n).unlink(missing_ok=True)
+    return time.time()
+
+
+NO_RUN = "(no run: the build failed)"  # the log path the verdict reads when this try ran nothing (ran_now)
+
+
+def ran_now(port, since, reused):
+    """Whether this boot try ran the game: its port.log was written since it started, or jobreg reused a finished try.
+    A failed build runs nothing, so port.log and port.exe are an earlier try's: the Game Monitor's Dynamite Cop boot,
+    2026-12-07, reported the day before's 8 STUB lines and 0 vertical blanks as its own."""
+    log = rdir(port) / "port.log"
+    return reused or (log.is_file() and log.stat().st_mtime >= since - 2)
 
 
 def after_gate(ctx, port, reused, seconds, port_args):
@@ -223,9 +235,9 @@ def gap_run(port, seconds, port_args, name):
     shutil.rmtree(gd, ignore_errors=True)
     gaps = port.parent / ".work" / "onboard" / "GAPS.md"
     if gaps.is_file():  # the gaps stage ran meanwhile and said pending: written again, whole
-        import onboard_gaps
+        import onboard_dc_multi
         tmp = gaps.with_suffix(".tmp")
-        onboard_gaps.write(port.parent / "decomp", "dreamcast", tmp, name)
+        onboard_dc_multi.gaps_write(port.parent / "decomp", "dreamcast", tmp, name)
         for _ in range(5):
             try:
                 os.replace(tmp, gaps)

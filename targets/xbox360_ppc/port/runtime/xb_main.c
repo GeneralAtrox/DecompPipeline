@@ -155,7 +155,7 @@ void xb_tick_end(void)
             if (f == frame) {
                 char dir[400];
                 sprintf_s(dir, sizeof dir, "%s\\fcap_%05lu", getenv("XB_FCAP_DIR"), f);
-                CreateDirectoryA(getenv("XB_FCAP_DIR"), NULL), CreateDirectoryA(dir, NULL);
+                port_create_directory(getenv("XB_FCAP_DIR"), NULL), port_create_directory(dir, NULL);
                 fcap_arm(dir);
                 port_log("frame capture (XB_FCAP_AT) armed at frame %u into %s\n", frame, dir);
             }
@@ -169,7 +169,7 @@ void xb_tick_end(void)
         if (set < 0) set = getenv("XB_SHOT_DIR") && getenv("XB_SHOT_AT") && sscanf_s(getenv("XB_SHOT_AT"), "%lu:%lu:%lu", &from, &to, &step) == 3 && step;
         if (set > 0 && frame >= from && frame <= to && !((frame - from) % step)) {
             char path[400];
-            CreateDirectoryA(getenv("XB_SHOT_DIR"), NULL);
+            port_create_directory(getenv("XB_SHOT_DIR"), NULL);
             sprintf_s(path, sizeof path, "%s\\shot_%05u.bmp", getenv("XB_SHOT_DIR"), frame);
             console_capture_bmp(path);
         }

@@ -148,6 +148,23 @@ const char *online_locked(); // why the entries that change the game are locked 
 // tells the user where the dump is.
 void crash_install(bool interactive);
 
+// host_stopped.cpp: the stopped screen (host.h host_stopped). install: the run is interactive (crash_install passes it on);
+// show: started over this run's window, which it hides, and waited for (crash-safe; false if it could not start).
+void stopped_install(bool interactive);
+bool stopped_show(const char *kind, const char *tech, int code);
+constexpr unsigned long kStoppedAgain = 10; // the stopped screen's exit code once Try again started the game again
+// host_stopped_screen.cpp: this program as the stopped screen (--stopped-screen ...): its exit code
+int stopped_screen_main();
+// host_stopped_do.cpp: the screen's words and actions
+void stopped_args(const std::wstring &kind, const std::wstring &tech, const std::wstring &log, unsigned long parent);
+void stopped_set_title(const std::wstring &title);
+const wchar_t *stopped_says();
+const wchar_t *stopped_tech();
+bool stopped_retry_first();
+bool stopped_copy(void *hwnd);
+bool stopped_open_log(void *hwnd);
+bool stopped_try_again();
+
 // host_online.cpp: this program again on its own command line less drop's options (and --level-play), then add; this
 // one closes. The new process's id, 0 if it could not start.
 unsigned long start_again(void *hwnd, const std::vector<std::wstring> &drop, const std::vector<std::wstring> &add, const char *who);

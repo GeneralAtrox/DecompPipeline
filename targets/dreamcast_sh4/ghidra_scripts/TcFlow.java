@@ -42,6 +42,10 @@ public class TcFlow {
     // After entryFlow with callee summaries: each address the code runs on into without a call or branch (SP 8c0587b0
     // `mov #0,r7` running into 8c0587b4), with the AND of the D_ABI masks there; TcSum treats each as a tail call.
     final Map<Address, Integer> fallOuts = new LinkedHashMap<>();
+    // After entryFlow: the function entries the code runs on into (fallArgs), and every register it writes anywhere
+    // (saved ones too). TcSig.checkFallArgs checks the run-on rule against them.
+    final Set<Address> fallTargets = new LinkedHashSet<>();
+    int wroteAny;
 
     TcFlow(Program prog, TaskMonitor monitor) {
         this.prog = prog;
@@ -134,31 +138,33 @@ public class TcFlow {
             changed = false;
             for (CodeBlock b : blocks) {
                 Address start = b.getFirstStartAddress();
-                int[] d = new int[4];
+                int[] d = TcKept.entry();  // d[4..7]: the saved values' masks (TcKept)
                 if (!start.equals(f.getEntryPoint())) {
-                    for (int k = 0; k < 4; k++) d[k] = definedOnEntry(b, body, out, k, contBlock.get(start));
+                    for (int k = 0; k < 8; k++) d[k] = definedOnEntry(b, body, out, k, contBlock.get(start));
                 }
                 int pending = -1; // a call's argument mask: read after its delay slot, then the call clobbers
                 boolean clobbers = false;
                 int defs = CLOBBER; // what the pending call defines (ABI: every caller-saved register)
                 int passK = passAbi ? D_ABI : D_MOCK;
+                Address fallPending = null; // a delayed branch's run-on: passed after its slot
                 for (Instruction in : code(b, body)) {
-                    int[] vec = vectorOperands(in);
+                    int[] vec = TcFlowOps.vectorOperands(in);
                     reads |= fresh(vec[0], d, D_ABI);
                     if (in.getDelaySlotDepth() > 0) {
                         // Ghidra merges the delay slot's operands into the branch's; the slot is visited next with
                         // its own, so the branch contributes only its target register (`jsr @r3`, `braf r0`).
-                        reads |= fresh(branchReads(in) & LOW, d, D_ABI);
-                        ireads |= branchReads(in) & (INTS | ISTATE) & ~d[D_ABI];
+                        reads |= fresh(TcFlowOps.branchReads(in) & LOW, d, D_ABI);
+                        ireads |= TcFlowOps.branchReads(in) & (INTS | ISTATE) & ~d[D_ABI];
                     } else {
                         boolean save = sv.isSave(in), restore = sv.isRestore(in);
-                        int zeroed = zeroes(in);
+                        int zeroed = TcFlowOps.zeroes(in);
                         String kept = sv.contextStored(in); // a context save's stored register: not a read
                         for (Object o : in.getInputObjects()) {
                             if (!(o instanceof Register) || ((Register) o).getName().equalsIgnoreCase(kept)) continue;
                             int m = frMask((Register) o) | intMask((Register) o);
                             if (save) {
                                 saved |= m;
+                                TcKept.save(d, m);
                                 // a callee-saved register, or one the code restores (a helper preserving r3 and r4
                                 // around its work, Toy Commander's strcpy 8c067e88): not an input
                                 if ((m & ~(STATE | ISTATE | restored)) == 0) continue;
@@ -170,7 +176,8 @@ public class TcFlow {
                         for (Object o : in.getResultObjects()) {
                             if (!(o instanceof Register)) continue;
                             int m = frMask((Register) o) | intMask((Register) o);
-                            define(d, m);
+                            if (restore) TcKept.restore(d, m);  // an argument register's entry value put back
+                            else define(d, m);
                             if (!restore || restoreIsWrite) writes |= m;
                         }
                     }
@@ -181,6 +188,13 @@ public class TcFlow {
                         if (clobbers) clobber(d, defs);
                         pending = -1;
                     }
+                    if (fallPending != null) {
+                        pass |= fallArgs(fallPending, d, passK, calleeArgs);
+                        fallPending = null;
+                    }
+                    Address fo = fallOut(in, body);
+                    if (fo != null && in.getDelaySlotDepth() > 0) fallPending = fo;
+                    else if (fo != null) pass |= fallArgs(fo, d, passK, calleeArgs);
                     int args = argsAt.computeIfAbsent(in.getAddress(), a -> callArgs(in, body, called, calleeArgs));
                     if (args >= 0 || in.getFlowType().isCall()) {
                         List<Function> gs = calleeDefs == null ? List.of() : calleesOf(in, body, called);
@@ -200,6 +214,7 @@ public class TcFlow {
                     pass |= fresh(pending, d, passK);
                     if (clobbers) clobber(d, defs);
                 }
+                if (fallPending != null) pass |= fallArgs(fallPending, d, passK, calleeArgs);
                 int[] old = out.put(start, d);
                 changed |= old == null || !Arrays.equals(old, d);
             }
@@ -208,6 +223,7 @@ public class TcFlow {
         // (Toy Commander 8c05b87c sets r10 under one table test and reads it under another). Runtime state (the
         // display-list helpers' r14) is never saved.
         ireads &= ~(saved & ISTATE);
+        wroteAny = writes;
         if (calleeDefs != null) exitDefs = exitDefs(blocks, out, body, called) & ~saved;
         return new int[] {reads & (0xffff | LOW), pass, modes, ireads, writes & ~saved & STATE, writes & ~saved};
     }
@@ -250,6 +266,16 @@ public class TcFlow {
         if (in.isInDelaySlot() || in.getFlowType().isCall()) return null;
         Address ft = in.getFallThrough();
         return ft == null || body.contains(ft) ? null : ft;
+    }
+
+    // Running on into another function's entry is a tail call with no branch (Crazy Taxi 8c06a1fa, one `mov #-0x12,r14`
+    // running into 8c06a1fc, which takes fr4): the oracle mocks it and compares the arguments that function takes, so
+    // each one f has not written by then (model k) still holds f's entry value and is f's own input, passed on.
+    int fallArgs(Address to, int[] d, int k, ToIntFunction<Function> calleeArgs) {
+        Function h = prog.getFunctionManager().getFunctionAt(to);
+        if (h == null) return 0;
+        fallTargets.add(to);
+        return fresh(calleeArgs.applyAsInt(h), d, k);
     }
 
     static final int D_ABI = 0, D_ABI_DIRECT = 1, D_MOCK = 2, D_MOCK_DIRECT = 3;
@@ -311,7 +337,7 @@ public class TcFlow {
     // between leaves every register as it was but r0 and fr0 (its scripted return value), like the oracle's mocks.
     // k: the mask (D_*); a *_DIRECT one leaves computed-jump edges out (a block entered only through them: all set).
     int definedOnEntry(CodeBlock b, AddressSetView body, Map<Address, int[]> out, int k, Address contFrom) {
-        boolean direct = k == D_ABI_DIRECT || k == D_MOCK_DIRECT;
+        boolean direct = (k & 1) != 0;  // D_ABI_DIRECT, D_MOCK_DIRECT and their saved-value masks (TcKept)
         int def = ALL;
         boolean any = false;
         try {
@@ -339,20 +365,7 @@ public class TcFlow {
             int[] o = out.get(contFrom);
             def &= (o == null ? ALL : o[k]) | RET;
         }
-        return any ? def : 0;
-    }
-
-    // fipr/ftrv reach their vectors through computed register addresses in the patched SLEIGH, and fsca writes a
-    // pair of singles (drN): their float registers come from the operand text. Returns {read mask, write mask}.
-    static final java.util.regex.Pattern VEC_RE = java.util.regex.Pattern.compile("^(fipr|ftrv|fsca)\\s+(\\w+),(\\w+)$");
-
-    static int[] vectorOperands(Instruction in) {
-        java.util.regex.Matcher m = VEC_RE.matcher(in.toString().toLowerCase().replaceFirst("^_", ""));
-        if (!m.matches()) return new int[] {0, 0};
-        int n = Integer.parseInt(m.group(3).replaceAll("\\D", ""));
-        if (m.group(1).equals("fsca")) return new int[] {0, 3 << n};
-        if (m.group(1).equals("ftrv")) return new int[] {0xf << n, 0xf << n};
-        return new int[] {(0xf << n) | (0xf << Integer.parseInt(m.group(2).replaceAll("\\D", ""))), 1 << (n + 3)};
+        return any || k >= 4 ? def : 0;
     }
 
     // The patched SLEIGH gives every float instruction both FPSCR paths, so operand lists also name the 8-byte
@@ -371,23 +384,5 @@ public class TcFlow {
 
     static int intMask(Register r) {
         return maskOf(r.getName().toLowerCase()) & (INTS | LOW | ISTATE);
-    }
-
-    static final java.util.regex.Pattern BRANCH_REG_RE = java.util.regex.Pattern.compile("^(?:jsr|jmp)\\s+@r(\\d+)$|^(?:braf|bsrf)\\s+r(\\d+)$");
-
-    // The register a delayed branch itself reads: its target register (a mask; 0 for r15).
-    static int branchReads(Instruction in) {
-        java.util.regex.Matcher m = BRANCH_REG_RE.matcher(in.toString().toLowerCase().replaceFirst("^_", ""));
-        if (!m.matches()) return 0;
-        return maskOf("r" + (m.group(1) != null ? m.group(1) : m.group(2)));
-    }
-
-    static final java.util.regex.Pattern ZERO_RE = java.util.regex.Pattern.compile("^(?:xor|sub|subc)\\s+(r\\d+),\\1$");
-
-    // An idiom whose result does not depend on its register's value (`xor r0,r0` and `sub r3,r3` give 0, `subc r3,r3`
-    // gives -T): Ghidra lists the register as an input, but the code does not read it. Returns its mask, else 0.
-    static int zeroes(Instruction in) {
-        java.util.regex.Matcher m = ZERO_RE.matcher(in.toString().toLowerCase().replaceFirst("^_", ""));
-        return m.matches() ? maskOf(m.group(1)) : 0;
     }
 }

@@ -9,7 +9,7 @@
 //   9 target facts file ("-" for none): the calling convention and memory map (TcFacts, written by core/ghidra.py)
 //  10 "spin" when project.json "spin_waits" lists the function (TcSpin applies), "spin:w_..." with the words its
 //     evidence names (compare.spin_arg), else "-" or absent
-//  11 "hw:..." when project.json "hw_ops" lists the function: its listed hardware ops (TcHw, core/hw_ops.arg), else
+//  11 "hw:..." when project.json "hw_ops" lists the function: its listed hardware ops (TcHw, core/hw_ops.arg); "auto:..." derived (TcHw); else
 //     "-" or absent
 //  12 "rf:WORD_CALLEE_N" when project.json "run_flags" lists the function: the word its Nth call to CALLEE clears
 //     (TcCalls, core/compare.run_flag_arg), else "-" or absent
@@ -77,6 +77,7 @@ public class TcPrepare extends TcVectors {
         fn = fm.getFunctionAt(toAddr(entry));
         if (fn == null) throw new IllegalArgumentException("no function at " + a[0]);
         body = TcTail.extent(currentProgram, fn);  // its body and the shared tails it runs: listed, blocked, covered, run
+        TcHw.on = TcHw.derive(TcHw.on, this, body);  // an automatic listing: the body's own hardware ops, or none
         TcFpscr.on = TcFpscr.of(listing, body, facts.fpscrModel);  // FPSCR is state when the body reads or writes it
         TcTrack.on = null;  // set once the prototype is known
         String name = "fn_" + a[0].toLowerCase();
@@ -112,8 +113,7 @@ public class TcPrepare extends TcVectors {
         }
 
         // disassembly + constants + globals
-        DecompInterface di = new DecompInterface();
-        di.openProgram(currentProgram);
+        DecompInterface di = TcDi.open(currentProgram);  // kept open by a slot server with serve_keep_decompiler (TcDi)
         StringBuilder asm = new StringBuilder();
         asm.append("; ").append(name).append("  entry ").append(fn.getEntryPoint()).append("  ")
             .append(fn.getBody().getNumAddresses()).append(" bytes\n");
@@ -202,13 +202,14 @@ public class TcPrepare extends TcVectors {
         TcOut.prepare(this, facts.paramSummaries, facts.tcoutTail);  // r4..r7 outputs: its own, then its callees' (TcLive.of)
         TcTflag.prepare(this, facts.paramSummaries);  // T handed back: its own, then its callees' (TcLive.of)
         live = facts.paramSummaries ? TcLive.of(this, calledBy(fn, body)) : null;  // callees changing r8..r14, r4..r7
+        TcSledRun.on = TcSledRun.of(listing, body, live);  // branch sleds: their index stays inside them (TcSledRun)
         TcTrack.on = TcTrack.of(listing, body, calledBy(fn, body), proto);  // pointer calls' arguments, float NaN words
         TcStrict.callees(this, calledBy(fn, body), regsOf);  // mock_junk: what each callee may change (TcStrict)
         sq = TcSq.of(listing, body, proto.giState);  // a state pointer whose store queue the function sends
         if (sq != null) sq.callees(getCurrentProgram(), calledBy(fn, body), facts.fpscrEntry);  // their stores into the queues (TcSq)
         if (sq != null) TcSqCopy.apply(sq, facts.sqCopies, calledBy(fn, body));  // block copies into them (TcSqCopy)
         sr = TcSr.of(listing, body);  // SR read or written (TcSr)
-        di.dispose();
+        TcDi.close(di);
 
         StringBuilder params = new StringBuilder();
         for (Param q : proto.params) {
@@ -296,7 +297,7 @@ public class TcPrepare extends TcVectors {
         String edge = why == null ? TcBoundPass.edges(this, proto, seed, new ArrayList<>(globals)) : null;  // the last vectors
         String head = fpscrLine() + TcHw.header() + TcCalls.flagHeader() + (live != null ? live.header() : "")
             + (sq != null ? sq.header() : "") + TcOut.header();
-        head += TcTflag.header();  // T handed back (TcTflag)
+        head += TcTflag.header() + (TcBase.CE_WINDOW ? "w\n" : "");  // T handed back (TcTflag); w: TcBase.CE_WINDOW
         Files.write(harness.resolve("vectors.txt"), (head + TcStrict.header(facts) + vout).getBytes("UTF-8"));  // J, U
         Files.write(harness.resolve("expected.txt"), eout.toString().getBytes("UTF-8"));
         for (int s = 0; s < 2; s++) {  // chosen vectors whose strict replay failed: not written (TcStrict.replay)
@@ -336,7 +337,7 @@ public class TcPrepare extends TcVectors {
                 + "\"examples\":[%s]}\n",
             valid[0], tried[0], valid[1], tried[1], blocks.size(), covDev.size(), covAll.size(),
             blockHits.isEmpty() ? 0 : Collections.min(blockHits.values()), repaired, workSteps, workRuns,
-            (rescued ? "\"rescued\":1," : "")
+            (rescued ? "\"rescued\":1," : "") + (toppedUp > 0 ? "\"topped_up\":" + toppedUp + "," : "") + TcCap.summary(this)
             + (textRestored > 0 ? "\"text_restored\":" + textRestored + "," : "")
             + (bal.length() > 0 ? "\"stack_balance\":[" + bal + "]," : "") + (reach != null ? reach + "," : "")
             + (unhit.length() > 0 ? "\"blocks_unhit\":[" + unhit + "]," : "")

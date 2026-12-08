@@ -12,9 +12,8 @@
 #include "prof.h"
 #include "work_count.h"
 
-/* The original's stack: the boot ROM starts the game with r15 at RAM + 0xf400, below the boot file at RAM + 0x10000
- * (the heap runs from the boot file's end to the top of RAM, so the judge's entry r15 is no place for it here). The
- * first 1 KB of RAM (the boot ROM's vectors) stays clear. */
+/* The original's stack: the boot ROM starts the game with r15 at RAM + 0xf400, below the boot file at RAM + 0x10000 (the
+ * heap runs from the boot file's end to the top of RAM). The first 1 KB stays clear. A guest thread's own stack moves g_top. */
 #define TX_STACK_TOP (GUEST_RAM_BASE + 0xf400u)
 #define TX_STACK_SIZE (TX_STACK_TOP - GUEST_RAM_BASE - 0x400u)
 #define TX_REPORT_STEP 0x1000u
@@ -22,7 +21,7 @@
 extern const PortTcChunk port_tx_chunks[]; /* generated: txcall_index.c */
 extern const int port_tx_nchunks;
 
-static u32 g_sp = TX_STACK_TOP, g_low = TX_STACK_TOP, g_reported = TX_STACK_TOP, g_word_calls, g_no_fn;
+static u32 g_sp = TX_STACK_TOP, g_top = TX_STACK_TOP, g_low = TX_STACK_TOP, g_reported = TX_STACK_TOP, g_word_calls, g_no_fn;
 static PortTcRet g_last;
 static int g_fpu_whole;
 static u32 g_rlo[4]; /* r0..r3 of the last tc_call, until a translated callee takes them */
@@ -36,7 +35,6 @@ typedef union {
     u32 u;
     f32 f;
 } TxWord;
-
 float port_tx_u2f(uint32_t bits)
 {
     TxWord w;
@@ -88,7 +86,7 @@ void port_tx_wr32(uint32_t addr, uint32_t value) { wr32(addr, value); }
  * floor (from), with room for a word at off: the lowest match. 0: none. */
 static u32 caller_stack(const u32 *s, u32 from, u32 off)
 {
-    for (u32 p = from; p + off + 4u <= TX_STACK_TOP; p += 4u) {
+    for (u32 p = from; p + off + 4u <= g_top; p += 4u) {
         int i = 0;
         while (i < 8 && rd32(p + 4u * (u32)i) == s[i]) i++;
         if (i == 8) return p;
@@ -124,6 +122,8 @@ uint32_t port_tx_enter(uint32_t frame, uint32_t args)
 }
 
 void port_tx_leave(uint32_t sp, uint32_t args) { g_sp = sp + args; }
+uint32_t *port_tx_floor(void) { return &g_sp; }
+uint32_t *port_tx_top(void) { return &g_top; } /* the running stack's top: guest_ctx.c moves it per thread */
 
 static PortTcGlue glue_search(u32 addr)
 {
@@ -206,7 +206,6 @@ static u32 site_off(const void *site)
 {
     return (u32)(uintptr_t)site - (u32)(uintptr_t)GetModuleHandleW(NULL);
 }
-
 #define MAX_CALL_HOOKS 32u
 static struct {
     u32 addr;
@@ -239,7 +238,7 @@ static void call_hooks(u32 target, int after)
     u32 at = guest_fold(target);
     for (u32 i = 0; i < g_ncall_hooks; i++) {
         PortCallHookFn fn = after ? g_call_hooks[i].after : g_call_hooks[i].before;
-        if (g_call_hooks[i].addr == at && fn) fn(at, g_call_hooks[i].arg);
+        if ((g_call_hooks[i].addr == at || !g_call_hooks[i].addr) && fn) fn(at, g_call_hooks[i].arg);
     }
 }
 
@@ -314,6 +313,7 @@ static void call_target(u32 target, const PortTcArgs *a, PortTcRet *o, int want_
         if (!d) d = dispatch_of(guest_fold(target));
         if (d) fn = d->fn, name = d->name;
     }
+    if (!fn && port_bios_call(target, a, o)) return; /* the boot ROM's system calls (bios_dc.c) */
     if (!fn) {
         g_no_fn++;
         if (first_call(0, target))

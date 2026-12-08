@@ -76,7 +76,7 @@ static ID3DBlob *compile(pD3DCompile fn, const char *entry, const char *target)
     return code;
 }
 
-int cpu_present_init_pipeline(void)
+static int make_pipeline(void)
 {
     HMODULE dll = LoadLibraryW(L"d3dcompiler_47.dll");
     pD3DCompile fn = dll ? (pD3DCompile)(void *)GetProcAddress(dll, "D3DCompile") : NULL;
@@ -109,7 +109,7 @@ int cpu_present_init_pipeline(void)
 int cpu_present_open(void)
 {
     if (!gfx_init()) return 0;
-    return cpu_present_init_pipeline();
+    return make_pipeline();
 }
 
 /* A texture of the frame's size, made again when the console changes mode (a Saturn's 320x224 to 704x480). */

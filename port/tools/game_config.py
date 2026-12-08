@@ -261,13 +261,13 @@ def load(game_dir):
     if not isinstance(scene, list) or len(pcs) + len(rtc) + len(scene) > 8:
         raise ConfigError("game.json lockstep_scene_pcs: the scene begins' guest addresses, up to 8 with the other PCs")
     scene = [_addr(a, "lockstep_scene_pcs") for a in scene]
-    # translator C (tools/tx_port.py): {"dir": tools/dp_judge.py --sp-input's --out folder, "mode": "mix"|"only"};
-    # absent, the port compiles readable C and logging stubs only
+    # translator C (tools/tx_port.py): {"dir": tools/dp_judge.py --sp-input's --out folder, "mode": "mix"|"only",
+    # "unproven": could-not-test C too (tools/tx_unproven.py)}; absent, the port compiles readable C and logging stubs only
     tc = raw.get("translator_c")
-    if tc is not None and (not isinstance(tc, dict) or set(tc) - {"dir", "mode"} or not tc.get("dir")
-                           or tc.get("mode", "mix") not in ("mix", "only")):
-        raise ConfigError('game.json translator_c: {"dir": the judged translator C folder, "mode": "mix" or "only"}')
-    tc = {"dir": str((game_dir / tc["dir"]).resolve()), "mode": tc.get("mode", "mix")} if tc else None
+    if tc is not None and (not isinstance(tc, dict) or set(tc) - {"dir", "mode", "unproven"} or not tc.get("dir")
+                           or tc.get("mode", "mix") not in ("mix", "only") or tc.get("unproven", False) not in (True, False)):
+        raise ConfigError('game.json translator_c: {"dir": the judged C folder, "mode": "mix"/"only", "unproven": bool}')
+    tc = {"dir": str((game_dir / tc["dir"]).resolve()), "mode": tc.get("mode", "mix"), "unproven": tc.get("unproven", False)} if tc else None
     # tx_first, mix mode: functions whose readable C gives way to translator C (a readable file that passes its judge
     # yet loses an argument the raw harness has no slot for, e.g. one passed on in r5 through a table call). spin_words:
     # words the game spins on until an interrupt changes them, read through tx/tx_spin.c's check (CONTRACT.md)

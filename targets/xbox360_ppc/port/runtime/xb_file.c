@@ -157,7 +157,7 @@ int xb_file_import(unsigned ord, const TcArgs *a, u64 *r3)
         char path[MAX_PATH];
         DWORD at;
         host_path((u32)a->r[2], path, sizeof path);
-        at = GetFileAttributesA(path);
+        at = port_file_attributes(path);
         open_log("open", (u32)a->r[2], at != INVALID_FILE_ATTRIBUTES);
         if (at == INVALID_FILE_ATTRIBUTES) {
             io_done((u32)a->r[3], 0xC0000034u, 0);
@@ -188,7 +188,7 @@ int xb_file_import(unsigned ord, const TcArgs *a, u64 *r3)
         }
         if (disposition > 5u || (writes && !xb_content_path(name, ignored, sizeof ignored))) xb_stop("file_write", "a file written outside saved content", disposition);
         host_path((u32)a->r[2], path, sizeof path);
-        h = CreateFileA(path, writes ? GENERIC_READ | GENERIC_WRITE : GENERIC_READ, FILE_SHARE_READ, NULL, how[disposition], FILE_ATTRIBUTE_NORMAL, NULL);
+        h = port_create_file(path, writes ? GENERIC_READ | GENERIC_WRITE : GENERIC_READ, FILE_SHARE_READ, NULL, how[disposition], FILE_ATTRIBUTE_NORMAL, NULL);
         existed = GetLastError() == ERROR_ALREADY_EXISTS;   /* CREATE_ALWAYS and OPEN_ALWAYS say so when the file was there */
         open_log("create", (u32)a->r[2], h != INVALID_HANDLE_VALUE);
         if (h == INVALID_HANDLE_VALUE) {
@@ -265,7 +265,7 @@ int xb_file_import(unsigned ord, const TcArgs *a, u64 *r3)
             /* Class 6, FILE_INTERNAL_INFORMATION { u64 index }: Too Human, 8312e80c under 82a6f498 <- 82774cf0, the save files' check after 239 (MAGNUS
              * mn19a). The host's file index, which names one file on its volume as the console's does; a directory is opened for it */
             HANDLE h = f->h;
-            if (!h) h = CreateFileA(f->path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+            if (!h) h = port_create_file(f->path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
             if (h == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(h, &d)) xb_stop("file_info", "the host file index could not be read", (u32)GetLastError());
             if (h != f->h) CloseHandle(h);
             wr32(rec, d.nFileIndexHigh);
@@ -306,9 +306,9 @@ int xb_file_import(unsigned ord, const TcArgs *a, u64 *r3)
             char dir[MAX_PATH], *cut;
             WIN32_FILE_ATTRIBUTE_DATA d;
             strcpy(dir, f->path);
-            if (!(GetFileAttributesA(dir) & FILE_ATTRIBUTE_DIRECTORY) && (cut = strrchr(dir, '\\')) != NULL) *cut = 0;   /* a file: its folder */
+            if (!(port_file_attributes(dir) & FILE_ATTRIBUTE_DIRECTORY) && (cut = strrchr(dir, '\\')) != NULL) *cut = 0;   /* a file: its folder */
             if (!GetVolumePathNameA(f->path, root, sizeof root) || !GetVolumeInformationA(root, NULL, 0, &serial, NULL, NULL, NULL, 0)
-                || !GetFileAttributesExA(dir, GetFileExInfoStandard, &d))
+                || !port_file_attributes_ex(dir, GetFileExInfoStandard, &d))
                 xb_stop("volume_info", "the host volume could not be read", (u32)GetLastError());
             wr_filetime(rec, d.ftCreationTime);
             wr32(rec + 8, serial);
@@ -339,7 +339,7 @@ int xb_file_import(unsigned ord, const TcArgs *a, u64 *r3)
         BOOL there;
         u32 rec = (u32)a->r[1];
         host_path((u32)a->r[0], path, sizeof path);
-        there = GetFileAttributesExA(path, GetFileExInfoStandard, &d);
+        there = port_file_attributes_ex(path, GetFileExInfoStandard, &d);
         open_log("attributes", (u32)a->r[0], there);
         if (!there) {
             *r3 = XB_STATUS(0xC0000034u);                   /* STATUS_OBJECT_NAME_NOT_FOUND */
@@ -422,11 +422,11 @@ int xb_file_import(unsigned ord, const TcArgs *a, u64 *r3)
                 strcpy(full, f->path);
                 strcat(full, "\\");
                 strcat(full, pat[0] ? pat : "*");
-                f->find = FindFirstFileA(full, &d);
+                f->find = port_find_first_file(full, &d);
                 f->started = 1;
                 ok = f->find != INVALID_HANDLE_VALUE;
             } else {
-                ok = f->find != INVALID_HANDLE_VALUE && FindNextFileA(f->find, &d);
+                ok = f->find != INVALID_HANDLE_VALUE && port_find_next_file(f->find, &d);
             }
         } while (ok && (!strcmp(d.cFileName, ".") || !strcmp(d.cFileName, "..")));
         if (!ok) {   /* STATUS_NO_MORE_FILES after an entry; STATUS_NO_SUCH_FILE when the first query finds none, as the console's file system answers */

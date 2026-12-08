@@ -51,7 +51,7 @@ def main():
     if "--diag" in sys.argv:
         h = collections.Counter(); hd = collections.Counter(); fa = collections.defaultdict(set)
         for a, f in FUNCS.items():
-            if not (f["counts"].get("vmx") and f["kind"] == "function"): continue
+            if not (f["counts"].get("vmx") and f["kind"] in ("function", "funclet")): continue
             fn = analyze(build(a))
             for x in fn.ev:
                 if x[0] == "A":
@@ -74,7 +74,7 @@ def main():
     res = {}
     for a in vec:
         f = FUNCS[a]
-        if f["kind"] != "function":
+        if f["kind"] not in ("function", "funclet"):
             continue
         fn = analyze(build(a))
         fn.vest = any(i.op in VEST for i in fn.ins)

@@ -108,3 +108,15 @@ def end():
     if on():
         recheck()
         _stop()
+
+
+def fresh(warm, *args):
+    """warm(*args), then the held stamp and values dropped; warm's value. For a tool that writes its private state's
+    toolchain caches before any verdict (tools/regress_project.setup): cache_current holds the stamp as it starts, so
+    a cache it then rewrites (copied without its key, or from another machine) moved the stamp under the whole run and
+    every function judged after the minute's re-check stopped with JudgeChanged (laptop2, 2026-12-06)."""
+    v = warm(*args)
+    with _LOCK:
+        _STATE.update(stamp=None, at=0.0, changed=None)
+        _HELD.clear()
+    return v

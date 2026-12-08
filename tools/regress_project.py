@@ -88,7 +88,7 @@ def fsca_table(live_state, dst):
 def setup(a):
     """Redirect core.paths into WORK; copy what the checker reads. Returns (paths, ghidra, check, cfg, live)."""
     os.environ["DECOMP_PROJECT"] = str(pathlib.Path(a.project).resolve())
-    from core import check, ghidra, paths
+    from core import check, ghidra, paths, run_consts
     assert pathlib.Path(check.__file__).resolve().is_relative_to(TOOL), check.__file__
     work, gwork = pathlib.Path(a.work).resolve(), pathlib.Path(a.ghidra_work).resolve()
     live = {"root": paths.ROOT, "state": paths.STATE, "ghidra": paths.GHIDRA_PROJECT, "slots": paths.GHIDRA_SLOTS,
@@ -101,22 +101,22 @@ def setup(a):
     state.mkdir(parents=True, exist_ok=True)
     paths.STATE, paths.HARNESS, paths.PACKETS = state, work / "harness", work / "packets"
     paths.BUILD, paths.SCRIPTS, paths.MARKS = work / "build", work / "scripts", state / "ghidra_marks.tsv"
-    paths.GHIDRA_PROJECT, paths.GHIDRA_SLOTS = gwork / "master", gwork / "slots"
+    glink = paths.ghidra_link(gwork, "work_" + gwork.name)  # Ghidra refuses a '.'-element (a kit under .work)
+    paths.GHIDRA_PROJECT, paths.GHIDRA_SLOTS = glink / "master", glink / "slots"
     paths.CATALOG, paths.CODE_RANGES = state / "catalog.json", state / "code_ranges.txt"
     paths.FUNCTION_BODIES = state / "function_bodies.txt"  # TcCatalog writes it with the catalog
     paths.FSCA_TABLE, paths.MSVC_ENV = state / "fsca" / paths.FSCA_TABLE.name, state / "msvc_env.json"
     for name in ("msvc_env.json", "msvc_env_x86.json", "code_ranges.txt", "catalog.json", "vectors.json",
-                 "fr0_results.txt", "fret_callers.txt"):
+                 "fr0_results.txt", "fret_callers.txt", "msvc_env.key.json", "msvc_env_x86.key.json"):
         if (live["state"] / name).exists() and not (a.catalog and name in ("code_ranges.txt", "catalog.json")):
             shutil.copyfile(live["state"] / name, state / name)
     fsca_table(live["state"], paths.FSCA_TABLE)
-    for p in (paths.STATE, paths.HARNESS, paths.PACKETS, paths.BUILD, paths.SCRIPTS, paths.GHIDRA_PROJECT,
-              paths.GHIDRA_SLOTS, paths.CODE_RANGES, paths.FUNCTION_BODIES, paths.FSCA_TABLE, paths.MSVC_ENV,
-              paths.MARKS):
+    for p in (paths.STATE, paths.HARNESS, paths.PACKETS, paths.BUILD, paths.SCRIPTS, paths.GHIDRA_PROJECT, paths.MARKS,
+              paths.GHIDRA_SLOTS, paths.CODE_RANGES, paths.FUNCTION_BODIES, paths.FSCA_TABLE, paths.MSVC_ENV):
         assert any(pathlib.Path(p).resolve().is_relative_to(w) for w in (work, gwork)), p
     paths.sync_scripts()  # the working tree's target scripts + this project's TcInputs.java, into WORK/scripts
     cfg = paths.config()
-    check.msvc_env(cfg)  # once, before the worker threads: concurrent first writes of msvc_env.json collide
+    run_consts.fresh(check.msvc_env, cfg)  # once, before the threads (first writes collide); no stamp from before it
     return paths, ghidra, check, cfg, live
 
 

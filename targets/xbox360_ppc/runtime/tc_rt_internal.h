@@ -10,6 +10,7 @@
 #define TC_RT_INTERNAL_H
 
 #include <stdio.h>
+#include "tc_plat.h"
 #include "tc_rt.h"
 
 #define TCRT_IMAGE_BASE 0x82000000u

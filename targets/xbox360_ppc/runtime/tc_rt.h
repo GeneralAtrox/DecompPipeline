@@ -28,6 +28,10 @@ typedef int64_t s64;
 typedef float f32;
 typedef double f64;
 
+#if !defined(_MSC_VER) && !defined(__forceinline) /* clang on Linux (core/ccdriver.py); the FMA fast path below and the translator's px_lfs */
+#define __forceinline inline __attribute__((always_inline))
+#endif
+
 #ifdef TC_PORT
 /* The port kit (targets/xbox360_ppc/port): guest memory is one host reserve at tc_base and a guest address is an offset
  * into it, so an access is one host load or store and one byte swap, in place. The judge build leaves TC_PORT unset and

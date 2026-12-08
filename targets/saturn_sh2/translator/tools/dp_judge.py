@@ -46,10 +46,8 @@ def mirror(ws, dst, addrs):
 def warm_runtime(check, cfg):
     """Compile DP's shared runtime objects (build/runtime_obj) once, before any parallel build: two builds that
     both find them missing race there (one replaces the folder while the other links from it: LNK1181)."""
-    env = check.msvc_env(cfg)
-    cl = shutil.which("cl.exe", path=next((v for k, v in env.items() if k.upper() == "PATH"), ""))
-    if cl:
-        check.runtime_objs(cl, env)
+    from core import ccdriver  # MSVC on Windows, clang on Linux
+    ccdriver.warm(cfg)
 
 
 def main():

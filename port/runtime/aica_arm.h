@@ -32,6 +32,9 @@ u32 aica_arm_sh4_read(u32 offset);
 void aica_arm_sh4_write(u32 offset, u32 value);
 void aica_arm_poll(void); /* the SH-4 polls a word the driver sets: the driver's time passes */
 int aica_arm_running(void);
+void aica_arm_from_sh4(void); /* aica_trap.c: translated C writes the registers, so its reset's release runs the ARM */
+void aica_trap_init(void);    /* guest_mem.c: the register block and the sound RAM mapped for translated C */
+void aica_trap_report(void);  /* at exit */
 
 /* aica_chan.c, for aica_arm.c */
 extern u8 g_aica_regs[AICA_REG_SIZE];

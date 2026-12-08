@@ -31,7 +31,11 @@ def eligibility(game, disc=None):
     det, game = gm_jobs.details(game, 2), gm_jobs.game_for(game, 2)  # Dragon Force and Saturn Bomberman: the tool's project is their .work/auto (run on MAGNUS)
     kind, kw = gm_kit.adapter(key, "boot")
     if kind != "built":
-        return False, "The app has no boot check for %s games yet." % game["console"], "console", "autoonboard.py boot stage: %s %s" % (kind, kw)
+        gm_kit._stages()
+        import onboard_support
+        e = onboard_support.not_built(key, "boot")
+        return (False, onboard_support.plain(key, e) if e else "The app has no boot check for %s games yet." % game["console"], "edge" if e else "console",
+                "autoonboard.py boot stage: %s %s" % (kind, kw))
     ok, why = gm_kit.needs_met(game, "boot")
     if not ok:
         return False, why, None, gm_kit.needs_det(game, "boot") + "; autoonboard.py --only boot cannot continue a game without it."
@@ -62,6 +66,42 @@ def state_from(stages):
     """failed when the headless boot failed; part when it booted (the main menu is his to confirm); None when it did not run."""
     s = stages[0]["status"] if stages else "none"
     return "failed" if s == "error" else "part" if s in ("ok", "partial") else None
+
+
+def edge(game):
+    """(plain sentence, row) when the newest boot stop is the kit's known limit on this console (tools/AutoOnboard/support.json read by
+    onboard_support.py): kit work, so the step shows no Fix prompt. None for a fault or when it did not stop."""
+    con = gm_onboard.CONS.get(game.get("console"))
+    try:
+        v = json.loads((Path(game["dir"]) / ".work" / "onboard" / "boot.json").read_text(encoding="utf-8"))
+        gm_kit._stages()  # puts tools/AutoOnboard on the path
+        import onboard_support
+    except (OSError, ValueError, KeyError, ImportError):
+        return None
+    e = onboard_support.edge(con, "boot", v)
+    return (onboard_support.plain(con, e), e) if e else None
+
+
+def plain_fail(game):
+    """(plain sentence, technical line, edge) when the newest boot attempt failed, else None. The technical line is for agents only;
+    edge is True when the stop is the edge of what the kit supports on this console (no Fix prompt), False for a fault."""
+    v = gm_onboard.read_stages(game, ["boot"], SAYS, 0)[0]
+    if v["status"] != "error":
+        return None
+    ed = edge(game)
+    if ed:
+        return ed[0], v["message"], True
+    n, _ = gm_kit.numbers(game, "boot")
+    stubs, first, entry, vb = int(n.get("stubs hit") or 0), str(n.get("first stubs") or ""), str(n.get("entry") or ""), n.get("vertical blanks") or 0
+    if not n.get("built"):
+        say = "The game could not be built, so it never started. An agent has to look at the build errors; trying again will give the same result."
+    elif stubs:
+        say = "The game was built, but it stopped %s: %s missing%s. This needs a fix in the tools; trying again will give the same result." % (
+            "the moment it started" if not vb else "early", "one piece of its code is" if stubs == 1 else "%d pieces of its code are" % stubs,
+            " (its start-up routine)" if entry and first.startswith(entry) else "")
+    else:
+        say = "The game was built, but it stopped before it drew anything. An agent has to look at its log."
+    return say, v["message"], False
 
 
 def facts(game):

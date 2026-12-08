@@ -3,10 +3,11 @@
  * game's choice stays saved in the port's settings as the console's flash keeps it) with a VGA cable. The RTC is the host's local time, and the timer is the host's performance counter at the SH-4 TMU2
  * rate the game expects (Pphi/64 = 781250 Hz).
  *
- * Needs from the game's headers: SYE_CBL_VGA, SYS_RTC_DATE {year, month, day, hour, minute, second, dayOfWeek,
- * ageOfMoon} and the function names below as the game's registry has them (the Sy_* ones are registry names for
- * library functions with no SDK name). */
-#include "game.h"
+ * Needs from the game's headers: none. Needs game.json: console. The module brings its own cable value and date
+ * record and does not include game.h, so a game's registry may declare these functions with its own types (Shinobi's
+ * SYS_RTC_DATE) or plain ones (the library matcher's void *): the calls are the same either way. The function names are
+ * the registry's (the Sy_* ones are registry names for library functions with no SDK name); port/tools/sdk_auto.py
+ * adds the module to a game whose registry names one of them and whose game.json has "console". */
 #include "platform.h"
 
 #if !defined(PORT_CONSOLE_COUNTRY) || !defined(PORT_CONSOLE_LANGUAGE) || !defined(PORT_CONSOLE_BROADCAST)
@@ -15,6 +16,13 @@
 
 #define CFG_OK 0
 #define TIMER_HZ 781250u
+#define CBL_VGA 0 /* the cable type syCblCheck reads from PDTRA bits 8-9: 0 on a VGA box (Shinobi's SYE_CBL_VGA) */
+
+/* The date record syRtcGetDate fills (Shinobi's SYS_RTC_DATE: a 16-bit year, then one byte per field). */
+typedef struct {
+    u16 year;
+    u8 month, day, hour, minute, second, dayOfWeek, ageOfMoon;
+} SyRtcDate;
 
 #define SOUND_MODE_KEY "game.sound_mode" /* the console keeps this in its flash; here, the port's settings */
 
@@ -22,7 +30,7 @@ static s32 g_sound_mode, g_sound_mode_read; /* 0 stereo, 1 mono */
 static u64 g_timer_base;
 
 /* The port is a VGA box: 640x480 progressive at 60 Hz, so the game reads no broadcast standard from the cable. */
-s32 syCblCheck(void) { return SYE_CBL_VGA; }
+s32 syCblCheck(void) { return CBL_VGA; }
 
 void syHwInit(void) {}
 
@@ -84,8 +92,9 @@ void syRtcFinish(void) {}
 
 void Sy_RtcUpdate(void) {}
 
-s32 syRtcGetDate(SYS_RTC_DATE *date)
+s32 syRtcGetDate(void *out)
 {
+    SyRtcDate *date = (SyRtcDate *)out;
     HostTime t;
     host_local_time(&t);
     date->year = t.year;

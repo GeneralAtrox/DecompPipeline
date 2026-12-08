@@ -61,6 +61,12 @@ int pvr_render(const PvrPass *passes, u32 count);
 void pvr_render_part(void); /* the next render draws a view into the frame, not its last (KM_RENDER_NOFLIP) */
 int pvr_read_frame(void *rgb565, u32 width, u32 height); /* the last frame, scaled to width x height; 0 if none */
 
+/* ta_parse.c: a parameter's size as the TA reads it: a polygon header's words (8 or 16), the vertex type its PCW
+ * sets, a vertex's words (8 or 16) by that type (sprites are type 15, modifier volume triangles 17: 16 words). */
+u32 ta_header_words(u32 pcw);
+u32 ta_vertex_type(u32 pcw);
+u32 ta_vertex_words(u32 type);
+
 /* The SDK's to-do log: calls reached with arguments the module does not handle yet, each text once per run. */
 void pvr_todo(const char *fmt, ...);
 

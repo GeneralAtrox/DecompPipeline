@@ -33,16 +33,17 @@ Nearest existing: the translator's fpu_modes (translator/sh4translate/translate.
 function's code only, from SZ=0 at its entry, and never across a call into a callee or back from it.
 """
 import argparse
+import contextlib
 import hashlib
 import json
 import pathlib
 import struct
 import sys
+import threading
 
-VERSION = 2
-SZ_BIT = 1 << 20
+VERSION, SZ_BIT = 2, 1 << 20
 DIGIT = {0: "0", 1: "1", None: "u", -1: "n"}
-_memo = {}
+_memo, _ONCE = {}, threading.Lock()
 
 
 def _decoder():
@@ -326,6 +327,9 @@ def analyse(img, base, bodies, hand=None, assume_keep=False):
     decode = _decoder()
     hand = {int(a, 16) for a in (hand or {})}
     flows = {e: Flow(img, base, e, r, decode) for e, r in bodies.items()}
+    # a catalogued entry outside the image has no instruction to follow (Sonic Adventure 8ceb0000, past game_end 8c67c680:
+    # KeyError in follow once keep_unknown left (0, 1)); it is no function here, so a call to it is an unknown target
+    flows = {e: f for e, f in flows.items() if e in f.insns}
     loads = {}   # literal-pool word -> the mov.l @(disp,PC) that read it
     for f in flows.values():
         for a, i in f.insns.items():
@@ -409,27 +413,26 @@ def entry_modes(cfg, paths):
     hand = cfg.get("fpscr_sz_from_caller") or {}
     key = hashlib.sha256(f"{VERSION} {cfg.get('binary_sha256')} {json.dumps(hand, sort_keys=True)}\n".encode()
                          + bodies_path.read_bytes()).hexdigest()[:16]
-    if _memo.get("key") == key:
-        return _memo["modes"]
-    cache = paths.STATE / "fpscr_sz_entry.json"
-    try:
-        got = json.loads(cache.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        got = None
-    if not got or got.get("key") != key:
-        r = analyse(pathlib.Path(binary).read_bytes(), _base(paths), bodies_of(bodies_path.read_text()), hand)
-        got = {"key": key, "modes": {f"{e:08x}": m for e, m in sorted(r["modes"].items()) if 1 in m},
-               "callees": {f"{c:08x}": {f"{t:08x}": "".join(DIGIT[x] for x in r["changers"][t]) for t in ts}
-                           for c, ts in sorted(r["flips"].items())},
-               "why": {f"{e:08x}": w for e, w in sorted(r["why"].items()) if 1 in r["modes"].get(e, ())},
-               "data_sites": [f"{c:08x}@{s:08x}" for c, s, _ in r["data"]],
-               "pointer_sites_sz1": [f"{c:08x}@{s:08x}" for c, s in r["ptr1"]]}
+    with _ONCE:  # one analysis a process: a fresh workspace's N prepare threads each ran it at once (PenPen, 10 slots, 2026-12-05)
+        if _memo.get("key") == key:
+            return _memo["modes"]
+        cache = paths.STATE / "fpscr_sz_entry.json"
         try:
-            cache.write_text(json.dumps(got, indent=1) + "\n", encoding="utf-8")
-        except OSError:
-            pass
-    _memo.update(key=key, modes=got["modes"], callees=got["callees"])
-    return got["modes"]
+            got = json.loads(cache.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            got = None
+        if not got or got.get("key") != key:
+            r = analyse(pathlib.Path(binary).read_bytes(), _base(paths), bodies_of(bodies_path.read_text()), hand)
+            got = {"key": key, "modes": {f"{e:08x}": m for e, m in sorted(r["modes"].items()) if 1 in m},
+                   "callees": {f"{c:08x}": {f"{t:08x}": "".join(DIGIT[x] for x in r["changers"][t]) for t in ts}
+                               for c, ts in sorted(r["flips"].items())},
+                   "why": {f"{e:08x}": w for e, w in sorted(r["why"].items()) if 1 in r["modes"].get(e, ())},
+                   "data_sites": [f"{c:08x}@{s:08x}" for c, s, _ in r["data"]],
+                   "pointer_sites_sz1": [f"{c:08x}@{s:08x}" for c, s in r["ptr1"]]}
+            with contextlib.suppress(OSError):
+                cache.write_text(json.dumps(got, indent=1) + "\n", encoding="utf-8")
+        _memo.update(key=key, modes=got["modes"], callees=got["callees"])
+        return got["modes"]
 
 
 def callees(cfg, paths):

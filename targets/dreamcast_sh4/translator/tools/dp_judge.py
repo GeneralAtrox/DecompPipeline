@@ -29,6 +29,10 @@ workspace's files (harness_link.py; a copy where no link can be made; the source
 --keep-translation (the default with --memo; --no-keep-translation translates every function, as before): a function
 whose translation inputs are as when its wd/ADDR.c was written is not translated again (tx_keep.py: the key, MEMO.tx,
 one kept function in 50 translated again and checked equal).
+--keep-pass FILE: a results file read before the run: a function whose C is byte for byte the C of a PASS row there
+keeps that row (its row says "kept": true) and is not judged again, whatever else changed; every other function is
+judged. The boot stage's bounded redo after the translator or the judge changed (onboard_dc_rejudge.py): failing rows
+and changed C are judged, a passing function's unchanged C is not.
 """
 import argparse
 import concurrent.futures as cf
@@ -149,10 +153,8 @@ def wsname(ws):
 def warm_runtime(check, cfg):
     """Compile DP's shared runtime objects (build/runtime_obj) once, before any parallel build: two builds that
     both find them missing race there (one replaces the folder while the other links from it: LNK1181)."""
-    env = check.msvc_env(cfg)
-    cl = shutil.which("cl.exe", path=next((v for k, v in env.items() if k.upper() == "PATH"), ""))
-    if cl:
-        check.runtime_objs(cl, env)
+    from core import ccdriver  # MSVC on Windows, clang on Linux
+    ccdriver.warm(cfg)
 
 
 def main():
@@ -187,6 +189,7 @@ def main():
                     "reuse wd/ADDR.c whose translation inputs are unchanged (tx_keep.py), checked by a sample")
     ap.add_argument("--part", default="", help="k/n: only every n-th function from the k-th (k = 0..n-1), so a long "
                     "run goes in bounded pieces; the results file is named after the part")
+    ap.add_argument("--keep-pass", default="", help="a results file: a PASS row whose C is unchanged is kept unjudged")
     args = ap.parse_args()
     if not args.jobs:  # sized to this machine (tools/machine_size: cores and free RAM, headroom kept)
         sys.path.insert(0, str(DP / "tools"))
@@ -209,6 +212,9 @@ def main():
             only = ",".join(pathlib.Path(only[1:]).read_text(encoding="utf-8").split())
         want = set(only.split(","))  # once, not per function
         addrs = sorted(want) if fresh is not None else [a for a in addrs if a in want]
+    if not addrs:  # a plain sentence, not a traceback further on
+        raise SystemExit(f"dp_judge: nothing to judge: no {'prepared harness' if args.all or fresh else 'matched C'}"
+                         f" in {fresh or ws}{' among --only' if args.only else ''}")
     part = ""
     if args.part:
         k, n = map(int, args.part.split("/"))
@@ -246,6 +252,9 @@ def main():
     keep = (TxKeep(pathlib.Path(args.memo).resolve(), opts, __file__)
             if args.memo and args.keep_translation and not (args.baseline or args.native) else None)
     kept = set()  # --keep-translation: the functions whose wd/ADDR.c is reused untranslated
+    kp = pathlib.Path(args.keep_pass) if args.keep_pass else None
+    kept_pass = {r["addr"]: r for r in (json.loads(kp.read_text(encoding="utf-8")) if kp and kp.is_file() else [])
+                 if r.get("verdict") == "PASS" and r.get("sha256")}  # --keep-pass, read before this run writes
 
     def one(a):
         if not (paths.HARNESS / a / "meta.json").exists():
@@ -267,13 +276,15 @@ def main():
             else:
                 tt, src, why = tx_one(a)
                 if why is None:
-                    wf.write_text(src, encoding="utf-8")
+                    wf.write_text(src, encoding="utf-8", newline="\r\n")  # CRLF on every OS: the row's sha256 is the text a Windows port compares
                     keep is None or keep.record([a], wd)
             if why is not None:
                 return {"addr": a, "verdict": why[0], "why": why[1]}
             t0 = time.time() - tt  # judge_s below counts from the end of the translation, as without workers
         tt = time.time() - t0 if tt is None else tt
         sha = hashlib.sha256(wf.read_bytes()).hexdigest()
+        if kept_pass.get(a, {}).get("sha256") == sha:
+            return dict(kept_pass[a], kept=True)
         key = memo.key_of(a, wf) if memo else None
         total = memo.passed(a, key) if memo else None
         if total is not None:

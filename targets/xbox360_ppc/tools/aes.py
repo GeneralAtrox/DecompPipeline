@@ -1,10 +1,12 @@
 """AES-128 decryption (FIPS-197) for XEX2 payloads: one ECB block (the file key) and CBC (the payload).
 
 The S-boxes are computed from their definition (the multiplicative inverse in GF(2^8), then the affine transform),
-not copied from a table. decrypt_cbc uses Windows' own AES (CNG, bcrypt.dll) when it is there, because a 20 MB
-payload takes minutes in pure Python; tests check that both paths agree.
+not copied from a table. decrypt_cbc uses Windows' own AES (CNG, bcrypt.dll) when it is there, else OpenSSL's libcrypto
+(every Linux server has it, no package to add), because a 20 MB payload takes minutes in pure Python; tests check that
+both paths agree.
 """
 import ctypes
+import ctypes.util
 import sys
 
 
@@ -127,8 +129,53 @@ def decrypt_cbc_windows(key, iv, data):
         bc.BCryptCloseAlgorithmProvider(alg, 0)
 
 
+def _libcrypto():
+    """OpenSSL's libcrypto (1.1 or 3), or None."""
+    for name in (ctypes.util.find_library("crypto"), "libcrypto.so.3", "libcrypto.so.1.1", "libcrypto-3-x64.dll",
+                 "libcrypto-3.dll"):
+        if name:
+            try:
+                return ctypes.CDLL(name)
+            except OSError:
+                pass
+    return None
+
+
+def decrypt_cbc_openssl(key, iv, data):
+    """AES-128-CBC through OpenSSL's EVP interface, no padding; None when libcrypto is not available."""
+    lib = _libcrypto()
+    if lib is None:
+        return None
+    vp, ip = ctypes.c_void_p, ctypes.c_int
+    lib.EVP_CIPHER_CTX_new.restype = vp
+    lib.EVP_aes_128_cbc.restype = vp
+    lib.EVP_CIPHER_CTX_free.argtypes = [vp]
+    lib.EVP_DecryptInit_ex.argtypes = [vp, vp, vp, ctypes.c_char_p, ctypes.c_char_p]
+    lib.EVP_CIPHER_CTX_set_padding.argtypes = [vp, ip]
+    lib.EVP_DecryptUpdate.argtypes = [vp, ctypes.c_char_p, ctypes.POINTER(ip), ctypes.c_char_p, ip]
+    lib.EVP_DecryptFinal_ex.argtypes = [vp, ctypes.c_char_p, ctypes.POINTER(ip)]
+    ctx = lib.EVP_CIPHER_CTX_new()
+    if not ctx:
+        return None
+    try:
+        if lib.EVP_DecryptInit_ex(ctx, lib.EVP_aes_128_cbc(), None, bytes(key), bytes(iv)) != 1:
+            return None
+        lib.EVP_CIPHER_CTX_set_padding(ctx, 0)
+        outb, n, m = ctypes.create_string_buffer(len(data) + 16), ip(0), ip(0)
+        if lib.EVP_DecryptUpdate(ctx, outb, ctypes.byref(n), bytes(data), len(data)) != 1:
+            return None
+        if lib.EVP_DecryptFinal_ex(ctx, ctypes.cast(ctypes.byref(outb, n.value), ctypes.c_char_p), ctypes.byref(m)) != 1:
+            return None
+        return outb.raw[:n.value + m.value] if n.value + m.value == len(data) else None
+    finally:
+        lib.EVP_CIPHER_CTX_free(ctx)
+
+
 def decrypt_cbc(key, iv, data):
     if len(data) % 16:
         raise ValueError("CBC data must be a whole number of blocks")
-    fast = decrypt_cbc_windows(key, iv, data) if len(data) > 4096 else None
+    fast = None
+    if len(data) > 4096:
+        fast = decrypt_cbc_windows(key, iv, data)
+        fast = decrypt_cbc_openssl(key, iv, data) if fast is None else fast
     return fast if fast is not None else decrypt_cbc_python(key, iv, data)

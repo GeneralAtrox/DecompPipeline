@@ -27,14 +27,44 @@ The patched language adds files beside the stock ones and leaves those untouched
 
 `pref` (a cache hint) and `movca.l` (emulated as a plain store) no longer exclude a function.
 
+## Census: where functions start and end
+
+The catalog fixups (`core/catalog_fixups.py`) run on the master project before TcCatalog. With `"catalog_entry_fixups": true` in `target.json` three more scripts run:
+
+- **TcEntries** (after TcOrphans, repeated until nothing changes; writes `state/entry_fixes.tsv`):
+  - *calls*: the target of a `jsr`/`bsr`/`bsrf` that is an instruction inside another function becomes a function of its own. TcSeed could not make one where an instruction already stood, so a callee reached through a `mova` table or a mirror address was missing from the catalogue and its caller's packet inlined it.
+  - *consts*: a `jsr @rN` or `jmp @rN` whose register holds a constant (literal pool, `mova`, a copy, the function's own pool through a base register) gets its reference, mirrors folded to 0x8c; the target is decoded and becomes a function when it is in none. TcSeed does this too, but before TcDead, TcRuns and TcOrphans make their functions.
+  - *fall-ins*: an entry no call opcode reaches, that the function above falls into and that pops registers it never pushed, or that sits in a delay slot, joins the function above.
+  - *free*: code in no function that a function branches or falls into joins that function, or becomes a function when it starts with a prologue.
+- **TcSled** (after TcSwitch; `state/branch_sleds.tsv`): `shll2 rN; braf rN` followed by 4-byte `bra` slots is a switch with no bounds check; its slots get references and join the body.
+  The translator reads the record (`sh4translate/jumptab.py`): a sled nothing in the code bounds is a switch over its
+  slots, and an index outside them stops the run (`tc_halt`), never a call of the slot's address. Its width analysis
+  no longer keeps a register a callee is recorded to change (meta `r_live`, `r_out`) across the call: a `mov #0,r9`
+  before the clip-code helper had made the six sleds of Dynamite Cop a table of their first slot alone.
+- **TcPools** also removes an entry in the upper half of a pool word other functions load (Dynamite Cop 8c0a351e: the
+  word's bytes decode as `bra` with the real function's first instruction, `frchg` at 8c0a3520, in its delay slot).
+  The real function starts after the word, and the function Ghidra began behind the swallowed instruction (8c0a3522),
+  which nothing refers to, is part of it again.
+- **TcBodyCheck** (last, read-only; `state/outside_transfers.tsv`): the built-in check. Every transfer out of a function's body is listed by kind; the first line carries the totals. Fault kinds (`entry_noncode`, `entry_slot`, `noncode`, `mid_instruction`, `free`, `call_noncode`, `call_no_entry`) are census errors and should be 0; `tail`, `run_on`, `slot` and `open` (a register jump nothing resolved) are information. Onboarding's census verdict reports the fault count as "out-of-body faults".
+
+**The census is a fixed point (TcCensus, `"catalog_settle": true`).** The fixups are separate scripts in a fixed order and each acts on what the others make: TcDead and TcRuns start from the ends of the functions that exist when they run, and TcOrphans and TcEntries, after them, make more. One pass stopped part way, so a second `decomp.py catalog` added functions with no rule changed (PenPen 616 after setup, then 46; Dynamite Cop 25, then 3). TcCensus runs the whole list, in its order, round after round until a round ends in the state it began in (entries, bodies, decoded code, reference counts), and writes `state/census_rounds.tsv`: first line `# census settled in N rounds`, then what each script changed in each round. Ghidra's analysis of each script's changes runs inside the round, and TcSeed is first in each round for a project with `seed_functions` (after the fixups it found 23 more functions in Dynamite Cop), so `setup`, `catalog` and `seed` all end in the same state. A run on a settled project changes nothing. `ROUNDS` (8, `core/catalog_fixups.py`) bounds it; reaching the bound, or a fixup script that throws, is an error: `setup`, `catalog` and `seed` stop with "the census did not settle" (`require_settled`), and onboarding's census stage fails and names the scripts. The verdict reports "census settled: in N rounds". The change logs (`dead_functions.tsv`, `entry_fixes.tsv`, ...) hold every round's lines, a `# census round N` line between them.
+
+TcPrune also removes a function whose code needs something that is not code (a missing delay slot, a static branch into data, a fall into data before any call), whatever refers to it, and repeats until nothing changes. The straight line is followed through a `bra`; a function nothing outside it branches to, holding a delayed branch whose slot decodes as no instruction, goes whole; and a table word that code reads as data, made a function by a `jsr @rN` reference Ghidra guessed, goes with that reference. These were PenPen's last four out-of-body faults: the float-table words 8c088e0c, 8c0879d8, 8c086f38, 8c087d6a and 8c087d6e, each kept by a branch from the one before, and 8c23d4a0, the first word of a constructor table. TcOrphans keeps no table entry that cannot run (`TcPrune.decodes`): it made ten in PenPen for TcPrune to remove, in every run.
+
+`decomp.py catalog` on an existing project and `setup --force` both settle, and a second run of either changes nothing. They gave the same list on PenPen and lists two entries apart on Dynamite Cop: 8c087dba and 8c08b032, the heads of loops closed by a far `jmp @rN` inside 8c085b9e and 8c089544, which a census from setup makes entries (the jump is resolved before the body reaches the target) and the older project keeps inside their functions. Neither is a fault of the body check. A project of one kit version always gives one list; `setup --force` is the route when an old project must equal a new onboarding.
+
+**Bringing an existing workspace to a new census** needs the census stage only: keep a baseline (`state/ghidra_scripts/<target>/*.java`, `catalog.json`, `code_ranges.txt`, `function_bodies.txt`), run `decomp.py --project W catalog`, then `tools/census_diff.py --project W --old BASELINE --out LIST` and `tools/selective_restamp.py --project W --old-scripts BASELINE --change none --list LIST --every-harness` (phases `sample`, `refresh`, `must`). Remove `state/stamp_refresh.json` and `state/stamp_refresh/` left by an earlier, finished refresh first: the sample phase resumes the sample that record names. Harnesses, packets, matched C and the ledger stay. Only new functions, functions whose body changed, their callers and the owners of newly resolved jumps are prepared and judged again; every other harness is proven unchanged on a sample and has its stamp refreshed, so its verdict is reused.
+
 ## RAM mirror (0x0c...)
 
 With the MMU off, main RAM is the same bytes at 0x8c... (P1) and 0x0c... (P0) (and 0xac..., 0xcc..., and through the
 ignored top address bits). Some games (Spawn) are linked against the 0x0c... form while their binary loads at
 0x8c010000. Everything folds a 0x0c... address to its 0x8c... form (`TcBase.fold`, `tcrt_fold`). Only P0 folds: no code
 uses the other segments, and folding them made random input pointers (0x2c..., 0x4c...) valid far more often:
-- `TcSeed` (opt-in `seed_functions`) moves references auto-analysis recorded against unmapped 0x0c... addresses to
-  0x8c..., and adds call references for constant calls through such an address;
+- `TcSeed` (`seed_functions`, written for every new Dreamcast game; an older workspace keeps its setting) moves references auto-analysis recorded against unmapped 0x0c... addresses to
+  0x8c..., and adds call references for constant calls through such an address. `decomp.py seed` runs only for a
+  project with it on (else it says there is nothing to seed and changes nothing), without a new whole auto-analysis,
+  and with the census loop (TcSeed first in each round), so a settled census with nothing new is left as it is;
 - `TcCatalog`, `TcGraph`, `TcPrepare` fold pool values (globals, callees, the packet's annotations);
 - `TcOracle` wraps the emulator's RAM bank so every access folds, folds the PC after a jump, and folds the write set;
 - `tc_rt.c` folds every access, call target and poke; `runtime_rd` maps one RAM section at both 0x8c000000 and
@@ -73,6 +103,14 @@ now also gets, as `param_rN`/`param_frN`, each argument register that reaches a 
 and that the callee's prototype takes. Callee prototypes are looked through `PASS_DEPTH` (3) levels deep, and
 TcPrepare compares each callee with the same prototype the caller's analysis used.
 
+**Saved and restored arguments (TcKept).** `fmov.s fr4,@-r15 ... fmov.s @r15+,fr4; jsr` hands the entry fr4 to the
+callee: the push is no read and the pop looked like a write, so fr4 was no parameter and the callee was compared on
+a register the C could not set (8c0a6430). The flow now carries, beside "defined", "still holds its entry value" for
+r4..r7 and fr4..fr11: a save keeps it, a restore of a saved one gives it back, any other write ends it.
+The callee there, 8c0ade22, switches FPU modes, and a mode-switching function kept Ghidra's float parameters only
+(none): **TcPreMode** adds the fr4..fr11 it reads before its first switch or call, where the masks are still safe.
+Its own harness does not change (the whole FPU is its state); its callers now compare and pass those registers.
+
 The dataflow lives in `TcFlow.java`, a must-define pass over basic blocks with the r0..r7 and fr0..fr15 bits.
 Ghidra merges a delay slot's operands into its branch; the branch itself only counts its target register.
 It ignores the 8-byte operands of the PR=1/SZ=1 path that the patched SLEIGH lists beside the real ones, treats a
@@ -98,6 +136,27 @@ no hardware measurement of any point below.
 | `mov.x Rm,@-Rn` with m == n (1 TC function) | The manual's description computes the address into a temporary, writes Rm, then sets Rn: the value **before** the decrement is stored. Flycast's `mov.b/w/l Rm,@-Rn`: `addr = r[n] - s; Write(addr, r[m]); r[n] = addr` (the same). **Settled**. | Ghidra's SLEIGH, the translator and xemu store the decremented value (they agree) | To change: the patched SLEIGH (install_lang.py), the translator, xemu, and that function re-prepared. |
 
 "About" counts are from the 2026-11-23 gap list (`.work/dc-finish/GAPS.md`, card dc-finish).
+
+## Branch sleds, code mirrors and cap mode in the oracle
+
+- **TcSledRun.** A sled (`shll2 rN; braf rN`, TcSled) has no bounds check, so a random index left the body ("executes
+  outside its body"). When the index register is set by a mocked callee, its live delta (TcLive, line K) is drawn
+  from 0..slots-1 instead of anything; when it comes from the inputs, a run that takes the `braf` past its last slot
+  is an invalid vector and the input word that held the index is redrawn inside the sled.
+- **TcMirror.** A code address is folded wherever the oracle resolves one (after every jump, at a call): to the
+  0x8c... form when its 29-bit physical address is in RAM *and an instruction of the program stands there*
+  (0xac..., 0x0c..., 0xcc..., 0x2c...). Data addresses keep `TcBase.fold` (P0 only), so random pointers are no more
+  often valid than before, and a jump to RAM that holds no code is still a fault. A mirror address that only the
+  inputs gave (no constant of the body, not code of the body) is not folded: it stays the call target from the inputs
+  it was (TcCalls), so a function no mirror concerns keeps its harness bytes. `tcrt_code` (runtime/tc_live.h) folds a
+  call target the same way in `tc_rt.c`, and `rd_code` (rd_mem.c) in `runtime_rd`.
+- **Cap mode (TcCap, runtime/tc_cap.h, core/cap_mode.py).** A function no vector of which ends (a task's main loop,
+  a loop only a callee's result ends) is compared when its 256th call has been made and mocked: `HALT CAP n` in
+  expected.txt, line `c n` in vectors.txt, `cap_vectors` in oracle_summary.json. Calls so far, memory so far and the
+  compared state are judged exactly as at a halt. The pass runs only when every other pass left a set short, so
+  every other harness is unchanged. The verdict is **PASS at cap**, never PASS: nothing is recorded as matched.
+  Only calls can be a cap (an instruction count has no counterpart in C); a run at the step limit is capped at the
+  last call inside a tenth of the limit; a loop that makes no call stays untestable.
 
 ## Known limits
 

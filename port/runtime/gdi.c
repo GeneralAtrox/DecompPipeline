@@ -60,7 +60,7 @@ void gdi_dir_of(const char *path, char *out, size_t cap)
 static long long file_size(const char *path)
 {
     FILE *f = NULL;
-    if (fopen_s(&f, path, "rb") != 0 || !f) return -1;
+    if ((f = port_fopen(path, "rb")) == NULL) return -1;
     _fseeki64(f, 0, SEEK_END);
     long long n = _ftelli64(f);
     fclose(f);
@@ -76,8 +76,7 @@ static Track *add_track(PortDisc *d, const char *dir, const char *name, u32 lba,
     Track *t = &d->t[d->n++];
     t->lba = lba;
     t->offset = offset;
-    if (strchr(name, ':') || name[0] == '/' || name[0] == '\\') strncpy_s(t->path, sizeof t->path, name, _TRUNCATE);
-    else _snprintf_s(t->path, sizeof t->path, _TRUNCATE, "%s%s", dir, name);
+    port_sheet_path(dir, name, t->path, sizeof t->path); /* absolute or in dir; UTF-8, else Shift-JIS or ANSI */
     return t;
 }
 
@@ -139,7 +138,7 @@ static void parse_cue(PortDisc *d, FILE *f, const char *dir)
             data = strstr(p, "MODE1") != NULL;
         } else if (sscanf_s(p, "INDEX 01 %u:%u:%u", &mm, &ss, &ff) == 3 && track >= 3) {
             u32 idx = (mm * 60 + ss) * 75 + ff;
-            _snprintf_s(path, sizeof path, _TRUNCATE, "%s%s", dir, file);
+            port_sheet_path(dir, file, path, sizeof path);
             prev_size = file_size(path);
             add_toc(d, track, file_lba + idx, (u32)data);
             if (data) add_track(d, dir, file, file_lba + idx, (long long)idx * RAW);
@@ -153,7 +152,7 @@ PortDisc *disc_open(const char *path)
     PortDisc *d = (PortDisc *)calloc(1, sizeof *d);
     FILE *f = NULL;
     char dir[512];
-    if (!d || fopen_s(&f, path, "r") != 0 || !f) {
+    if (!d || (f = port_sheet_open(path)) == NULL) {
         free(d);
         return NULL;
     }
@@ -190,7 +189,7 @@ static int read_locked(PortDisc *d, u32 lba, u32 count, u8 *out)
             if (lba >= d->t[i].lba) t = &d->t[i];
         if (!t || t->audio) return 0;
         u8 raw[RAW];
-        if (!t->f && (fopen_s(&t->f, t->path, "rb") != 0 || !t->f)) {
+        if (!t->f && (t->f = port_fopen(t->path, "rb")) == NULL) {
             t->f = NULL;
             return 0;
         }
@@ -374,7 +373,7 @@ int host_disc_read_audio(u32 lba, u32 count, void *out)
     for (int i = 0; d && i < d->n; i++) {
         Track *t = &d->t[i];
         if (!t->audio || lba < t->lba || lba + count > t->lba + t->sectors) continue;
-        if (!t->f && (fopen_s(&t->f, t->path, "rb") != 0 || !t->f)) {
+        if (!t->f && (t->f = port_fopen(t->path, "rb")) == NULL) {
             t->f = NULL;
             return 0;
         }

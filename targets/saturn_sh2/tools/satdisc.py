@@ -21,6 +21,9 @@ import re
 import struct
 import sys
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "tools"))
+from disc_sheet import console_safe, read_sheet_text  # noqa: E402
+
 RAW, DATA, HEAD = 2352, 2048, 16
 SYNC = b"\x00" + b"\xff" * 10 + b"\x00"
 
@@ -30,7 +33,7 @@ def data_track(image):
     image = pathlib.Path(image)
     if image.suffix.lower() == ".cue":
         cur = None
-        for ln in image.read_text(encoding="utf-8").splitlines():
+        for ln in read_sheet_text(image).splitlines():
             m = re.match(r'\s*FILE\s+"(.+)"\s+BINARY', ln)
             if m:
                 cur = image.parent / m.group(1)
@@ -177,6 +180,7 @@ def scan(disc, out=None):
 
 
 def main(argv):
+    console_safe()
     if len(argv) < 2 or argv[0] not in ("info", "list", "extract", "scan"):
         raise SystemExit(__doc__)
     disc = Disc(argv[1])

@@ -246,7 +246,7 @@ static int op4(Xe *x, u16 op)
     case 0x66: xe_set_fpscr(x, pop(x, n)); return 1;
     case 0x07: xe_set_sr(x, pop(x, n)); return 1;
     case 0x17: x->gbr = pop(x, n); return 1;
-    case 0x27: x->vbr = pop(x, n); return 1;
+    case 0x27: x->vbr = pop(x, n); sh4_ldc_vbr(x->vbr); return 1;
     case 0x37: x->ssr = pop(x, n); return 1;
     case 0x47: x->spc = pop(x, n); return 1;
     case 0xf6: x->dbr = pop(x, n); return 1;
@@ -257,7 +257,7 @@ static int op4(Xe *x, u16 op)
     case 0x6a: xe_set_fpscr(x, R[n]); return 1;
     case 0x0e: xe_set_sr(x, R[n]); return 1;
     case 0x1e: x->gbr = R[n]; return 1;
-    case 0x2e: x->vbr = R[n]; return 1;
+    case 0x2e: x->vbr = R[n]; sh4_ldc_vbr(x->vbr); return 1;
     case 0x3e: x->ssr = R[n]; return 1;
     case 0x4e: x->spc = R[n]; return 1;
     case 0xfa: x->dbr = R[n]; return 1;

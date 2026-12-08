@@ -69,3 +69,34 @@ python targets/xbox360_ppc/tools/ghidra_setup.py OUT_DIR/catalog_inputs.json WOR
 Readable C runs as on the other targets (`refine.py --project WS run ADDR...`); the agent's Bash runs `python
 check.py`, so `python` must be on the PATH of the machine that runs the agents (MAGNUS has only the `py` launcher on
 it: put the Python 3.12 folder first).
+
+## XDK library names from the XDK's own .lib files (`tools/libmatch.py`)
+
+`py -3.12 targets/xbox360_ppc/tools/libmatch.py --xex <default.xex or disc.iso> --xdk <folder of XDK builds> --out <folder> [--ws <workspace>]`
+names the statically linked XDK functions of any game. It reads the XEX's static-library table, finds each library in
+`<xdk>/<build>/lib/xbox` by its build record, fingerprints it once (`tools/xdklib.py` reads the archive, objects and
+relocations; `tools/xdkfp.py` keeps name, length, hashes and relocation list per function in
+`.work/xdk_fp/<build>/<library>.fp.z`, never in git: derived from Microsoft's libraries) and scans the image's code.
+Output: `xdk_functions.tsv` (address, name, library, object, length, confidence: unique / resolved-by-calls / resolved-by-order /
+ambiguous with every candidate), `xdk_referenced.tsv` (leads: addresses matched code refers to by name) and
+`xdk_report.json`. `--force-build` reads another XDK build's libraries (the version check), `--plant` runs the
+planted-fault check. The `*ltcg.lib` libraries hold compiler intermediate code, not machine code, and cannot be
+fingerprinted; the plain build of the same library is tried in their place and reported as its "twin".
+With `--ws` holding `image.bin` and `image.json` the image comes from the workspace and only the XEX's header is read,
+so a retail XEX needs no key there.
+
+In the route: the symbols stage (`tools/AutoOnboard/onboard_xdklib.py`) runs it with no hand step when the kit of the
+XEX's library table is held in the kits folder (`"xdk_kits"` in `config.local.json`, else `Xbox360/XDK-tools` above the
+checkout), and says in one line why not otherwise. Unique and by-calls names go into
+`.work/onboard/symbols/names.json` (tiers `xdk-unique`, `xdk-calls`, `xdk-order`; a PDB's or MAP's name is kept) and every match
+into the workspace's `state/library_functions.json` with its library and confidence; ambiguous places are recorded with
+their candidates and not named. Library functions are still translated and judged; `tools/batch_summary.py` and GAPS.md
+count game code and library code apart and list a named function whose translated C fails the judge as "library name
+under doubt"; `"library_last": true` (config or `project.json`) translates game code first (`tools/libclass.py`).
+Too Human through the route (2026-12-05, kit 6995, the workspace's census as function starts): 6,260 named (6,157 unique,
+103 by calls), the same addresses and names as the standalone run on the decrypted XEX; 3,680 ambiguous places; 17 s.
+The 6,296 below is the standalone figure with .pdata starts: the census knows more functions, so 36 more hits fall
+inside a known function and are dropped.
+
+Measured on Too Human (XDK 6995, 2026-12-05): 6,296 functions named, 22.7% of the code bytes, in 5 s; the 6534 kit
+names 1,183 (0.9%), the 7645 kit 5,685 (17.4%).

@@ -148,7 +148,7 @@ def job(game, step, machine):
         auto = dict(game, dir=str(Path(game["dir"]) / ".work" / "auto"))
         con = gm_onboard.CONS[game["console"]]
         argv = [gm_onboard.sys.executable, str(gm_onboard.TOOL), "--project", auto["dir"], "--console", con, "--name", game["name"]]
-        argv += ["--from", "translate", "--until", "gaps"] if step == 1 else ["--only", "boot"] + r.get("flags", "").split()
+        argv += ["--from", "translate", "--until", "gaps", "--partial-again", "0"] if step == 1 else ["--only", "boot"] + r.get("flags", "").split()
         argv, shown = gm_onboard.where_to_run(argv + ["--seconds", "2700"], machine, r["remote"])
         return {"kind": "local", "argv": argv, "shown": shown, "project": auto, "src": r["src"]}
     return None

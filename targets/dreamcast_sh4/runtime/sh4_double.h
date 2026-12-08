@@ -34,11 +34,26 @@ static __m128d dr_get(f32 h, f32 l)
     return _mm_set_sd(p.d);
 }
 
+/* A NaN result is the one quiet NaN the judge's reference makes, without a payload (0x7ff8000000000000; a single:
+ * 0x7fc00000, the translator's f_bits), whatever the PC's FPU made: SSE gives 0xfff8000000000000 or keeps an operand's
+ * payload, and which operand's is the compiler's choice. Every result of these helpers goes through dr_set, sh4d_f or
+ * sh4_fcnvds's own line (Dynamite Cop 8c0bf734: fcnvsd of the NaN 0xffffffff left 0xe0000000 in the low word). */
+#define SH4D_NAN 0x7ff8000000000000ull
+
+static f32 sh4d_f(f32 x)
+{
+    Sh4dWord a;
+    a.f = x;
+    if ((a.u & 0x7fffffffu) > 0x7f800000u) a.u = 0x7fc00000u;
+    return a.f;
+}
+
 static void dr_set(f32 *h, f32 *l, __m128d x)
 {
     Sh4dWord a, b;
     Sh4dPair p;
     p.d = _mm_cvtsd_f64(x);
+    if ((p.u & 0x7fffffffffffffffull) > 0x7ff0000000000000ull) p.u = SH4D_NAN;
     a.u = (u32)(p.u >> 32);
     b.u = (u32)p.u;
     *h = a.f;
@@ -47,32 +62,32 @@ static void dr_set(f32 *h, f32 *l, __m128d x)
 
 void sh4_dadd(f32 *nh, f32 *nl, f32 mh, f32 ml)
 {
-    if (!SH4D_PR()) { *nh = *nh + mh; return; }
+    if (!SH4D_PR()) { *nh = sh4d_f(*nh + mh); return; }
     dr_set(nh, nl, _mm_add_sd(dr_get(*nh, *nl), dr_get(mh, ml)));
 }
 
 void sh4_dsub(f32 *nh, f32 *nl, f32 mh, f32 ml)
 {
-    if (!SH4D_PR()) { *nh = *nh - mh; return; }
+    if (!SH4D_PR()) { *nh = sh4d_f(*nh - mh); return; }
     dr_set(nh, nl, _mm_sub_sd(dr_get(*nh, *nl), dr_get(mh, ml)));
 }
 
 void sh4_dmul(f32 *nh, f32 *nl, f32 mh, f32 ml)
 {
-    if (!SH4D_PR()) { *nh = *nh * mh; return; }
+    if (!SH4D_PR()) { *nh = sh4d_f(*nh * mh); return; }
     dr_set(nh, nl, _mm_mul_sd(dr_get(*nh, *nl), dr_get(mh, ml)));
 }
 
 void sh4_ddiv(f32 *nh, f32 *nl, f32 mh, f32 ml)
 {
-    if (!SH4D_PR()) { *nh = *nh / mh; return; }
+    if (!SH4D_PR()) { *nh = sh4d_f(*nh / mh); return; }
     dr_set(nh, nl, _mm_div_sd(dr_get(*nh, *nl), dr_get(mh, ml)));
 }
 
 void sh4_dsqrt(f32 *nh, f32 *nl)
 {
     __m128d x;
-    if (!SH4D_PR()) { *nh = sh4_fsqrt_rm(*nh); return; }
+    if (!SH4D_PR()) { *nh = sh4d_f(sh4_fsqrt_rm(*nh)); return; }
     x = dr_get(*nh, *nl);
     dr_set(nh, nl, _mm_sqrt_sd(x, x));
 }
@@ -138,7 +153,7 @@ u32 sh4_fcnvds(f32 h, f32 l)
     x.u = 0u;
     if (SH4D_PR()) {
         _mm_setcsr(csr & ~0x8040u);
-        x.f = _mm_cvtss_f32(_mm_cvtsd_ss(_mm_setzero_ps(), dr_get(h, l)));
+        x.f = sh4d_f(_mm_cvtss_f32(_mm_cvtsd_ss(_mm_setzero_ps(), dr_get(h, l))));
         _mm_setcsr(csr);
     } else {
         SH4D_UNDEFINED("fcnvds-with-PR0");

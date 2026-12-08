@@ -10,9 +10,12 @@ import io
 import json
 import os
 import pathlib
+import shutil
+import subprocess
 import sys
 import threading
 
+import onboard_dc_programs as P
 import onboard_stages as S
 
 # The proven oracle switches a new Dreamcast workspace starts with (docs/PERFORMANCE_CHECKLIST.md, TcCtxCap and the
@@ -38,6 +41,47 @@ def switches_on(ws, coverage=False):
     return new
 
 
+def _why_not(image, game_setup, gdrom):
+    """None when image is a whole Dreamcast disc; else the reason in a few plain words."""
+    try:
+        missing = [p.name for _, _, p, _, _ in gdrom.tracks(image) if not p.is_file()]
+    except (OSError, ValueError, SystemExit) as e:
+        return f"unreadable ({e})"
+    if missing:  # Lodoss (2026-12-04): the server got the .gdi alone, read as "no boot header"
+        return f"the track file(s) it names are not beside it ({', '.join(missing)})"
+    try:
+        target = game_setup.detect(image)
+    except SystemExit:
+        return "no Dreamcast boot header"
+    return None if target == "dreamcast_sh4" else f"a {target} disc"
+
+
+def pick_image(ctx, game_setup, gdrom):
+    """(image, [why each disc tried before it was passed over]): --disc or the root's one image when it is a whole Dreamcast disc,
+    else the first whole one in the project's own subfolders (three levels, none starting with '.'); a StageError when none is."""
+    try:
+        first, err = [S.find_image(ctx, S.CONSOLES["dreamcast"][2])], None
+    except S.StageError as e:
+        first, err = [], e
+    others = []
+    for d, ds, fs in os.walk(ctx.project):
+        depth = len(pathlib.Path(d).relative_to(ctx.project).parts)
+        ds[:] = [x for x in ds if depth < 3 and not x.startswith(".") and x not in ("decomp", "port")]
+        others += [pathlib.Path(d, f) for f in fs if f.lower().endswith((".gdi", ".cue"))]
+    others.sort()
+    passed = []
+    for image in first + [p for p in others if p.resolve() not in [f.resolve() for f in first]]:
+        why = _why_not(image, game_setup, gdrom)
+        if why is None:
+            return image, passed
+        passed.append(f"{image.relative_to(ctx.project) if image.is_relative_to(ctx.project) else image}: {why}")
+    if not passed:
+        raise err
+    raise S.StageError("No disc image in this game's folder has a Dreamcast boot header, so it cannot be onboarded: "
+                       + "; ".join(passed) + ".", ["a whole Dreamcast disc image (the .gdi or .cue and every track it names)"],
+                       "the disc image again, with all its track files beside it")
+
+
 class Disc(S.Built):
     tools = ("targets/dreamcast_sh4/tools/gdrom.py", "tools/game_setup.py")
 
@@ -46,17 +90,10 @@ class Disc(S.Built):
                 "gdrom.py scan -> .work/onboard/disc_scan.tsv"]
 
     def run(self, ctx):
-        image = S.find_image(ctx, S.CONSOLES["dreamcast"][2])
         S.import_tools(ctx, "dreamcast_sh4")
         import game_setup
         import gdrom
-        try:
-            target = game_setup.detect(image)
-        except SystemExit as e:
-            raise S.StageError(str(e), [f"a Dreamcast boot header in {image}"], "the right disc image")
-        if target != "dreamcast_sh4":
-            raise S.StageError(f"{image} is a {target} disc; this project is {ctx.console}", ["a Dreamcast disc"],
-                             "the right disc image, or onboard it as its own console's project")
+        image, passed = pick_image(ctx, game_setup, gdrom)
         tsv = ctx.project / S.STATE_DIR / "disc_scan.tsv"
         try:
             disc = gdrom.Disc(str(image))
@@ -68,6 +105,8 @@ class Disc(S.Built):
             raise S.StageError(f"{image}: unreadable ({type(e).__name__}: {e})", [f"a complete image ({image.name} "
                              "and every track file it names)"], "the disc image again")
         S.log_path(ctx, "disc").write_text(out.getvalue(), encoding="utf-8")
+        if gdrom.wince(ip):  # the boot file is Microsoft's kernel; the game is in PE programs (wince_pe.py)
+            return wince_disc(ctx, image, ip, files, tsv, P.wince_survey(disc, ip, files))
         rows = [ln.split("\t") for ln in tsv.read_text(encoding="utf-8").splitlines()[1:]]
         code = [r for r in rows if float(r[2]) >= gdrom.CODE_PER_KB or r[0] == ip["boot_file"]]
         boot = next((r for r in rows if r[0] == ip["boot_file"] or r[0].split("/")[-1] == ip["boot_file"]), None)
@@ -75,14 +114,44 @@ class Disc(S.Built):
             raise S.StageError(f"{image}: the boot file {ip['boot_file']} that IP.BIN names is not on the disc",
                              [ip["boot_file"]], "a good dump of the disc")
         p1, p0 = int(boot[3]), int(boot[4])
+        plist = P.survey(disc, ip, rows, files)  # every code file: program, overlay, system, unplaced (dc_programs)
+        P.save(ctx, {"programs": plist})
+        kinds = {k: sum(1 for e in plist if e["kind"] == k) for k in ("program", "overlay", "system", "overlaps", "unplaced")}
         return {"numbers": {"title": ip["title"], "product": ip["product"], "version": ip["version"],
                             "boot file": ip["boot_file"], "files": len(files), "MB": round(sum(s for _, _, s in files)
                                                                                           / 2**20, 1),
-                            "code files": len(code), "link": "P0 (seed_functions)" if p0 > 4 * max(p1, 1) else "P1"},
-                "paths": {"image": str(image), "scan": str(tsv)},
-                "message": f"{ip['title']} ({ip['product']} {ip['version']}), {len(code)} file(s) look like SH-4 code",
-                "next": [f"Look at the code files in {tsv.name} other than the boot file: an overlay of the game's "
-                         "own needs a workspace of its own (docs/NEW_GAME.md step 1)"] if len(code) > 1 else []}
+                            "code files": len(code), "link": "P0 (seed_functions)" if p0 > 4 * max(p1, 1) else "P1",
+                            **{f"other {k}s": v for k, v in kinds.items() if v}},
+                "paths": {"image": str(image), "scan": str(tsv), "programs": str(ctx.project / S.STATE_DIR / "programs.json")},
+                "message": (f"Used {image.name}, passing over " + "; ".join(passed) + ". " if passed else "")
+                + f"{ip['title']} ({ip['product']} {ip['version']}), {len(code)} file(s) look like SH-4 code: the boot "
+                f"file, {kinds['program']} other program(s) and {kinds['overlay']} overlay(s) with a load address (each gets "
+                f"a workspace of its own at the census), {kinds['system']} Sega system program(s), "
+                f"{kinds['overlaps'] + kinds['unplaced']} with no usable load address",
+                "next": []}
+
+
+def wince_disc(ctx, image, ip, files, tsv, plist):
+    """The disc verdict of a Windows CE game: every game PE becomes a program (the main one the boot workspace), or a
+    stop naming what the disc holds when none is."""
+    P.save(ctx, {"programs": plist})
+    main = next((e for e in plist if e["kind"] == "boot"), None)
+    if main is None:
+        raise S.StageError(f"{ip['title']}: {P.wince_sentence(ip, plist)}. This game stops here.",
+                           ["a game program among the disc's PE files (targets/dreamcast_sh4/tools/wince_pe.py)"],
+                           "read .work/onboard/programs.json: why each PE was taken as Microsoft's")
+    game = [e for e in plist if e["kind"] in ("boot", "program")]
+    ms = sum(1 for e in plist if e.get("pe") and e["kind"] == "system")
+    return {"numbers": {"title": ip["title"], "product": ip["product"], "version": ip["version"],
+                        "boot file": ip["boot_file"], "files": len(files), "MB": round(sum(s for _, _, s in files) / 2**20, 1),
+                        "windows ce": True, "game PE files": len(game), "Microsoft PE files": ms,
+                        "game functions (.pdata)": sum(e["pdata"] for e in game)},
+            "paths": {"image": str(image), "scan": str(tsv), "programs": str(ctx.project / S.STATE_DIR / "programs.json")},
+            "message": f"{ip['title']} ({ip['product']} {ip['version']}), a Windows CE game: {ip['boot_file']} is "
+                       f"Microsoft's kernel; {len(game)} game program(s) ({', '.join(e['path'] for e in game[:8])}"
+                       f"{', ...' if len(game) > 8 else ''}; main {main['path']}), each loaded from its PE headers into a "
+                       f"workspace of its own at the census; {ms} Microsoft PE file(s) left out (programs.json says why)",
+            "next": []}
 
 
 class _SideExtract:
@@ -128,6 +197,8 @@ class Extract(S.Built):
         boot, files = disc.ip()["boot_file"], disc.walk()
         lba, size = next((lba, s) for p, lba, s in files if p == boot or p.split("/")[-1] == boot)
         want_sha = game_setup.sha256(disc.read(lba, size))
+        if gdrom.wince(disc.ip()):  # the workspace's binary is the main PE's loaded image (game_setup.dreamcast)
+            want_sha = game_setup.sha256(__import__("wince_pe").load(P.wince_main(disc, files)[1])[0])
         ws, reused, side = S.ws_of(ctx), [], None
         if (ws / "project.json").exists():
             have = json.loads((ws / "project.json").read_text(encoding="utf-8")).get("binary_sha256")
@@ -135,15 +206,13 @@ class Extract(S.Built):
                 raise S.StageError(f"{ws / 'project.json'} is of another boot file ({have}, the disc's is {want_sha})",
                                  [f"a workspace of this disc at {ws}"], f"move {ws} away, then run again")
             reused.append("workspace")
-        elif (ws / "disc").exists():
-            raise S.StageError(f"{ws / 'disc'} exists without project.json: an earlier extract stopped part way",
-                             [f"{ws / 'disc'} removed"], f"delete {ws / 'disc'} (it holds only that extract), then run "
-                             "again")
         else:
+            if (ws / "disc").exists():  # an extract cut off part way (a Spot take-back): it holds only that extract, seconds to redo
+                shutil.rmtree(ws / "disc")
             # setup --no-ghidra never reads game-data, so a fresh extract may run in a thread beside it (measured on
             # MAGNUS, Toy Commander: 0.35 s a game, same outputs). DP_EXTRACT_OVERLAP=0 = the order without it.
             data0 = ctx.project / "game-data"
-            if (os.environ.get("DP_EXTRACT_OVERLAP", "1") != "0" and not data0.exists()
+            if (os.environ.get("DP_EXTRACT_OVERLAP", "1") != "0" and not data0.exists() and not assets_skipped(ctx)
                     and sum(s for _, _, s in files) <= S.ASSET_LIMIT):
                 side = _SideExtract(ctx, image, data0)
             try:
@@ -160,12 +229,16 @@ class Extract(S.Built):
                                  ["a workspace from game_setup.py"], f"read {S.log_path(ctx, 'extract')}")
             switches_on(ws, coverage=bool(getattr(ctx, "coverage", False)))
         total = sum(s for _, _, s in files)
-        if total > S.ASSET_LIMIT:
+        data = ctx.project / "game-data"
+        if assets_skipped(ctx):  # census, symbols, translate and gaps read the workspace only; the boot (left out) is the reader of game-data
+            reused.append("no game-data (translator coverage: no boot reads it)")
+        elif total > S.ASSET_LIMIT:
             raise S.StageError(f"the disc's files are {total / 2**30:.1f} GB, over the 5 GB output limit",
                              ["a smaller extraction"], "the user decides what to extract (CLAUDE.md, 5 GB rule)")
-        data = ctx.project / "game-data"
         have = sum(1 for q in data.rglob("*") if q.is_file()) if data.exists() and not side else 0
-        if not side and data.exists() and have == len(files):
+        if assets_skipped(ctx):
+            pass
+        elif not side and data.exists() and have == len(files):
             reused.append("game-data")
         elif not side and data.exists():
             raise S.StageError(f"{data} holds {have} of the disc's {len(files)} files: an earlier extract stopped "
@@ -185,6 +258,12 @@ class Extract(S.Built):
                 "message": ("reused " + ", ".join(reused) if reused else "extracted")
                            + f"; boot file sha256 {want_sha[:12]}",
                 "next": []}
+
+
+def assets_skipped(ctx):
+    """True for a translator coverage run (autoonboard --coverage): no boot follows, and nothing else reads the disc's files from
+    game-data (0.5-5 GB a game unpacked for nothing in the 2026-12 batch). A later full run extracts them (game-data is then missing)."""
+    return bool(getattr(ctx, "coverage", False))
 
 
 # The one finished Dreamcast project, Toy Commander: what this census finds on its disc (laptop2, 2026-11-15) and what
@@ -222,18 +301,26 @@ class Census(S.Built):
                 "read state/catalog.json, state/game_setup.json: counts"]
 
     def run(self, ctx):
+        self.t0 = __import__("time").time()
         ws = S.ws_of(ctx)
         cfg = json.loads((ws / "project.json").read_text(encoding="utf-8"))
         gpr = S.ghidra_project(ws, cfg)
-        gdir = gpr.parent.parent
         cat_f, timing_f = ws / "state" / "catalog.json", ws / "state" / "game_setup.json"
         timing = json.loads(timing_f.read_text(encoding="utf-8")) if timing_f.exists() else {}
-        if gpr.exists() and not cat_f.exists():
-            raise S.StageError(f"{gpr} exists without state/catalog.json: an earlier Ghidra setup stopped part way",
-                             [f"{gdir / 'ghidra'} rebuilt"], f"py -3.12 decomp.py --project {ws} setup --force (under "
-                             "tools/jobreg.py and tools/bounded.py), then run again")
+        # A Ghidra setup cut off part way (a Spot take-back, 2026-12-04) is rebuilt from the start: Ghidra's analysis keeps no
+        # checkpoint, so the census time is redone (about 8 minutes on a small game); the extract and the disc are kept.
+        cut = gpr.exists() and not cat_f.exists()
+        # the other programs first: a symbol set matching the boot file seeds its catalog before its first Ghidra run
+        P.ensure_survey(ctx)  # a project whose disc stage ran before the survey existed gets it here
+        plist, sym = P.census_all(ctx, ctx.verdicts["disc"]["paths"]["image"], ws, cfg, self.t0,
+                                  max(600, (getattr(ctx, "seconds", None) or 2900) - 300))
+        P.save(ctx, {"programs": plist, "symbols": sym})
         if not (cat_f.exists() and timing.get("decode_check", {}).get("passes")):
-            rc, tail = S.run_tool(ctx, "census", ["tools/game_setup.py", "ghidra" if not gpr.exists() else "check", ws],
+            # A project whose decode check failed is rebuilt (the scripts that made it may have been fixed since): a
+            # check alone reads the same listing and fails the same way. Only before any Raw C work exists.
+            failed = timing.get("decode_check", {}).get("passes") is False and not any((ws / "harness").glob("*"))
+            mode = "ghidra" if not gpr.exists() else "reghidra" if failed or cut else "check"
+            rc, tail = S.run_tool(ctx, "census", ["tools/game_setup.py", mode, ws],
                                 5400, why=f"onboard census of {ctx.name}: Ghidra catalog and decode check",
                                 produces=cat_f)
             timing = json.loads(timing_f.read_text(encoding="utf-8")) if timing_f.exists() else {}
@@ -241,8 +328,9 @@ class Census(S.Built):
                 raise S.StageError(f"game_setup.py exited {rc}: {' | '.join(tail[-3:])}",
                                  ["a Ghidra catalog with a passing decode check"],
                                  f"read {S.log_path(ctx, 'census')} and {ws / 'state'}")
+        progs, warn, pn = P.summary(plist)
         sys.path.insert(0, str(ctx.tool))
-        from core import scope
+        from core import catalog_fixups, scope
         funcs = json.loads(cat_f.read_text(encoding="utf-8"))["functions"]
         ranges, extras = scope.game_ranges(cfg), set(scope.listed(cfg, ws))
         game = [f for f in funcs if any(lo <= int(f["addr"], 16) < hi for lo, hi in ranges)]
@@ -251,15 +339,27 @@ class Census(S.Built):
             b = f.get("bytes", 0)
             bands["<64 B" if b < 64 else "64-511 B" if b < 512 else "512-4095 B" if b < 4096 else ">=4 KB"] += 1
         dc = timing.get("decode_check", {})
+        bc = catalog_fixups.body_check(ws / "state")  # TcBodyCheck: transfers out of a body to no function entry
+        st = catalog_fixups.settled(ws / "state")  # TcCensus: the fixups ran until a round changed nothing
+        if st is not None and not st["settled"]:
+            raise S.StageError(st["line"], ["a census whose last round of fixups changes nothing"],
+                               f"read {ws / 'state' / catalog_fixups.SETTLED}: it names the scripts that still changed the program")
         return {"numbers": {"functions": len(funcs), "found by": "analysis only (a floor, see message)",
                             "game range": len(game),
                             "outside (library)": len(funcs) - len(game) - len(extras & {f['addr'] for f in funcs}),
                             "extra_functions": len(extras), "hw_refs": sum(1 for f in game if f.get("hw_refs")),
                             "sys_ops": sum(1 for f in game if f.get("sys_ops")), **bands,
                             "decode check": "passes" if dc.get("passes") else "FAILS",
-                            "ghidra s": timing.get("ghidra_setup", {}).get("seconds")},
+                            "out-of-body faults": "not checked" if bc is None else bc["faults"],
+                            "census settled": "not checked" if st is None else f"in {st['rounds']} rounds",
+                            "ghidra s": timing.get("ghidra_setup", {}).get("seconds"), **pn,
+                            "other programs' functions": sum(e.get("functions", 0) for e in plist if e["kind"] != "boot"),
+                            "symbol sets": "; ".join(m["sentence"] for m in sym) or "none"},
                 "paths": {"catalog": str(cat_f), "decode_check": str(ws / "state" / "decode_check.tsv")},
-                "message": f"{denominator(len(funcs))}; {len(game)} in the game range (game_end {cfg.get('game_end')})",
+                "message": (f"{warn}. " if warn else "") + f"{progs}. Boot file: {denominator(len(funcs))}; {len(game)} in "
+                           f"the game range (game_end {cfg.get('game_end')}); other programs: " + ("; ".join(
+                               f"{e['path']} at {e['base']}: {e['functions']} functions, decode check {e['decode']} ({e['workspace']})"
+                               for e in plist if e.get("scanned") and e["kind"] != "boot") or "none"),
                 "next": ["Narrow game_end to where the SDK starts (docs/NEW_GAME.md step 3: tools/sdk_fid.py, "
                          "tools/sdk_classify.py) and pick the references and broken control (step 2)", ENTRY_TABLES_NEXT]}
 
@@ -271,13 +371,32 @@ def tx_count(txd):
 
 def tx_key(ctx, gj, txd):
     """'boot inputs SHA16 (N files)': what boot's build reads that jobreg's key cannot see (build.py --game DIR is no
-    --ws): game.json (game_config.load) and the judged C, the PASS rows of results_translated_sp_*.json and the
+    --ws): game.json (game_config.load), the registry (readable/names/*.json: the library names choose kit modules) and the judged C, the PASS rows of results_translated_sp_*.json and the
     translated_sp/*/*.c they name (tx_port.py). One stat a file (harness_link.tree_sig, the judge's own mirror check).
     The count alone reused the old exe and port.log after a re-judge that changed C but not the count (2026-11-29).
     A stat, not a content hash: build/onboard holds the newest build, so a reverted file must build again too."""
     sys.path.insert(0, str(ctx.tool / "targets" / "dreamcast_sh4" / "translator" / "tools"))
     from harness_link import tree_sig
     import hashlib
-    sig = [(p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in [gj, *sorted(txd.glob("results_translated_sp_*"))]]
+    names = sorted((S.ws_of(ctx) / "readable" / "names").glob("*.json"))  # the registry: kit modules replace what it names
+    sig = [(p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in [gj, *sorted(txd.glob("results_translated_sp_*")), *names]]
     sig += tree_sig(txd / "translated_sp") if (txd / "translated_sp").is_dir() else []
     return f"boot inputs {hashlib.sha256(repr(sig).encode()).hexdigest()[:16]} ({len(sig)} files)"
+
+
+def ghidra_lang(tool):
+    """The SH-4 tcfix language (targets/dreamcast_sh4/ghidra_lang/install_lang.py) in this machine's Ghidra, installed when its .sla
+    is missing: (note or None, what is missing or None). The machine stage's own check, so a machine set up by machine_setup.py needs no
+    hand step (AWS, 2026-12-03: census stopped on "Unsupported language: SuperH4:LE:32:tcfix")."""
+    cfg = S.config_local(tool)
+    home, lang = cfg.get("ghidra_home"), "Ghidra/Processors/SuperH4/data/languages/SuperH4_tc_le.sla"
+    if not home or not (pathlib.Path(home) / lang).parent.is_dir() or (pathlib.Path(home) / lang).is_file():
+        return None, None
+    inst = pathlib.Path(tool) / "targets" / "dreamcast_sh4" / "ghidra_lang" / "install_lang.py"
+    env = dict(os.environ, **({"JAVA_HOME": cfg["java_home"]} if cfg.get("java_home") else {}))
+    try:
+        r = subprocess.run([sys.executable, str(inst), home], capture_output=True, text=True, errors="replace", timeout=900, env=env)
+        ok = r.returncode == 0 and (pathlib.Path(home) / lang).is_file()
+    except (OSError, subprocess.TimeoutExpired):
+        ok = False
+    return ("installed the SH-4 tcfix language into Ghidra", None) if ok else (None, f"py -3.12 {inst} {home}")

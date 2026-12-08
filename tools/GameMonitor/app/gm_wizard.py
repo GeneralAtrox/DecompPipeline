@@ -17,6 +17,7 @@ from pathlib import Path
 import gm_data
 import gm_onboard
 import gm_prompt
+import gm_unpack
 
 STAGES_SRC = gm_onboard.KIT / "tools" / "AutoOnboard" / "onboard_stages.py"
 DATA = Path(os.environ.get("GM_DATA") or Path(__file__).resolve().parent.parent / ".data") / "waiting"
@@ -89,7 +90,8 @@ def consoles():
 
 def candidates(con, listed_dirs):
     """Folders under the console's Integrations folder that hold a disc image but are not a listed game: [{name, dir, images:[{name, path}]}]."""
-    suf = gm_onboard.SUFFIX.get(con["key"], ())
+    import gm_srvcons
+    suf, opens = gm_onboard.SUFFIX.get(con["key"], ()), tuple(gm_srvcons.of(con["folder"]).get("opens", ()))  # and the packed discs the tool opens itself
     root, out = gm_data.INTEG / con["folder"], []
     try:
         kids = sorted(p for p in root.iterdir() if p.is_dir())
@@ -109,12 +111,12 @@ def candidates(con, listed_dirs):
                         if e.is_dir(follow_symlinks=False):
                             if e.name.lower() not in SKIP_DIRS and depth + 1 <= MAX_DEPTH:
                                 stack.append((Path(e.path), depth + 1))
-                        elif e.name.lower().endswith(suf):
+                        elif e.name.lower().endswith(suf + opens) or gm_srvcons.package(con["folder"], e.path):
                             imgs.append(e.path)
             except OSError:
                 continue
         if imgs:
-            imgs.sort(key=lambda p: (suf.index(Path(p).suffix.lower()), p.lower()))
+            imgs.sort(key=lambda p: (suf.index(Path(p).suffix.lower()) if Path(p).suffix.lower() in suf else len(suf), p.lower()))
             out.append({"name": kid.name, "dir": str(kid), "images": [{"name": Path(p).name, "path": p} for p in imgs]})
     return out
 
@@ -124,6 +126,7 @@ def info(world):
     cons = consoles()
     for c in cons:
         c["discs"] = candidates(c, listed) if c["level"] != "no" else []
+        c["archives"] = gm_unpack.archives(c, listed) if c["level"] != "no" else []
     return {"consoles": cons, "root": str(gm_data.INTEG)}
 
 
@@ -145,7 +148,7 @@ def game_for_start(world, con_name, folder, disc, name):
         raise ValueError("Give the game a name.")
     if any(g["console"] == con_name and g["name"].lower() == name.lower() for g in world["games"]):
         raise ValueError("A %s game with this name is already listed." % con_name)
-    g = {"id": "f-" + gm_data.norm(d["name"]), "name": name, "console": con_name, "dir": d["dir"], "locations": "", "loc": None}
+    g = {"id": "f-" + gm_data.norm(name), "name": name, "console": con_name, "dir": d["dir"], "locations": "", "loc": None}
     return g, next(i["path"] for i in d["images"] if i["path"].lower() == str(disc).lower())
 
 

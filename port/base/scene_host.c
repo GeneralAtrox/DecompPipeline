@@ -63,26 +63,26 @@ int scene_make_dir(const char *dir)
         if (*p == '\\' || *p == '/') {
             char c = *p;
             *p = '\0';
-            CreateDirectoryA(path, NULL);
+            port_create_directory(path, NULL);
             *p = c;
         }
-    return CreateDirectoryA(path, NULL) || GetLastError() == ERROR_ALREADY_EXISTS;
+    return port_create_directory(path, NULL) || GetLastError() == ERROR_ALREADY_EXISTS;
 }
 
 void scene_exe_path(char *out, u32 cap)
 {
-    DWORD n = GetModuleFileNameA(NULL, out, cap);
+    DWORD n = port_module_file_name(NULL, out, cap);
     if (n == 0 || n >= cap) strcpy_s(out, cap, "port.exe");
 }
 
 const char *scene_full_path(const char *path, char *out, u32 cap)
 {
-    DWORD n = GetFullPathNameA(path, cap, out, NULL);
+    DWORD n = port_full_path_name(path, cap, out, NULL);
     if (n == 0 || n >= cap) strcpy_s(out, cap, path);
     return out;
 }
 
-const char *scene_command_line(void) { return GetCommandLineA(); }
+const char *scene_command_line(void) { return port_utf8_command_line(); }
 
 const char *scene_env(const char *name, char *out, u32 cap)
 {

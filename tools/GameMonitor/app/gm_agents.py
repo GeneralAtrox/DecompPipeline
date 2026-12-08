@@ -1,4 +1,4 @@
-"""Game Monitor: Claude Code agents on fix queue tasks, started only by his click on the Fix queue page.
+"""Game Monitor: agents on fix queue tasks (Claude Code when this laptop has it; else any agent or person by hand), started only by his click on the Fix queue page.
 
 Nearest existing: gm_visible.py - it opens his game in a window and watches its PID tree, which is right for "Start an agent" (a window
 he sees) but knows no prompt or Claude Code command; gm_runs.py runs hidden, time-limited commands, which is right for the whole-queue
@@ -10,13 +10,13 @@ Window: py -3.12 gm_agents.py window PROMPT_FILE   (in a console of its own, in 
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
 
+import gm_agentprog
 import gm_runs
 import gm_settings
 import gm_visible
@@ -49,45 +49,11 @@ def _when(t):
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(t))
 
 
-def exe():
-    """claude.exe itself (never a .cmd shim, so the prompt never goes through cmd's quoting), or None."""
-    p = shutil.which("claude.exe")
-    if p:
-        return p
-    for shim in ("claude.cmd", "claude"):
-        s = shutil.which(shim)
-        c = Path(s).parent / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe" if s else None
-        if c and c.is_file():
-            return str(c)
-    return None
+exe = gm_agentprog.exe  # the program lookup and sign-in check live in gm_agentprog.py (the kit's runner choice)
 
 
 def can():
-    e = exe()
-    if not e:
-        return {"ok": False, "why": "Claude Code is not installed on this laptop, so no agent can be started from here.",
-                "det": "No claude.exe on PATH, nor beside a claude.cmd on PATH."}
-    s = signed_in(e)
-    return {"ok": True, "why": "", "det": "Claude Code: " + e + ("" if s else " (claude auth status: not signed in)"), "signed": s,
-            "unsigned": "" if s else ("Claude Code on this laptop is not signed in, so agents cannot work unattended yet. Click Start an agent "
-                                      "on one task and sign in in its window once; this button turns on after that.")}
-
-
-SIGNED = {"t": 0, "v": False}
-
-
-def signed_in(e):
-    """claude auth status (read only, at most once a minute): is the command line signed in on this laptop?"""
-    if time.time() - SIGNED["t"] > 60:
-        env = {k: v for k, v in os.environ.items() if k not in noenv()}
-        try:
-            r = subprocess.run([e, "auth", "status"], env=env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
-                               creationflags=0x08000000)
-            SIGNED["v"] = bool(json.loads(r.stdout or "{}").get("loggedIn"))
-        except (OSError, ValueError, subprocess.TimeoutExpired):
-            SIGNED["v"] = False
-        SIGNED["t"] = time.time()
-    return SIGNED["v"]
+    return gm_agentprog.can(noenv)
 
 
 def project_dir(it, game, con):
@@ -210,7 +176,10 @@ def view(qid):
     r = _run(rec)
     if not r or r["state"] == "running":
         return dict(v, state="working", say="Agent working since %s. It cannot ask you anything." % v["at"])
-    j = _result(r["log"]) or {}
+    j = _result(r["log"]) or {}  # claude's JSON result line: the fallback when no report file was written
+    text, _when_written = _report(rec)
+    if text:
+        j = dict(j, result=text, is_error=False) if r["rc"] == 0 or not j else dict(j, result=text)
     v["det"].update(log=r["log"], rc=r["rc"], minutes=round(((r["ended"] or r["started"]) - r["started"]) / 60, 1),
                     cost=j.get("total_cost_usd"), tail=[] if j else gm_runs.tail(r["log"], 8))
     if r["state"] == "stopped":
@@ -256,6 +225,7 @@ def _free(qid):
 
 def start_window(qid):
     """His click on one task: a Claude Code session in a window of its own, in the project folder, the prompt as its first message."""
+    __import__("gm_update").gate()  # an update being applied: nothing new starts until the app is back (gm_update.py)
     with LOCK:
         it, text, cwd = _free(qid)
         pf = _prompt_file(cwd, qid, text)
@@ -333,6 +303,7 @@ def stop():
 
 def loop():
     while True:
+        __import__("gm_update").gate()
         try:
             tick()
         except Exception as e:  # the helper keeps serving; the next tick tries again
@@ -353,14 +324,16 @@ def info():
             "sweep": {"on": bool(sw.get("on")), "n": len(sw.get("order", [])), "done": len(sw.get("done", [])), "cur": sw.get("cur"),
                       "ended": _when(sw["ended"]) if sw.get("ended") else "", "why": sw.get("why", "")},
             "shown": {"sweep": sweep_shown("<the task's prompt file>", "<the task's project folder>", "<project>\\.work\\gm-runs\\agent-<time>.log"),
-                      "perm": "No permission flag is passed: his own Claude Code settings decide. --permission-prompts none refuses anything that would ask."}}
+                      "perm": "No permission flag is passed: the program's own settings decide (Claude Code: --permission-prompts none refuses "
+                              "anything that would ask)."}}
 
 
 def window_main(pf):
     """Runs inside his window: claude with the prompt as its first message (an argument list, no shell, so nothing is re-quoted)."""
     e = exe()
     if not e:
-        input("Claude Code is not installed on this laptop. Press Enter to close.")
+        input("No agent program is set up on this laptop. The task's prompt is in %s; any agent or person can take it. "
+              "Press Enter to close." % pf)
         return 1
     text = Path(pf).read_text(encoding="utf-8")
     first = text if len(text) <= MAXARG else "Your task is in this file. Read all of it, then do it: " + pf

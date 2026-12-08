@@ -3,7 +3,8 @@ time-bounded and a step that times out is killed with its whole process tree.
 
     python port/tools/build.py [--game DIR] [--engine | --no-gen] [--jobs N] [--checked | --asan] [--run [--seconds N]]
                                [--regress] [--build-dir NAME] [--progress] [--tx DIR [--tx-mode mix|only]]
-                               [--tx-ovl ROOT] [-- PORT ARGS...]   (passed to port.exe, e.g. -- --fixed-clock 1)
+                               [--tx-ovl ROOT]
+                               [-- PORT ARGS...]   (passed to port.exe, e.g. -- --fixed-clock 1)
 
 --game: the folder with game.json (default: the current folder). Writes into <game>/build: gen (gen_port.py),
 x86, x86chk or x86asan (CMake + Ninja, the kit's CMakeLists.txt) and, with --run, run/port.log and run/port_sym.log.
@@ -215,7 +216,6 @@ def configured_from_kit(bdir):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--game", default=None, help="the folder with game.json (default: the current folder)")
-    ap.add_argument("--dreamcast-frontend", type=pathlib.Path, metavar="ASSETS", help="Dreamcast menu and startup assets folder")
     ap.add_argument("--no-gen", action="store_true")
     ap.add_argument("--gen-stamp", action="store_true", help="skip gen_port.py when nothing it read last time changed "
                     "(port/tools/gen_inputs.py; the default; DP_GEN_STAMP=1 or 0 overrides)")
@@ -309,10 +309,9 @@ def main():
                 ("PORT_TX_OBJECTS", a.tx_objects), ("PORT_TX_SLOW_FIRST", a.tx_slow_first))]
     cc = compiler_cache.Cache(KIT, bdir, (gen, bdir, game, KIT, cfg["decomp"]), env)  # DP_COMPILER_CACHE (sccache)
     switched.append(cc.switched)
-    frontend_args, frontend_changed = build_steps.dreamcast_frontend(bdir, a.dreamcast_frontend)
     share = os.environ.get("DP_VCPKG_SHARE", "0" if a.no_vcpkg_share else "1") == "1"
     vargs, shared = build_steps.vcpkg_share(KIT, vcpkg, "x86-windows", bdir, env, share, a.progress)
-    if not configured_from_kit(bdir) or any(switched) or frontend_changed:
+    if not configured_from_kit(bdir) or any(switched):
         if a.progress:
             print("Setting up the build folder (the first time takes a few minutes)...", flush=True)
         # compiler detection kept per toolset (compiler_seed.py); on unless DP_COMPILER_SEED=0 (then cargs is empty)
@@ -327,7 +326,7 @@ def main():
                        f"-DPORT_GAME_O2={'ON' if game_o2 else 'OFF'}", f"-DPORT_ASAN={'ON' if a.asan else 'OFF'}",
                        f"-DPORT_TX_OBJECTS={'ON' if a.tx_objects else 'OFF'}", f"-DPORT_TX_SLOW_LIST={slow.as_posix()}",
                        f"-DPORT_TX_SLOW_FIRST={'ON' if a.tx_slow_first else 'OFF'}",
-                       *frontend_args, *vargs, *cargs, *cc.args, "-S", str(KIT), "-B", str(bdir)],
+                       *vargs, *cargs, *cc.args, "-S", str(KIT), "-B", str(bdir)],
                       2400, env=cc.env)
         if not a.progress or rc:
             print(out[-3000:], end="")
@@ -340,12 +339,12 @@ def main():
     build_gc.touch_used(bdir)
     cmd = ["cmake", "--build", str(bdir), "--", "-k", "0", f"-j{a.jobs}"]
     cc.start(run)
+    go = (lambda: run_live(cmd, 3000, env=cc.env, on_line=view.line)) if view else (lambda: run(cmd, 3000, env=cc.env))
     if view:
         view.t0 = time.monotonic()
-        rc, out = run_live(cmd, 3000, env=cc.env, on_line=view.line)
+    rc, out = cc.again(go)  # once more when only the cache's client failed a compile (compiler_cache.client_fault)
+    if view:
         view.finish(rc)
-    else:
-        rc, out = run(cmd, 3000, env=cc.env)
     out += cc.stop(run)
     rc = rc or cc.refused  # an object made from another build's headers (compiler_cache.foreign)
     blog.write_text(gen_out + out, encoding="utf-8")

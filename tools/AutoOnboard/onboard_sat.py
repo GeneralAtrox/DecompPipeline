@@ -41,6 +41,7 @@ import zipfile
 
 import onboard_dc as DC
 import onboard_stages as S
+import onboard_window as W
 
 T = "saturn_sh2"
 LOAD, RAM_END = 0x06000000, 0x06100000
@@ -345,12 +346,7 @@ rem folder data\ holds logs, settings.txt and saves; no --log and no per-game sa
 rem the game's files come from the disc image (the one .cue beside this file). The build folder and the arguments are the
 rem ones the boot stage proved (its verdict's "launch"); arguments given to this file come after them (a check adds --headless).
 cd /d "%~dp0"
-if not exist "%~dp0{exe}" (
-  echo {name} is not built yet: run tools/AutoOnboard/autoonboard.py through its boot stage first.
-  pause
-  exit /b 1
-)
-set "CUE="
+{none}set "CUE="
 for %%c in ("%~dp0*.cue") do if not defined CUE set "CUE=%%~fc"
 {disc}if not defined CUE (
   echo No .cue disc image beside Start Game.bat.
@@ -359,12 +355,12 @@ for %%c in ("%~dp0*.cue") do if not defined CUE set "CUE=%%~fc"
 )
 start "" "%~dp0{exe}" --image "%~dp0{image}" --disc "%CUE%" --data-directory "%~dp0data"{args} %*
 timeout /t 6 >nul
-"""
+{shell}"""
 ROOT_BAT = r"""@echo off
 rem {name}: written by AutoOnboard (tools/AutoOnboard/autoonboard.py). Starts the build the tool made in {rel}\ (game.exe, image.bin and the
 rem disc are there); that folder's Start Game.bat does the rest.
 if not exist "%~dp0{rel}\Start Game.bat" (
-  echo {name} is not built yet: run tools/AutoOnboard/autoonboard.py through its boot stage first.
+  echo {name} has no game window yet. It gets one at step 3, Boot to main menu, in the Game Monitor.
   pause
   exit /b 1
 )
@@ -422,7 +418,7 @@ def sync_game_src(project):
 
 
 def crlf(text):
-    return text.replace("\r\n", "\n").replace("\n", "\r\n").encode("ascii", "replace")
+    return S.safename.bat_bytes(text)  # UTF-8 and chcp 65001 when the text holds a non-ASCII path
 
 
 def write_bat(bat, text):
@@ -440,8 +436,8 @@ def camel(name):
 
 
 class Shape:
-    """What a console's launcher files differ in: the Start Game.bat template (formatted with name, exe, image, args, disc),
-    the exe's name, the default build folder, the disc image suffixes the bat falls back on, and the catalogue's platform
+    """What a console's launcher files differ in: the Start Game.bat template (formatted with name, exe, image, args, disc,
+    and none and shell: onboard_window.shell_parts, the empty window), the exe's name, the default build folder, the disc image suffixes the bat falls back on, and the catalogue's platform
     and repository tag. SATURN here; onboard_dc_boot.DREAMCAST."""
 
     def __init__(self, bat, exe, default_dir, suffixes, platform, repo):
@@ -554,9 +550,10 @@ def launcher_files(project, name, disc=None, shape=None):
         keep_launch(project, launch)
     exe = (launch["dir"].strip("/") + "/" + shape.exe).replace("/", "\\")
     cue = local_disc(project, disc, shape.suffixes)
-    text = shape.bat.format(name=name, exe=exe, image=exe.rsplit("\\", 1)[0] + "\\image.bin",
+    text = shape.bat.format(name=S.safename.bat_name(name), exe=exe, image=exe.rsplit("\\", 1)[0] + "\\image.bin",
                             args="".join(" " + str(x) for x in launch.get("args", ())),
-                            disc=f'if not defined CUE if exist "{cue}" set "CUE={cue}"\n' if cue else "")
+                            disc=f'if not defined CUE if exist "{cue}" set "CUE={cue}"\n' if cue and S.safename.bat_safe(cue) else "",
+                            **W.shell_parts(project, S.safename.bat_name(name), exe, shape.platform))  # no game build yet: the empty window
     old = bat.read_bytes() if bat.exists() else None
     if old is None or (any(m in old for m in LAUNCHER_MARKERS) and old != crlf(text)):
         write_bat(bat, text)
@@ -567,7 +564,7 @@ def launcher_files(project, name, disc=None, shape=None):
     if root:
         top = root / "Start Game.bat"
         rel = str(project.relative_to(root)).replace("/", "\\")
-        text = ROOT_BAT.format(name=name, rel=rel)
+        text = ROOT_BAT.format(name=S.safename.bat_name(name), rel=rel)
         old = top.read_bytes() if top.exists() else None
         other = root_target(old)
         if old is not None and other and other.lower() != rel.lower():
@@ -616,11 +613,16 @@ SATURN_REF = pathlib.Path("Integrations") / "SegaSaturn" / "reference"
 
 
 def _ghidra_ok(p):
-    return bool(p) and (pathlib.Path(p) / "support" / "analyzeHeadless.bat").is_file()
+    return bool(p) and (pathlib.Path(p) / "support" / ("analyzeHeadless.bat" if os.name == "nt" else "analyzeHeadless")).is_file()
 
 
 def _java_ok(p):
-    return bool(p) and (pathlib.Path(p) / "bin" / "java.exe").is_file()
+    return bool(p) and (pathlib.Path(p) / "bin" / ("java.exe" if os.name == "nt" else "java")).is_file()
+
+
+def _cc_ok(p):
+    import shutil
+    return bool(p) and bool(shutil.which(str(p)))
 
 
 def _vcvars_ok(p):
@@ -653,6 +655,8 @@ MACHINE_KEYS = (  # key, check, known places, what it is, what supplies it
     ("vcpkg", _vcpkg_ok, ("C:/vcpkg", "C:/src/vcpkg", "C:/tools/vcpkg", "D:/vcpkg", f"{VS}/VC/vcpkg"),
      "vcpkg (SDL3 for the kit)", "a vcpkg checkout (scripts/buildsystems/vcpkg.cmake inside)"),
 )
+if os.name != "nt":  # a Linux server (machine_setup.sh): the judge's clang (core/ccdriver.py) for vcvars; no kit build there, so no vcpkg
+    MACHINE_KEYS = MACHINE_KEYS[:2] + (("cc", _cc_ok, ("/usr/bin/clang-19",), "clang 19 (the judge's compiler)", "clang-19 (apt), its path as \"cc\""),)
 ENV_OVER = {"vcvars": "VCVARS32", "vcpkg": "VCPKG_ROOT"}  # port/tools/game_config.py takes these before config.local.json
 
 
@@ -1084,7 +1088,7 @@ class Symbols(S.Built):
         sigs = sorted({q for d, _ in dirs for q in d.rglob("*.sig")})
         if not sigs:
             raise S.StageError(f"no .sig files in {', '.join(str(d) for d, _ in dirs)}",
-                               [f"Saturn FLIRT signatures in {dirs[0][0]}"], SIG_SOURCE)
+                               [f"Saturn FLIRT signatures in {dirs[0][0] if dirs else ctx.project / 'reference'}"], SIG_SOURCE)
         ws = S.ws_of(ctx)
         cfg = json.loads((ws / "project.json").read_text(encoding="utf-8"))
         out = ctx.project / S.STATE_DIR / "symbols"

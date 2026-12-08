@@ -52,7 +52,7 @@ size	1478	targets/gamecube_ppc/translator/ppctranslate/translate.py
 size	1524	targets/xbox360_ppc/translator/xenontranslate/translate.py	
 size	1711	targets/saturn_sh2/translator/sh2translate/translate.py	
 size	2064	tools/AutoOnboard/onboard_sat.py	
-size	3130	targets/dreamcast_sh4/translator/sh4translate/translate.py	
+size	3244	targets/dreamcast_sh4/translator/sh4translate/translate.py	
 size	401	targets/gamecube_ppc/translator/ppctranslate/emit.py	
 size	402	targets/saturn_sh2/ghidra_scripts/TcVectors.java	
 size	403	port/runtime/gdi.c	
@@ -91,16 +91,15 @@ size	471	targets/xbox360_ppc/port/runtime/xb_imports_krnl.h
 size	472	tools/AutoOnboard/onboard_stages.py	
 size	488	core/compare.py	
 size	479	targets/gamecube_ppc/template/TcInputs.java	
-size	479	targets/xbox360_ppc/tools/ppcscan.py	
 size	483	port/base/np_udp.c	
 size	492	core/sz_entry.py	
 size	504	targets/xbox360_ppc/translator/xenontranslate/structure.py	
 size	506	targets/saturn_sh2/translator/sh2translate/structure.py	
 size	510	targets/saturn_sh2/translator/sh2translate/simplify.py	
-size	511	targets/dreamcast_sh4/translator/sh4translate/structure.py	
+size	532	targets/dreamcast_sh4/translator/sh4translate/structure.py	
 size	521	targets/gamecube_ppc/translator/ppctranslate/structure.py	
 size	523	tests/test_own_translators.py	
-size	533	targets/dreamcast_sh4/translator/sh4translate/simplify.py	
+size	540	targets/dreamcast_sh4/translator/sh4translate/simplify.py	
 size	533	targets/xbox360_ppc/port/runtime/xb_mem.c	
 size	538	port/saturn/sat_scsp.c	
 size	542	targets/saturn_sh2/runtime/tc_rt.c	
@@ -159,3 +158,8 @@ x360hw	59	targets/xbox360_ppc/port/runtime/xb_d3d_edram.h	eDRAM model
 x360hw	6	targets/xbox360_ppc/port/runtime/xb_d3d_res.h	eDRAM model
 x360hw	6	targets/xbox360_ppc/port/runtime/xb_gpu_draw.h	eDRAM model
 x360hw	7	targets/xbox360_ppc/port/runtime/xb_d3d_draw.h	eDRAM model
+# 2026-12-05 join4: dc-xlate-fixes grew sh4translate translate.py and structure.py (five translator causes; a split
+# is not mechanical and waits for its own card). The dc3 XDK headers are reference content, not our source.
+size	2460	docs/references/dc3/xdk_headers/d3d9i/d3d9.h	
+size	3031	docs/references/dc3/xdk_headers/d3d9i/d3d9types.h	
+size	468	docs/references/dc3/xdk_headers/xaudio2/xaudio2.h	

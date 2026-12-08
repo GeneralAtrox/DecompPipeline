@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "xb.h"
+#include "path_utf8.h"
 
 #define CONTENT_DATA_SIZE 0x134u   /* XCONTENT_DATA: the game steps a list by it (8209bd10) */
 #define CONTENT_NAME 0x108u        /* its file name, 42 characters */
@@ -26,11 +27,11 @@ static void save_dir(char *out, unsigned room)
         strcpy_s(out, room, d);
     } else {
         char *slash;
-        GetModuleFileNameA(NULL, out, room);
+        port_module_file_name(NULL, out, room);
         slash = strrchr(out, '\\');
         strcpy_s(slash ? slash + 1 : out, room - (unsigned)(slash ? slash + 1 - out : 0), "save");
     }
-    CreateDirectoryA(out, NULL);
+    port_create_directory(out, NULL);
 }
 
 static void guest_text(u32 at, char *out, unsigned room)
@@ -117,7 +118,7 @@ static void write_record(const char *dir, u32 data)
     DWORD put;
     strcpy_s(path, sizeof path, dir);
     strcat_s(path, sizeof path, "\\" RECORD_NAME);
-    h = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    h = port_create_file(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) xb_stop("content", "the host could not write a package's record", GetLastError());
     WriteFile(h, tc_base + data, CONTENT_DATA_SIZE, &put, NULL);
     CloseHandle(h);
@@ -137,9 +138,9 @@ static int next_package(u32 out)
         if (s_list_find == INVALID_HANDLE_VALUE) {
             save_dir(pattern, sizeof pattern);
             strcat_s(pattern, sizeof pattern, "\\*");
-            s_list_find = FindFirstFileA(pattern, &fd);
+            s_list_find = port_find_first_file(pattern, &fd);
             if (s_list_find == INVALID_HANDLE_VALUE) return 0;
-        } else if (!FindNextFileA(s_list_find, &fd)) {
+        } else if (!port_find_next_file(s_list_find, &fd)) {
             return 0;
         }
         if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.') continue;
@@ -147,7 +148,7 @@ static int next_package(u32 out)
         strcat_s(path, sizeof path, "\\");
         strcat_s(path, sizeof path, fd.cFileName);
         strcat_s(path, sizeof path, "\\" RECORD_NAME);
-        h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        h = port_create_file(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
         if (h == INVALID_HANDLE_VALUE) continue;
         ReadFile(h, tc_base + out, CONTENT_DATA_SIZE, &got, NULL);
         CloseHandle(h);
@@ -166,14 +167,14 @@ int xb_content_import(unsigned ord, const TcArgs *a, u64 *r3)
         int exists;
         guest_text((u32)a->r[1], root, sizeof root);
         package_dir((u32)a->r[2], dir, sizeof dir);
-        at = GetFileAttributesA(dir);
+        at = port_file_attributes(dir);
         exists = at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY);
         if (how < 1 || how > 5) xb_stop("content", "a content disposition not written", how);
         if (how == 1 && exists) error = ERR_ALREADY_EXISTS;
         else if ((how == 3 || how == 5) && !exists) error = ERR_PATH_NOT_FOUND;
         if (!error) {
             if (!exists) {
-                if (!CreateDirectoryA(dir, NULL)) xb_stop("content", "the host could not make a package's folder", GetLastError());
+                if (!port_create_directory(dir, NULL)) xb_stop("content", "the host could not make a package's folder", GetLastError());
                 disposition = 2;
             }
             write_record(dir, (u32)a->r[2]);
@@ -209,18 +210,18 @@ int xb_content_import(unsigned ord, const TcArgs *a, u64 *r3)
         package_dir((u32)a->r[1], dir, sizeof dir);
         strcpy_s(path, sizeof path, dir);
         strcat_s(path, sizeof path, "\\*");
-        f = FindFirstFileA(path, &fd);
+        f = port_find_first_file(path, &fd);
         if (f != INVALID_HANDLE_VALUE) {
             do {
                 if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
                 strcpy_s(path, sizeof path, dir);
                 strcat_s(path, sizeof path, "\\");
                 strcat_s(path, sizeof path, fd.cFileName);
-                DeleteFileA(path);
-            } while (FindNextFileA(f, &fd));
+                port_delete_file(path);
+            } while (port_find_next_file(f, &fd));
             FindClose(f);
         }
-        *r3 = xb_overlapped_finish((u32)a->r[2], RemoveDirectoryA(dir) ? 0 : ERR_PATH_NOT_FOUND, 0);
+        *r3 = xb_overlapped_finish((u32)a->r[2], port_remove_directory(dir) ? 0 : ERR_PATH_NOT_FOUND, 0);
         return 1;
     }
     case 610:     /* XamContentGetCreator(user, XCONTENT_DATA *, u32 *is creator, u64 *xuid, overlapped): first stop 821b8328 under 82091b08, is this save the player's.

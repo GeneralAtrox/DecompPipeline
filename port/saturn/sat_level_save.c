@@ -19,6 +19,7 @@
 #include "host.h"
 #include "level_edit.h"
 #include "sat_level_priv.h"
+#include "path_utf8.h"
 
 #ifdef SAT_LEVEL_EDIT
 typedef struct {
@@ -117,7 +118,7 @@ static int write_atomic(const char *path, const char *text, size_t len)
     if (fopen_s(&f, tmp, "wb") || !f) return 0;
     if (fwrite(text, 1, len, f) != len) return fclose(f), 0;
     fclose(f);
-    return MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    return port_move_file(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 }
 
 int sat_lv_scene_save_to(LevelScene *sc, const char *path, char *msg, size_t cap)
@@ -154,7 +155,7 @@ static int scene_save(LevelScene *sc, char *msg, size_t cap)
     char path[300], dir[300], *slash;
     sat_lv_level_path(path, sizeof path);
     snprintf(dir, sizeof dir, "%s", path);
-    if ((slash = strrchr(dir, '\\')) != NULL) *slash = 0, CreateDirectoryA(dir, NULL);
+    if ((slash = strrchr(dir, '\\')) != NULL) *slash = 0, port_create_directory(dir, NULL);
     if (!sat_lv_scene_save_to(sc, path, msg, cap)) {
         game_log_line("level editor: %s", msg);
         return 0;

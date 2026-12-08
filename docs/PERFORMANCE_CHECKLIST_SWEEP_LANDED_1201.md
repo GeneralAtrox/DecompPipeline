@@ -30,7 +30,7 @@ Companion to [PERFORMANCE_CHECKLIST.md](PERFORMANCE_CHECKLIST.md), same pattern 
 
 ## Coordinator's decisions, fourth batch
 
-- **Ticked:** Boot Scaling efficiency, Playtest Scaling efficiency (jobs 24/34/48 = 32.3/32.3, 32.6/32.1, 32.3/33.0 s on the main laptop; default already os.cpu_count()), Playtest Multiprocessing (`gen_wrap` scan on by default, 03085cba; 15.4 to 4.8 s, 198 of 198 identical, 0 differing frames).
+- **Ticked:** Boot Scaling efficiency, Playtest Scaling efficiency (jobs 24/34/48 = 32.3/32.3, 32.6/32.1, 32.3/33.0 s on the Alienware; default already os.cpu_count()), Playtest Multiprocessing (`gen_wrap` scan on by default, 03085cba; 15.4 to 4.8 s, 198 of 198 identical, 0 differing frames).
 - **Not ticked:** Raw C Memoisation (waiting on the user: seeding vectors from code bytes), Raw C Batch processing (`DP_JUDGE_CRT_DLL` about 0.03 s per function, link still about 0.064 s), Boot Batch processing (about 7 s of cl start-up in a 32 s build, no /MP).
 
 ## Fifth batch: rows a short measurement settles (2026-12-01, main laptop)

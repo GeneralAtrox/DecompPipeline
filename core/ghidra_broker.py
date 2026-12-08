@@ -2,25 +2,15 @@
 
 Each workspace has its own Ghidra slots (ghidra.slot, config "ghidra_parallel"). With the broker on, a prepare also
 takes a machine-wide token, so several games can run at once without more Ghidra JVMs than the machine holds:
-  slots        JVMs allowed while RAM is under stop_at (the machine's slot rule: 2)
-  third_below  one more JVM may start while RAM is under this percent (82)
-  stop_at      no JVM starts at this percent of RAM in use or more (88)
-  burst        opt-in, per workspace (project.json): up to this many JVMs while RAM is under burst_below (0: off)
-  burst_below  the RAM percent under which burst applies (75)
+  slots        above 0: the queue is on (config.json: on). The number itself limits nothing any more
   age_s        a waiter moves up one priority per age_s seconds waited, so none starves (120)
-  by_ram       the cap from measured RAM headroom instead of third_below (off unless set; config.json sets it):
-               every running Ghidra JVM may still grow to the largest one seen (its peak), every token held whose JVM
-               has not started will take a peak; with that growth counted as in use already, one more JVM starts
-               while it keeps RAM under fill_below (85: where work paused at the 95% stop resumes), up to max_jvms
-               (0: the slot plan's count, at most 8, two cores and 4 GB each, ghidra_peak.planned_jvms; -1: cores / 4). The first `slots` JVMs may also start above fill_below, while they keep RAM under
-               stop_line (95: the stop) and RAM is under stop_at, as before. No JVM starts that would take the
-               machine past the stop line. The peak is measured (each JVM with the processes under it, Ghidra's
-               decompile.exe: of each its working set or private bytes, the larger; read at the queue's head, kept in
-               the folder's jvm_peak.json; it expires after peak_ttl_s, 3600, unless a JVM near it still runs: core/
-               ghidra_peak.py), peak_mb (1024) until the first sample. When by_ram allows at most half of the JVMs
-               configured, ram_log's line carries a "note" and the waiter says it once on stderr.
+One limiter decides each grant (core/admit.worker, asked at the queue's head): the worker starts while real available
+memory, less what is reserved for it and for workers admitted that have not grown to their size yet, stays above the
+buffer; else the head waits and core/admit says "waiting for memory". Nothing running is stopped. The percent lines,
+the per-JVM peak and the limit raised one at a time that stood here before are removed (the user, 2026-12-05: "Why have
+4 limiters when you can just let the computer decide?"); their config keys (STALE) are ignored, said once.
 RAM log: at most once a minute while a ticket waits at the queue's head, a line in the folder's ram_log.jsonl (RAM in
-use, each Ghidra JVM's MB and, at fill_below or more, the machine's five largest processes), so a RAM spike can be
+use, each Ghidra JVM's MB and, at 85% or more, the machine's five largest processes), so a RAM spike can be
 traced afterwards; written on a thread of its own, kept to about the last 1 MB (log_soon, ram_log).
 The JVMs counted are every Ghidra JVM on the machine (started through the broker or not), plus each held token whose
 process has not started its JVM yet. Waiters take tokens in priority order and then oldest first:
@@ -29,7 +19,7 @@ process has not started its JVM yet. Waiters take tokens in priority order and t
   tool      gates, regress, prepare_list and the other tools (the default)
   idle      tools/idle_prepare.py: while it holds a token and a worker or prefetch waits, its stop_flag is set (it
             kills its Ghidra run and ends), so idle work never keeps a live worker waiting
-The queue is a folder (config "dir", default %LOCALAPPDATA%/DecompPipeline/ghidra_broker): a ticket file per waiter,
+The queue is a folder (config "dir", default admit.machine_dir()/ghidra_broker, never TEMP): a ticket per waiter,
 a hold file per token, both named "<prio>_<time ns>_<pid>_<thread>", changed only under the folder's cross-process
 lock. Files of processes that are gone (a crash, or a guard killing the process tree) are removed by the next waiter.
 
@@ -37,7 +27,7 @@ Every Ghidra JVM start takes a token: ghidra.slot (its whole prepare, in prio's 
 start outside one (ghidra._headless, tools/sdk_fid.headless) at priority "tool". A thread that holds a token takes
 no second one, so a JVM is never counted twice. A slot server (core/ghidra_server) takes a Lease when it starts and
 keeps it across its requests until it closes: one queue turn and one JVM start for a run of prepares, given back
-between requests once another waiter has waited lease_s (Lease.contested).
+between requests only when its process is over its share of the tokens (core/lease_share).
 
 HOLD: while a file named HOLD is in the folder, no token is granted (the monitor's machine-wide Ghidra hold). Runs
 that hold tokens go on to their end; none is stopped, and idle holders are not asked to give way. A HOLD that holds
@@ -54,31 +44,35 @@ import json
 import os
 import pathlib
 import sys
-import tempfile
 import threading
 import time
 
-from . import filelock, ghidra_peak
-from .ghidra_peak import peak  # noqa: F401  (moved to core/ghidra_peak.py: it expires)
+from . import admit, broker_wait, filelock, lease_share
 
 PRIO = {"worker": 0, "prefetch": 1, "tool": 2, "idle": 3}
 YIELDS = PRIO["idle"]  # holders of this priority give their token to any higher priority that waits
-DEFAULTS = {"slots": 0, "third_below": 82, "stop_at": 88, "age_s": 120, "burst": 0, "burst_below": 75,
-            "by_ram": False, "fill_below": 85, "stop_line": 95, "max_jvms": 0, "peak_mb": 1024}
+DEFAULTS = {"slots": 0, "age_s": 120}
+STALE = ("third_below", "stop_at", "burst", "burst_below", "by_ram", "fill_below", "stop_line", "max_jvms", "peak_mb",
+         "peak_ttl_s", "autoscale")  # the limits core/admit replaced: ignored in a machine's config, said once
 LOG, LOG_S, LOG_BYTES = "ram_log.jsonl", 60, 1 << 20  # ram_log(): its file, a line per LOG_S, about LOG_BYTES kept
 HOLD = "HOLD"
 DIR_ENV = "DP_BROKER_DIR"
+_stale = []
 _held = threading.local()  # n: tokens this thread holds (ensure takes none inside one)
 _prio = threading.local()  # v: the priority of this thread's Ghidra slot (ghidra.slot), for a server's Lease
 
 
 def settings(cfg):
-    """(the config with defaults, folder): slots 0 means off. The folder: the config's "dir", else DP_BROKER_DIR, else
-    the machine's."""
-    b = {**DEFAULTS, **(cfg.get("ghidra_broker") or {})}
-    base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
-    return b, pathlib.Path(b.get("dir") or os.environ.get(DIR_ENV)
-                           or pathlib.Path(base) / "DecompPipeline" / "ghidra_broker")
+    """(the config with defaults and "worker_mb", what one worker started under cfg is reserved at; the folder): slots 0
+    means off. The folder: the config's "dir", else DP_BROKER_DIR, else the machine's."""
+    raw = cfg.get("ghidra_broker") or {}
+    old = sorted(k for k in raw if k in STALE)
+    if old and not _stale:
+        _stale.append(old)
+        print("ghidra_broker: config keys %s no longer mean anything (core/admit: one memory limiter) and are ignored" % ", ".join(old),
+              file=sys.stderr, flush=True)
+    b = {**DEFAULTS, **{k: v for k, v in raw.items() if k not in STALE}, "worker_mb": admit.worker_mb(cfg)}
+    return b, pathlib.Path(b.get("dir") or os.environ.get(DIR_ENV) or admit.machine_dir() / "ghidra_broker")
 
 
 def ram_pct():
@@ -93,55 +87,17 @@ def ram_pct():
             if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
                 return None
             return 100.0 * (m.total - m.avail) / m.total
-        total = os.sysconf("SC_PHYS_PAGES")
-        return 100.0 * (total - os.sysconf("SC_AVPHYS_PAGES")) / total
+        with open("/proc/meminfo", encoding="ascii") as f:  # Linux: MemTotal and MemAvailable (the page cache it can drop is not in use;
+            m = {ln.split(":")[0]: int(ln.split()[1]) for ln in f if ln.startswith(("MemTotal:", "MemAvailable:"))}  # SC_AVPHYS_PAGES is MemFree)
+        return 100.0 * (m["MemTotal"] - m["MemAvailable"]) / m["MemTotal"]
     except (OSError, ValueError, AttributeError):
         return None
 
 
-def allowed(b, ram):
-    """How many Ghidra JVMs may run now: none at stop_at or more, one more than slots under third_below, and up to
-    burst (when set) under burst_below."""
-    if ram is not None and ram >= b["stop_at"]:
-        return 0
-    n = int(b["slots"]) + (1 if ram is not None and ram < b["third_below"] else 0)
-    if ram is not None and ram < b["burst_below"]:
-        n = max(n, int(b["burst"]))
-    return n
-
-
-def total_mb():
-    """Physical memory, MB (None when unknown)."""
-    try:
-        import psutil
-        return psutil.virtual_memory().total / 2**20
-    except Exception:  # noqa: BLE001  (no psutil)
-        return None
-
-
-def by_ram(b, ram, total, jvm_mb, pending, peak_mb, cores=None):
-    """How many Ghidra JVMs may run now under config "by_ram" (the module docstring): ram, percent in use now; total,
-    the machine's MB; jvm_mb, each running Ghidra JVM's MB now; pending, the tokens held whose JVM has not started;
-    peak_mb, one JVM's measured peak. A ticket is granted while the JVMs in use are fewer than this."""
-    if ram is None or not total:
-        return allowed(b, ram)
-    if ram >= b["stop_at"]:
-        return 0
-    one = 100.0 * peak_mb / total
-    committed = ram + sum(100.0 * max(0.0, peak_mb - m) / total for m in jvm_mb) + pending * one
-    slots = int(b["slots"])
-    ceiling = ghidra_peak.ceiling(b, ram, cores, total)
-    n = len(jvm_mb) + pending
-    while n < ceiling and committed + one < (b["fill_below"] if n >= slots else b["stop_line"]):
-        n += 1
-        committed += one
-    return n
-
-
 def jvm_mem(pids, procs=()):
     """{pid: MB} of each process in pids with every process under it in procs (processes(); Ghidra's decompiler runs
-    as the JVM's child decompile.exe): of each, its working set or its private bytes, the larger (gone ones left
-    out)."""
+    as the JVM's child decompile.exe): of each, its working set, what it takes from the RAM available (gone ones
+    left out; private bytes count heap a JVM has reserved and never touched)."""
     out = {}
     try:
         import psutil
@@ -149,8 +105,7 @@ def jvm_mem(pids, procs=()):
         return out
 
     def mb(pid):
-        m = psutil.Process(pid).memory_info()
-        return max(m.rss, getattr(m, "private", 0)) / 2**20
+        return psutil.Process(pid).memory_info().rss / 2**20
     kids = {}
     for pid, ppid, *_ in procs:
         kids.setdefault(ppid, []).append(pid)
@@ -231,19 +186,12 @@ def ram_log(d, ram, mem, now=None, top=True, note=""):
 
 
 def cap(b, d, holds, found, procs=()):
-    """How many Ghidra JVMs may run now: by_ram() when config "by_ram" is set, else allowed(). found: jvms(procs);
-    procs: processes(). Writes the RAM log (log_soon)."""
-    ram = ram_pct()
-    mem = jvm_mem(found, procs)
-    if not b.get("by_ram"):
-        log_soon(d, ram, mem, float(b["fill_below"]))
-        return allowed(b, ram)
-    pk, total = peak(b, d, mem), total_mb()
-    n = by_ram(b, ram, total, [mem.get(p, 0.0) for p in found], in_use(holds, found) - len(found), pk)
-    note = ghidra_peak.throttle_note(b, n, ghidra_peak.ceiling(b, ram, None, total), pk, total, ram) if ram and ram < b["stop_at"] else ""
-    ghidra_peak.say(note)
-    log_soon(d, ram, mem, float(b["fill_below"]), note)
-    return n
+    """One more than the Ghidra workers in use when memory admits one more now (core/admit.worker: the one limiter), else
+    the number in use. found: jvms(procs); procs: processes(). Writes the RAM log (log_soon)."""
+    mem, used = jvm_mem(found, procs), in_use(holds, found)
+    ok = admit.worker(b, d, mem, used, sum(1 for _ in d.glob("t_*.json")))
+    log_soon(d, ram_pct(), mem, 85.0)
+    return used + 1 if ok else used
 
 
 def _parents():
@@ -273,12 +221,23 @@ def processes():
     return out
 
 
-def _is_ghidra(pid):
+_GHIDRA, GHIDRA_TTL_S = {}, 300.0  # pid -> (is a Ghidra JVM, when read): a JVM's command line is read once, not per scan
+
+
+def _is_ghidra(pid):  # not launch.sh's three short LaunchSupport javas per start (no -Xmx: each was reserved at 2 GB)
+    now = time.monotonic()
+    got = _GHIDRA.get(pid)
+    if got and now - got[1] < GHIDRA_TTL_S:
+        return got[0]
     try:
         import psutil
-        return any("ghidra" in a.lower() for a in psutil.Process(pid).cmdline())
+        yes = "LaunchSupport" not in (a := psutil.Process(pid).cmdline()) and any("ghidra" in x.lower() for x in a)
     except Exception:  # noqa: BLE001  (gone, or access denied: not one we can count)
         return False
+    if len(_GHIDRA) > 4096:
+        _GHIDRA.clear()
+    _GHIDRA[pid] = (yes, now)
+    return yes
 
 
 def jvms(procs, is_ghidra=None):
@@ -327,13 +286,23 @@ def _since(name):
         return 0.0
 
 
+_STARTED = {}  # pid -> (start, when read): a live process's start is read once a minute, not on every reap
+
+
 def _started(pid):
     """When process pid started (epoch seconds; 0 when unknown)."""
+    got, now = _STARTED.get(pid), time.monotonic()
+    if got and now - got[1] < 60:
+        return got[0]
     try:
         import psutil
-        return psutil.Process(pid).create_time()
+        t = psutil.Process(pid).create_time()
     except Exception:  # noqa: BLE001  (no psutil, gone, or access denied)
         return 0.0
+    if len(_STARTED) > 4096:
+        _STARTED.clear()
+    _STARTED[pid] = (t, now)
+    return t
 
 
 def _boot():
@@ -348,79 +317,53 @@ def _boot():
 def _reap(d):
     """Remove the files of processes that are gone, or whose pid a newer process now has, and every file from before
     the machine started (Windows gives a dead process's pid to another after a restart, and a process's start time
-    cannot always be read)."""
-    boot = _boot()
+    cannot always be read). Returns how many were removed."""
+    boot, n, life = _boot(), 0, {}  # life: each pid's (alive, start) read once per call, not per file
     for p in d.glob("[thy]_*.json"):
         name = p.stem[2:]
         pid = _pid(name)
-        if _since(name) < boot - 1 or not filelock.pid_alive(pid) or _started(pid) > _since(name) + 1:
+        if pid not in life:
+            life[pid] = (filelock.pid_alive(pid), None)
+        if life[pid][0] and life[pid][1] is None:
+            life[pid] = (True, _started(pid))
+        if _since(name) < boot - 1 or not life[pid][0] or life[pid][1] > _since(name) + 1:
             p.unlink(missing_ok=True)
+            n += 1
+    return n
 
 
-def queue_key(name, now, age_s):
-    """A ticket's place: its priority, less one per age_s seconds waited (never below 0), then its age."""
-    age = max(0.0, now - _since(name))
-    return (max(0, int(name[0]) - int(age // age_s) if age_s > 0 else int(name[0])), name.split("_")[1])
+def queue_key(name, now, age_s, held=None, oldest=None):
+    """A ticket's place: its priority, less one per age_s seconds its priority's oldest ticket has waited (oldest: {prio:
+    since}; never below 0), then the tokens its process holds (held: {pid: n}; fewer first, core/lease_share), then its
+    age. A priority ages as one, so within it a game short of tokens is never passed by another's older tickets."""
+    age = max(0.0, now - (oldest or {}).get(name[0], _since(name)))
+    return (max(0, int(name[0]) - int(age // age_s) if age_s > 0 else int(name[0])), (held or {}).get(_pid(name), 0),
+            name.split("_")[1])
 
 
 def state(d, now=None, age_s=0):
     """(holds, tickets): their names without the t_/h_ prefix, tickets in queue order."""
     now = time.time() if now is None else now
-    return (sorted(p.stem[2:] for p in d.glob("h_*.json")),
-            sorted((p.stem[2:] for p in d.glob("t_*.json")), key=lambda n: queue_key(n, now, age_s)))
+    holds = sorted(p.stem[2:] for p in d.glob("h_*.json"))
+    held, tickets, oldest = lease_share.held_by_pid(holds), [p.stem[2:] for p in d.glob("t_*.json")], {}
+    for n in tickets:
+        oldest[n[0]] = min(oldest.get(n[0], now), _since(n))
+    return holds, sorted(tickets, key=lambda n: queue_key(n, now, age_s, held, oldest))
 
 
 def _wait(b, d, name, prio, stop_flag, poll):
     """Queue ticket `name` and wait until it is granted (its ticket becomes a hold). Returns the seconds waited; on a
-    stop the ticket is removed and RuntimeError raised. A process the HOLD stops (held) files no ticket and waits
-    outside the queue, saying so once on stderr: at the queue's head it could never be granted, and every ticket
-    behind it would wait with it. When the HOLD goes or names its pass, it files the ticket under its first name, so
-    it keeps its place."""
-    ticket, hold, lock = d / f"t_{name}.json", d / f"h_{name}.json", d / "broker"
-    body = json.dumps({"label": prio[1], "prio": prio[0], "since": time.time()})
-    t0 = time.monotonic()
-    head = queued = noted = False
-    try:
-        while True:
-            procs = processes() if head else ()  # the scan (tens of ms) only at the queue's head, unlocked
-            found = jvms(procs) if head else None
-            with filelock.locked(lock):
-                _reap(d)
-                on_hold = held(d)
-                if on_hold and queued:  # held: wait outside the queue (the ticket keeps its name, so its place)
-                    ticket.unlink(missing_ok=True)
-                    queued = head = False
-                elif not on_hold and not queued:
-                    ticket.write_text(body, encoding="utf-8")
-                    queued = True
-                holds, tickets = state(d, age_s=float(b["age_s"]))
-                head = queued and bool(tickets) and tickets[0] == name
-                if head and found is not None:
-                    n = cap(b, d, holds, found, procs)
-                    if n > 0 and in_use(holds, found) < n:
-                        ticket.replace(hold)
-                        return time.monotonic() - t0
-                if int(name[0]) < YIELDS and queued:  # a live waiter: idle holders give way
-                    for h in holds:
-                        if int(h[0]) >= YIELDS:
-                            (d / f"y_{h}.json").touch()
-            if on_hold and not noted:
-                print(f"ghidra_broker: a HOLD in {d} stops this process ({PASS_ENV} not its pass); waiting outside the "
-                      "queue", file=sys.stderr, flush=True)
-                noted = True
-            if stop_flag is not None and stop_flag.is_set():
-                raise RuntimeError("stopped while waiting for a machine-wide Ghidra token")
-            if not head or found is not None:
-                time.sleep(poll)
-    except BaseException:
-        _drop(d, name)
-        raise
+    stop the ticket is removed and RuntimeError raised. One loop per process does the waiting, woken on change
+    (core/broker_wait). A process the HOLD stops (held) files no ticket and waits outside the queue, saying so once
+    on stderr; when the HOLD goes or names its pass, the ticket is filed under its first name, so it keeps its place."""
+    return broker_wait.wait(b, d, name, prio, stop_flag, poll)
 
 
 def _drop(d, name):
     with filelock.locked(d / "broker"):
         for p in (d / f"t_{name}.json", d / f"h_{name}.json", d / f"y_{name}.json"):
             p.unlink(missing_ok=True)
+        broker_wait.bump(d)
 
 
 def _name(prio):
@@ -458,22 +401,13 @@ class Lease:
     """A token held by a long-lived Ghidra (a slot server, core/ghidra_server) across its requests, instead of one
     token per request: a served prepare then neither queues nor starts a JVM. Taken by lease(), given back by
     release() (from any thread) when the server closes. contested(): the server should close between requests and
-    give the token back, so a lease never keeps the queue waiting for long:
-      - a ticket has waited lease_s seconds or more (fairness: other sessions, or this one's master, get their turn);
-      - a ticket waits and the server has had no request for idle_s seconds (an idle JVM holds no token anyone needs);
-      - the lease is "idle" priority and any other priority waits (as an idle token's holder gives way, _wait)."""
+    give the token back (core/lease_share: idle, or its process over its share while another waits)."""
 
     def __init__(self, b, d, name):
         self.b, self.d, self.name, self.waited = b, d, name, 0.0
 
-    def contested(self, idle_for, lease_s, idle_s, now=None):
-        now = time.time() if now is None else now
-        waiting = [p.stem[2:] for p in self.d.glob("t_*.json") if p.stem[2:] != self.name]
-        if not waiting:
-            return False
-        if int(self.name[0]) >= YIELDS and any(int(n[0]) < YIELDS for n in waiting):
-            return True
-        return idle_for >= idle_s or max(now - _since(n) for n in waiting) >= lease_s
+    def contested(self, idle_for, lease_s, idle_s, now=None, turn_s=None):
+        return lease_share.contested(self.d, self.name, idle_for, lease_s, idle_s, YIELDS, now, turn_s)
 
     def release(self):
         if self.name:

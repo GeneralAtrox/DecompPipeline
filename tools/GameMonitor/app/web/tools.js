@@ -8,14 +8,13 @@ const dur = s => s < 90 ? s + " s" : s < 5400 ? Math.round(s / 60) + " min" : (s
 const copyBtn = (id, text, name, lab) => `<button class="b sm"${at("pcopy", {id, x: text, n: name})}>${S.copied === id ? "&#10004; Copied" : lab || "Copy prompt"}</button>`;
 
 function toolRow(t) {
-  const one = (v, n) => `<span class="badge ${SYM[v][0]}" title="${n}: ${SYM[v][2]}">${SYM[v][1]} ${n}</span>`;
+  const one = (v, n) => `<span class="badge ${SYM[v][0]}" title="${n}: ${SYM[v][2]}">${SYM[v][1]}</span>`;
   const g = t.last && game(t.last.gid);
-  return `<div class="card"><div><b>${esc(t.name)}</b> ${esc(t.what)}.</div>
-   <div class="row" style="margin:4px 0">${one(t.multicore, "Multicore")}${one(t.multithreaded, "Multithreaded")}${one(t.optimised, "Optimised")}</div>
-   <div class="mu">${t.last ? `Last run through this app: took ${esc(dur(t.last.secs))} on ${esc(t.last.machine)}${g ? " (" + esc(g.name) + ")" : ""}.` : "Last run through this app: " + NOREC + "."}</div>
-   ${t.found ? "" : `<div class="warn">The app cannot find this tool where it expects it.</div>`}
+  return `<tr><td><b>${esc(t.name)}</b>${t.found ? "" : ` <span class="badge bad" title="The app cannot find this tool where it expects it.">not found</span>`}
    ${det(`<div>File: <code>${esc(t.file)}</code></div><div>Called by step${t.steps.length > 1 ? "s" : ""} ${t.steps.map(i => i + 1 + " (" + esc(STEPS[i].n) + ")").join(", ")}.</div>
-     <div>Multicore and Multithreaded: nothing in the kit records them, so they read ${NOREC}. Optimised turns to yes when a closed fix queue item for this tool, marked a Tools item and saying "optimisation", exists.</div>`)}</div>`;
+     <div>Multicore and Multithreaded: nothing in the kit records them, so they read ${NOREC}. Optimised turns to yes when a closed fix queue item for this tool, marked a Tools item and saying "optimisation", exists.</div>`)}</td>
+   <td>${esc(t.what)}</td><td class="c">${one(t.multicore, "Multicore")}</td><td class="c">${one(t.multithreaded, "Multithreaded")}</td><td class="c">${one(t.optimised, "Optimised")}</td>
+   <td class="mu">${t.last ? `${esc(dur(t.last.secs))} on ${esc(t.last.machine)}${g ? " (" + esc(g.name) + ")" : ""}` : NOREC}</td></tr>`;
 }
 
 function toolsPage() {
@@ -27,7 +26,7 @@ function toolsPage() {
    Multicore: uses several cores. Multithreaded: runs several things at once. Optimised: an optimisation pass was done and closed.</div>
   <div class="card"><div class="row"><button class="b pri" disabled>Benchmark the tools</button>${copyBtn("bench", b.prompt, "benchmark of the tools")}</div>
    <div class="warn">${esc(b.why)}</div></div>
-  ${d.tools.map(toolRow).join("")}`;
+  <div class="card tw"><table><tr><th>Tool</th><th>What it does</th><th>Multicore</th><th>Multithreaded</th><th>Optimised</th><th>Last run</th></tr>${d.tools.map(toolRow).join("")}</table></div>`;
 }
 
 // the order the sections show in: one console at a time, then what holds back every console, then the app itself; a new console follows its own kind

@@ -24,7 +24,7 @@ import sys
 import threading
 
 LOCAL = "config.local.json"
-MACHINE_KEYS = ("ghidra_home", "java_home", "vcvars", "sevenzip", "vcpkg", "flycast", "mwcc_root", "objdiff_cli",
+MACHINE_KEYS = ("ghidra_home", "java_home", "vcvars", "cc", "sevenzip", "vcpkg", "flycast", "mwcc_root", "objdiff_cli",
                 "dtk", "vcvars_args")
 # The vcvars arguments "vcvars_args" may hold: a Windows SDK version, the toolset (-vcvars_ver=14.44 or 14.44.35207),
 # the Spectre libraries. Nothing else, so the string cannot carry anything for cmd but these.

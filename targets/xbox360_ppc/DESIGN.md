@@ -23,7 +23,7 @@ A retail game is an XDVDFS disc image holding `default.xex`, an XEX2 container a
 | disc | `xiso.py` | Finds the game partition by probing 0, 0x18300000, 0xFD90000 (XGD2: Too Human) and 0x2080000 for the volume descriptor at sector 32. Walks the binary-tree directories and copies `default.xex` out. |
 | headers | `xex.py` | Reads the XEX2 header, the optional-header table (file format, entry point, image base, import libraries, TLS, execution ID, original PE name) and the security info (image size, load address, page descriptors, encrypted file key). |
 | decrypt | `aes.py` | Decrypts the file key with the console's retail key (then the devkit key, all zero). The retail key is **not in the repository**: it comes from the git-ignored `config.local.json` (`"xex_retail_key"`) or the environment variable `DP_XEX_RETAIL_KEY`, so a public push never carries it. Decrypts the payload with AES-128-CBC (IV 0) under the file key. Uses Windows bcrypt when present, else pure Python; both are tested against FIPS-197. |
-| expand | `xex.py` | **Basic** compression is runs of (data, zero-fill) blocks. **Normal** (LZX) and **delta** patches are refused with a clear error (open question 6). |
+| expand | `xex.py` | **Basic** compression is runs of (data, zero-fill) blocks. **Normal** (LZX) is expanded by `lzx.py` (every block's SHA-1 checked); **delta** patches are refused with a clear error. |
 | check | `xex.py` | The result must start with `MZ`, otherwise the key is wrong. It must also be a big-endian PowerPC PE (machine 0x1F2). |
 | facts | `xex.py` | Reads the PE sections (clipped to the image; `.reloc` lies past it and is not loaded), the `.pdata` function table (begin; length in words in bits 8..29 of the packed word) and the import records. |
 | resolve | `xex.py` | Plays the loader: each **function** import's slot gets its thunk's address, and each **variable** import's slot gets a 0x100-byte block in the kernel region (0x7FFF8000 + 0x100·k). |
@@ -398,9 +398,9 @@ of the vectors tried are where this limit matters; the whole-game run counts the
 5. **r13, PCR and TLS.** r13 points at the processor control region. TLS lives through a pointer in it, and
    `.tls` / `tls_info` give the template. Phase 1 gives r13 a fixed value and a zeroed 64 KB region. The proof's r13
    picks will show which PCR offsets the game reads, and whether the TLS block needs a seeded pointer.
-6. **LZX titles.** Too Human uses basic compression. Other titles use LZX ("normal" compression), which is refused
-   for now. Adding it means a DecompPipeline-own LZX decoder, written from the published format and tested, not
-   copied.
+6. **LZX titles.** Done: `lzx.py` is DecompPipeline's own decoder (written from the published LZX format; Renegade Ops
+   expands in about 1.5 s and passes every block's SHA-1). The E8 call translation and uncompressed blocks are
+   implemented from the format but not yet seen in a real title.
 7. **CA in 64-bit mode.** Carry comes from the 64-bit result, which matches both Ghidra and the architecture in
    64-bit mode. A title running 32-bit code in 64-bit mode would see a different CA for `addc` on 32-bit values. Too
    Human's compiler output does not rely on it (it re-extends), but the first carry functions in the proof should

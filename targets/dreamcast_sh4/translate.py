@@ -4,7 +4,8 @@ core/translate_stage runs this file with target.json "translator" "command": the
 targets/dreamcast_sh4/translator/ (unless config.local.json "translators" names another folder); this file only maps
 what DP has for one function onto its API, as its tools/dp_judge.py does: the binary, the harness's meta.json as the
 judge reads it (core/ret_reg.judged: fr0_results.txt), target.json, and from the workspace's state the catalog's
-ranges (function_bodies.txt: every entry, so a jump to another entry is a call) and project.json's wait loops.
+ranges (function_bodies.txt: every entry, so a jump to another entry is a call), its branch sleds (branch_sleds.tsv)
+and project.json's wait loops.
 
 usage: python translate.py --repo DIR --tool DIR --binary FILE --addr HEX --meta FILE --target-json FILE --bodies FILE
            --out FILE
@@ -39,12 +40,14 @@ def main():
     a = ap.parse_args()
     sys.path[:0] = [a.repo, a.tool]
     from core import ret_reg
+    from sh4translate.jumptab import sleds_of
     from sh4translate.translate import (Image, Signature, TargetFacts, TranslateError, spin_ranges, sz_from_caller,
                                         translate_function, written_code)
     state = pathlib.Path(a.bodies).parent if a.bodies else None
     proj_f = state.parent / "project.json" if state else None
     project = json.loads(proj_f.read_text(encoding="utf-8")) if proj_f and proj_f.is_file() else {}
     addr = int(a.addr, 16)
+    sys.modules["sh4translate.translate"].fold_p0.ce = bool(project.get("ce_user_window"))  # wince_pe.py
     meta = json.loads(pathlib.Path(a.meta).read_text(encoding="utf-8"))
     meta = ret_reg.judged(meta, ret_reg.listed(state) if state else set(), a.addr)
     facts = TargetFacts.from_target_json(json.loads(pathlib.Path(a.target_json).read_text(encoding="utf-8")))
@@ -54,7 +57,8 @@ def main():
     try:
         src = translate_function(img, addr, Signature.from_meta(meta), facts, body or None, entries=entries,
                                  ranges=ranges.get(addr), spin=spin_ranges(project).get(addr),
-                                 written=written_code(project), sz_from_caller=addr in sz_from_caller(project))
+                                 written=written_code(project), sz_from_caller=addr in sz_from_caller(project),
+                                 sleds=sleds_of(state).get(addr))
     except TranslateError as e:
         print(f"sh4-translate: {e}", file=sys.stderr)
         return NO_TRANSLATION

@@ -42,6 +42,7 @@ def tx_setup(dp, opts):
     if str(dp) not in sys.path:
         sys.path.insert(0, str(dp))
     from core import paths, ret_reg
+    from sh4translate.jumptab import sleds_of
     from sh4translate.translate import Image, TargetFacts, spin_ranges, sz_from_caller, written_code
     cfg = paths.config()
     tj = json.loads((paths.TARGET / "target.json").read_text(encoding="utf-8"))
@@ -57,7 +58,7 @@ def tx_setup(dp, opts):
                 ranges.setdefault(e, []).append((lo, hi))
     _TX.update(opts=opts, facts=facts, img=Image(cfg["binary_path"].read_bytes(), facts.image_base, facts.little),
                entries=entries, ranges=ranges, spins=spin_ranges(cfg), written=written_code(cfg),
-               sz1=sz_from_caller(cfg), fr0_listed=ret_reg.listed(paths.STATE))
+               sz1=sz_from_caller(cfg), fr0_listed=ret_reg.listed(paths.STATE), sleds=sleds_of(paths.STATE))
     return _TX
 
 
@@ -78,7 +79,8 @@ def tx_one(a):
         src = translate_function(t["img"], int(a, 16), Signature.from_meta(meta), t["facts"], body or None,
                                  entries=t["entries"], comments=not o["nocomments"], simplify=passes,
                                  ranges=t["ranges"].get(int(a, 16)), spin=t["spins"].get(int(a, 16)),
-                                 sp_input=o["sp_input"], written=t["written"], sz_from_caller=int(a, 16) in t["sz1"])
+                                 sp_input=o["sp_input"], written=t["written"], sz_from_caller=int(a, 16) in t["sz1"],
+                                 sleds=t["sleds"].get(int(a, 16)))
     except TranslateError as e:
         return time.time() - t0, None, ("NOTRANSLATE", str(e))
     if o["compact"]:
@@ -109,7 +111,7 @@ def tx_procs(addrs, jobs, dp, opts, wd, stall=TX_STALL_S):
                     got[a] = (0.0, ("ERROR", f"translate worker: {e!r}"[:300]))
                     continue
                 if src is not None:
-                    (wd / f"{a}.c").write_text(src, encoding="utf-8")
+                    (wd / f"{a}.c").write_text(src, encoding="utf-8", newline="\r\n")  # as dp_judge: the same bytes on every OS
                 got[a] = (tt, why)
     finally:
         if pending:

@@ -36,6 +36,7 @@ public class TcSig {
     final DecompInterface di;
     final TcFacts facts;
     final Map<String, TcBase.Proto> memo = new HashMap<>();
+    final Set<String> deriving = new HashSet<>();  // of()'s keys being derived now (a call cycle: see of)
     TcSum sum; // callee summaries, when facts.paramSummaries
 
     TcSig(TcBase s, DecompInterface di) {
@@ -60,18 +61,27 @@ public class TcSig {
 
     // With callee summaries: the registers compared at a call to g (TcPrepare.calleeRegs) and passed on by its callers
     // (derive): those g reads (argument registers and runtime state). A mode-switching g's float part comes from its
-    // prototype as before (its float masks are unsafe).
+    // prototype (its float masks are unsafe) and from what it reads before it switches (preMode).
     int callMask(Function g) {
         TcSum.S x = summary(g);
         int m = x.reads & (facts.args() | TcFlow.STATE | TcFlow.ISTATE);
-        if (x.modes) m = (m & ~0xffff) | (argMask(of(g, PASS_DEPTH - 1)) & 0xffff);
+        if (x.modes) m = (m & ~0xffff) | (argMask(of(g, PASS_DEPTH - 1)) & 0xffff) | preMode(g);
         return m;
+    }
+
+    // The float arguments g reads before any mode switch or call (TcPreMode): safe where its float masks are not.
+    final Map<ghidra.program.model.address.Address, Integer> pre = new HashMap<>();
+
+    int preMode(Function g) {
+        if (TcFpscr.Sz.wide()) return 0;  // entered at SZ=1: a transfer is a pair's
+        return pre.computeIfAbsent(g.getEntryPoint(),
+            a -> TcPreMode.floats(new TcFlow(s.getCurrentProgram(), s.getMonitor()), g) & facts.args() & 0xff0);
     }
 
     TcSum.S summary(Function g) {
         if (sum == null) {
             sum = new TcSum(s.getCurrentProgram(), s.getMonitor());
-            sum.protoMask = h -> argMask(of(h, PASS_DEPTH - 1));
+            sum.protoMask = h -> argMask(of(h, PASS_DEPTH - 1)) | preMode(h);
         }
         return sum.of(g);
     }
@@ -103,7 +113,16 @@ public class TcSig {
             || (depth == 0 && !base.pairs && !floats && plainRet && !usesState(f)))) {
             p = base;
         } else {
-            p = derive(f, base, depth);
+            // With callee summaries a callee is derived at the same depth (callMask: of(g, PASS_DEPTH - 1)), so a cycle
+            // of mode-switching callees came back here for ever (Shenmue 8c16dd82, 2026-12-04: StackOverflowError,
+            // derive > entryFlow > callArgs > over > callMask > of > derive). Inside the cycle the callee's Ghidra
+            // prototype stands (not memoized); a function whose callees form no such cycle derives exactly as before.
+            if (!deriving.add(key)) return base;
+            try {
+                p = derive(f, base, depth);
+            } finally {
+                deriving.remove(key);
+            }
         }
         memo.put(key, p);
         return p;
@@ -116,6 +135,7 @@ public class TcSig {
         fl.restoreIsWrite = facts.paramSummaries;
         if (facts.paramSummaries) fl.calleeDefs = this::ownDefs;
         int[] flow = fl.entryFlow(f, args);
+        checkFallArgs(f, fl, args, flow);
         boolean modes = flow[2] != 0 || TcFpscr.Sz.wide();  // a mode switch, or SZ=1 at entry (TcFpscr.Sz)
         int read = flow[0] | flow[1] | flow[3];
         if (modes) read &= ~0xffff; // float masks are unsafe across mode switches
@@ -157,6 +177,22 @@ public class TcSig {
         p.giIn = giIn;
         p.giState = giState;
         return p;
+    }
+
+    // Built-in check of TcFlow's run-on rule (TcFlow.fallArgs): an argument register of a function f runs on into that f
+    // never writes at all reaches it holding f's entry value, and the oracle compares it there, so it must be one of
+    // f's inputs. Without the rule Crazy Taxi 8c06a1fa was void(void) and its C could not pass the fr4 8c06a1fc takes.
+    // Mode-switching f: its float masks are unsafe (derive drops them), so only the integer part is checked.
+    void checkFallArgs(Function f, TcFlow fl, ToIntFunction<Function> args, int[] flow) {
+        int have = flow[0] | flow[1] | flow[3], kept = flow[2] != 0 ? ~0xffff : TcFlow.ALL;
+        for (ghidra.program.model.address.Address a : fl.fallTargets) {
+            Function h = s.getCurrentProgram().getFunctionManager().getFunctionAt(a);
+            int lost = args.applyAsInt(h) & facts.args() & kept & ~fl.wroteAny & ~have;
+            if (lost != 0) {
+                throw new IllegalStateException(f.getEntryPoint() + " runs on into " + a + ", which takes " + names(lost)
+                    + " that " + f.getEntryPoint() + " never writes, but they are not among its inputs (TcFlow.fallArgs)");
+            }
+        }
     }
 
     static boolean noDecompile(TcBase.Proto base) {

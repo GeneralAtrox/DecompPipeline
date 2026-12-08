@@ -117,6 +117,8 @@ def main():
             e, lo, hi = (int(x, 16) for x in ln.split())
             ranges.setdefault(e, []).append((lo, hi))
     spins = spin_ranges(cfg)
+    from sh4translate.jumptab import sleds_of
+    sleds = sleds_of(paths.STATE)
     from core import ret_reg  # noqa: E402
     fr0_listed = ret_reg.listed(paths.STATE)
     wd = out / "work" / name
@@ -126,6 +128,7 @@ def main():
         body = [(int(lo, 16), int(hi, 16)) for lo, hi in meta.get("blocks", [])]
         ft = FunctionTranslator(img, int(a, 16), Signature.from_meta(meta), facts, body or None, entries, False,
                                 ranges.get(int(a, 16)), spins.get(int(a, 16)))
+        ft.sleds = dict(sleds.get(int(a, 16), ()))
         ft.simplify = passes    # the judged C's passes (the counters and mutants go in before them)
         for k, v in kw.items():
             setattr(ft, k, v)
@@ -180,7 +183,8 @@ def main():
         body = [(int(lo, 16), int(hi, 16)) for lo, hi in meta.get("blocks", [])]
         row = {"addr": a}
         src = translate_function(img, int(a, 16), Signature.from_meta(meta), facts, body or None, entries=entries,
-                                 simplify=passes, ranges=ranges.get(int(a, 16)), spin=spins.get(int(a, 16)))
+                                 simplify=passes, ranges=ranges.get(int(a, 16)), spin=spins.get(int(a, 16)),
+                                 sleds=sleds.get(int(a, 16)))
         r = judge(a, src, "judged")
         row["verdict"], row["vectors"] = r["verdict"], r["total"]
         if r["verdict"] != "PASS":

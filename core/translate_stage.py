@@ -25,7 +25,7 @@ import subprocess
 import sys
 import time
 
-from . import busylog, paths, tx_child, verdict_memo
+from . import busylog, cap_mode, paths, tx_child, verdict_memo
 
 NO_TRANSLATION = 3  # the translator's exit status for "this function cannot be translated"
 SOURCES = {"translated": "translated", "import": "import", "previous": "previous"}  # attempt model -> ledger source
@@ -174,7 +174,7 @@ def attempt(o, w, addr, judge):
     t0 = time.monotonic()
     att = judge(o, w, addr, 0, att, work_file, run_dir)
     att["judge_s"] = round(time.monotonic() - t0, 2)
-    if att["verdict"] != "PASS" and not att.get("tamper"):
+    if att["verdict"] not in ("PASS", cap_mode.PASS_AT_CAP) and not att.get("tamper"):
         key = _fail_key(addr, work_file, info["rev"])  # only on a FAIL (36 ms a function): a PASS keeps none
         r["translated_fail"] = {"rev": info["rev"], "key": key, "translator": r["translator"], "att": dict(att)}
     else:

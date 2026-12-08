@@ -42,7 +42,8 @@ def setup(ws):
     from sh4translate.translate import spin_ranges, sz_from_caller, written_code
     _w["spin"] = spin_ranges(proj)
     _w["written"], _w["sz1"] = written_code(proj), sz_from_caller(proj)     # as tools/dp_judge.py translates
-    _w["ranges"] = {}
+    from sh4translate.jumptab import sleds_of
+    _w["ranges"], _w["sleds"] = {}, sleds_of(fb.parent)
     for ln in fb.read_text().splitlines() if fb.exists() else ():
         if len(ln.split()) == 3:
             e, lo, hi = (int(x, 16) for x in ln.split())
@@ -61,7 +62,8 @@ def one(a, emit="", sp_input=False):
         src = translate_function(_w["img"], int(a, 16), Signature.from_meta(meta), _w["facts"], body or None,
                                  entries=_w["entries"], ranges=_w["ranges"].get(int(a, 16)),
                                  spin=_w["spin"].get(int(a, 16)), written=_w["written"],
-                                 sz_from_caller=int(a, 16) in _w["sz1"], sp_input=sp_input)
+                                 sz_from_caller=int(a, 16) in _w["sz1"], sp_input=sp_input,
+                                 sleds=_w["sleds"].get(int(a, 16)))
     except Mismatch as e:
         return {"addr": a, "verdict": "MISMATCH", "why": str(e)[:600], "s": round(time.time() - t0, 2)}
     except TranslateError as e:

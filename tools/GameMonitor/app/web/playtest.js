@@ -1,6 +1,6 @@
 "use strict";
-// Game Monitor, slice 4: step 6 (Playtest loop). The user's checklist from the game's own pass list, his Right / Wrong / Not judged yet marks (saved per game by
-// the helper), Report a problem, and the go-live checks and Go live buttons (the run button itself is drawn by run.js).
+// Game Monitor, slice 4: step 6 (Playtest loop). One guided card: play the live build, or check a fix's new build, or put it live. The user's checklist
+// from the game's own pass list, his Right / Wrong / Not judged yet marks (saved per game by the helper) and Report a problem are under More options.
 // Nearest existing: mockup/play.js playStep (the same parts with example lines and ticks); this one reads the game's real pass list.
 
 const PT_JOBS = {
@@ -9,12 +9,38 @@ const PT_JOBS = {
   "golive-remote": g => "Make Go live able to start from the Game Monitor for " + g.name + ": record where laptop2's DecompPipeline copy and the game's clones live, then let the Game Monitor run live_push.py there (docs/launcher_backup/live/live_push.py)",
   "golive-line": g => "Add " + g.name + " to the live line (live_push.py's GAMES list and the launcher's live folder), so a new build can go live from the Game Monitor"};
 
-function playTop(g, r) {
+// Step 6, one action at a time: no new build waiting: play the live build; a new build: check it; the checks passed: go live; it is live: play it.
+function playGuide(g, r) {
+  const p = r.play || {}, c = r.checks || {}, m = c.marks || {}, ls = c.lines || [], k = x => ls.filter(l => (m[l.k] || {}).v === x).length;
+  const cand = !!(r.cand && r.cand.exe), last = r.last, push = !!last && last.label === "Go live", bad = !!last && lastFailed(last, 5), done = !!last && last.state === "finished" && !bad;
+  const res = last ? lastResult(g, last, 5) : "";
+  addMore(playChecklist(g, r) + (p.ok && !(p.run && p.run.running) ? stateBtns(g) : "") + (r.ok ? candLine(r) + recList(g, r, 5) : fetchBtn(g, r, 5)));
+  if (bad) { S.see = []; return res; }  // lastResult's own two buttons: Try again and Get an agent to fix it
+  addMore(res);
+  if (push && done) {
+    S.see = ["the new build starts from the launcher"];
+    return `<div>The new build is now on the live line. Start the game to play it and mark what you see.</div>${gameBox(g, r, 5)}`;
+  }
+  if (cand && done) {
+    S.see = ["the new build on the live line, for everyone who starts the game"];
+    addMore(r.ok ? startBox(g, r, 5, false, "Run the go-live checks again") : "");
+    return `<div>The new build matches the live build and the launcher check passed. Put it on the live line so everyone gets it.</div>${goLiveBox(g, r)}`;
+  }
+  if (cand) {
+    S.see = r.ok ? ["no frame that differs from the live build, and the launcher check passing"] : [];
+    return `<div>A fix is ready on a new build. Check that it matches the live build before it goes live.</div>${r.ok ? startBox(g, r, 5) : offBox(g, r, 5)}`;
+  }
+  S.see = p.ok ? ["the front end, then the gameplay, as your checklist lists them"] : [];
+  return `<div>Play the live build the way a player would, then mark what is right or wrong. When an agent reports a fix, its new build waits here for its checks.</div>${gameBox(g, r, 5)}
+    ${c.file ? `<div class="mu" style="margin-top:6px">Your checklist: ${k("right")} right, ${k("wrong")} wrong, ${ls.length - k("right") - k("wrong")} not judged yet. <button class="lk"${at("opmore")}>Mark the checklist</button></div>` : ""}`;
+}
+
+// The checklist and Report a problem (under More options).
+function playChecklist(g, r) {
   const c = r.checks || {lines: []}, m = c.marks || {}, ls = c.lines, n = k => ls.filter(l => (m[l.k] || {}).v === k).length;
-  const head = `<h3>Play the game</h3>${gameBox(g, r, 5)}<h3>Your checklist for the live build</h3><div class="row" style="margin-bottom:6px"><button class="b"${at("preport", {g: g.id, x: ""})}>Report a problem</button>
+  const head = `<h3>Your checklist for the live build</h3><div class="row" style="margin-bottom:6px"><button class="b"${at("preport", {g: g.id, x: ""})}>Report a problem</button>
     <span class="mu">anything wrong that is not on the list${(r.play || {}).run ? "; the game's log goes with it" : ""}</span></div>`;
-  if (!c.file) return head + `<div class="note">No checklist is recorded for this game yet.</div>
-    <div class="row"><button class="b sm"${at("ptprompt", {g: g.id, j: "list"})}>Copy prompt</button><span class="mu">for the agent job that would make one</span></div>`;
+  if (!c.file) return head + `<div class="note">No checklist is recorded for this game yet.</div>${promptRow(g, "new", PT_JOBS.list(g), 5)}`;
   const rows = ls.map(l => {
     const v = (m[l.k] || {}).v || "", b = (x, t) => `<button class="pill${v === x ? " on" : ""}"${at("pmark", {g: g.id, k: l.k, v: x, t: l.t})}>${t}</button>`;
     return `<div class="kv" style="align-items:center"><span>${esc(l.t)}<div class="mu">The agents recorded: ${esc(l.rec)}</div></span>
@@ -25,16 +51,21 @@ function playTop(g, r) {
     ${det(`<div>From <code>${esc(c.file)}</code> (${esc(c.when)}). The agents' results are theirs; your marks are separate.</div>` + ls.map(l => `<div><b>${esc(l.t)}</b>: ${esc(l.ev)}</div>`).join(""))}`;
 }
 
-// Go live: live_push.py on laptop2 (gm_remote), only after his confirm naming the game and the build; off with one plain reason otherwise.
+// Start the game at a save state linked from one of his open reports (under More options; nothing when none is linked).
+function stateBtns(g) {
+  return S.queue.filter(q => q.gid === g.id && q.state && openQ(q)).slice(0, 3).map(q => `<div class="row" style="margin-top:6px"><button class="b"${at("gstart", {g: g.id, i: 5, q: q.id})}>Start the game at the linked save state</button>
+      <span class="mu">from your report: ${esc(q.text.slice(0, 70))}</span></div>`).join("");
+}
+
+// Go live: live_push.py on laptop2 (gm_remote), only after his confirm naming the game and the build; off with one plain reason and the agent button otherwise.
 function goLiveBox(g, r) {
   const l = r.live;
   if (!l) return "";
-  const ask = S.conf === "live:" + g.id;
-  const top = !l.ok ? `<div class="row"><button class="b pos" disabled>Go live</button></div><div class="warn">${esc(l.why)}</div>${PT_JOBS[l.job] ? promptRow(g, "new", PT_JOBS[l.job](g), 5) : ""}`
-    : ask ? `<div class="note">Put <b>${esc(l.build)}</b> of <b>${esc(l.name)}</b> on the live line? Everyone who starts the game from the launcher gets it.
-        <div class="row" style="margin-top:6px"><button class="b pos sm"${at("golive", {g: g.id, n: l.name, b: l.build})}>Yes, put ${esc(l.build)} live</button><button class="b sm"${at("rconf", {k: ""})}>Not now</button></div></div>`
-    : `<div class="row"><button class="b pos"${at("rconf", {k: "live:" + g.id})}>Go live</button><span class="mu">It runs on laptop2; you confirm first.</span></div>`;
-  return `<h3>Go live</h3>${top}${det((l.det ? `<div>${esc(l.det)}</div>` : "") + `<div>A confirmed click runs (on laptop2):</div><pre class="log">${esc(l.shown)}</pre>`)}`;
+  const d = det((l.det ? `<div>${esc(l.det)}</div>` : "") + `<div>A confirmed click runs (on laptop2):</div><pre class="log">${esc(l.shown)}</pre>`);
+  if (!l.ok) return `<div class="warn">${esc(l.why)}</div>${PT_JOBS[l.job] ? promptRow(g, "new", PT_JOBS[l.job](g), 5) : promptRow(g, "problem", "Go live cannot start for " + g.name + ": " + l.why, 5)}${d}`;
+  if (S.conf === "live:" + g.id) return `<div class="note">Put <b>${esc(l.build)}</b> of <b>${esc(l.name)}</b> on the live line? Everyone who starts the game from the launcher gets it.
+        <div class="row" style="margin-top:6px"><button class="b pos sm"${at("golive", {g: g.id, n: l.name, b: l.build})}>Yes, put ${esc(l.build)} live</button><button class="b sm"${at("rconf", {k: ""})}>Not now</button></div></div>${d}`;
+  return `<div class="row"><button class="b pos big"${at("rconf", {k: "live:" + g.id})}>Go live</button><span class="mu">You confirm first.</span></div>${d}`;
 }
 
 // The new build waiting for the go-live checks: from the fix an agent reported (its path under Details).
@@ -46,5 +77,5 @@ Object.assign(A, {
   golive: async d => { S.conf = ""; await api("/api/golive/push", {gid: d.g, confirm: 1, game: d.n, build: d.b}); S.run[rkey(d.g, 5)] = await api("/api/run/" + d.g + "?step=5"); say("Going live has started on laptop2."); },
   pclear: async d => { await api("/api/play/clear", {gid: d.g}); S.run[rkey(d.g, 5)] = await api("/api/run/" + d.g + "?step=5"); },
   preport: d => { S.dlg = newDlg({where: "gid:" + d.g, step: 5, ty: "problem", txt: d.x}); },
-  ptprompt: async d => { await copy((await api("/api/prompt", {type: "new", text: PT_JOBS[d.j](game(d.g)), gid: d.g, step: 5, notes: []})).text, "pt-" + d.j); },
+  opmore: () => { S.open.more = true; },
 });

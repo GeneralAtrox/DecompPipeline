@@ -45,7 +45,12 @@ import tempfile
 import threading
 import time
 
+import spot_stop  # AWS take-back: no further function is started once the watcher asks (tools/spot_stop.py)
+
 TOOL = pathlib.Path(__file__).resolve().parents[1]
+
+
+SAVE_SHARE = 0.02  # of a core a process's timed saves may take (Dynamite Cop's 10 MB ledger: 0.23 CPU-s a save, 4 every 5 s)
 
 
 class O:
@@ -53,7 +58,8 @@ class O:
 
     save: with config "ledger_save_s" 0 every call writes the ledger, as before; above 0 (5 by default) a call only marks
     it changed, and the write happens at most that often (a timer thread), at the end of the run and in a finally on an
-    error or interrupt (close). A verdict then reaches the disk up to that many seconds late, and a hard kill loses
+    error or interrupt (close); the wait is longer when a save costs more than SAVE_SHARE of a core over it (a big ledger read,
+    merged and written whole). A verdict then reaches the disk up to that many seconds late, and a hard kill loses
     those rows (their functions are judged again by the next run); the --rows lines are still written per function."""
 
     def __init__(self, paths, filelock, cfg):
@@ -61,7 +67,7 @@ class O:
         self.ledger, self.base = filelock.load_rows(paths.LEDGER, {"loop": False, "functions": {}})
         self.lock, self.proof_states = threading.RLock(), {}
         self.every, self.dirty, self.done = float(cfg.get("ledger_save_s") or 0), False, threading.Event()
-        self.saves = 0
+        self.saves, self.cost = 0, 0.0
         if self.every > 0:
             threading.Thread(target=self._timer, daemon=True).start()
 
@@ -78,11 +84,12 @@ class O:
 
     def _write(self):
         with self.lock:  # merged with what other processes saved since (filelock.save_rows)
+            t0 = time.thread_time()
             self.base = self.filelock.save_rows(self.paths.LEDGER, self.ledger, self.base)
-            self.dirty, self.saves = False, self.saves + 1
+            self.dirty, self.saves, self.cost = False, self.saves + 1, time.thread_time() - t0
 
-    def _timer(self):
-        while not self.done.wait(self.every):
+    def _timer(self):  # a save reads, merges and writes the whole ledger: at most SAVE_SHARE of a core on it
+        while not self.done.wait(max(self.every, self.cost / SAVE_SHARE)):
             if self.dirty:
                 self._write()
 
@@ -93,7 +100,7 @@ class O:
             self._write()
 
     def log(self, msg):
-        print(msg, flush=True)
+        print(f"{msg}\n", end="", flush=True)  # one write: another thread's text cannot land between the line and its newline
 
 
 class Probe:
@@ -148,6 +155,8 @@ def main():
     ap.add_argument("--procs", type=int, default=0)
     ap.add_argument("--child", action="store_true", help=argparse.SUPPRESS)  # one of tools/judge_split.py's processes
     a = ap.parse_args()
+    import rows_check
+    a.rows_from = rows_check.size(a.rows)  # the --rows file as this run found it: the end-of-run check reads from here
     if a.merge_from:
         os.environ["DECOMP_PROJECT"] = str(pathlib.Path(a.project).resolve())
         sys.path[:0] = [str(TOOL), str(TOOL / "tools")]
@@ -159,7 +168,7 @@ def main():
     if not a.jobs:  # sized to this machine (tools/machine_size; no Ghidra runs here)
         sys.path.insert(0, str(TOOL / "tools"))
         import machine_size
-        p = machine_size.plan(ghidra=False)
+        p = machine_size.plan(ghidra=False, gated=True)
         a.jobs = max(1, p["jobs"])  # no room even for one: one all the same, said in why
         machine_size.say("translate_backlog", p, jobs=(a.jobs, False))
     if a.record and a.keep:
@@ -207,10 +216,8 @@ def report(a, paths, filelock, check, job, oracle_fresh, translate_stage):
     addrs = [] if a.follow else listed(a, paths)
     o = O(paths, filelock, cfg)
     before = {x: agent_figures(o.ledger["functions"].get(x)) for x in addrs}
-    env = check.msvc_env(cfg)  # the shared runtime objects once, before parallel builds race to make them
-    cl = shutil.which("cl.exe", path=next((v for k, v in env.items() if k.upper() == "PATH"), ""))
-    if cl:
-        check.runtime_objs(cl, env)
+    from core import ccdriver  # the shared runtime objects once, before parallel builds race to make them
+    ccdriver.warm(cfg)
 
     stale = oracle_fresh.scan(cfg, addrs)  # {addr: (kind, detail)} of harnesses a prepare now would change
     mv = cfg["min_valid_vectors"]
@@ -219,6 +226,9 @@ def report(a, paths, filelock, check, job, oracle_fresh, translate_stage):
         w, t0 = W(), time.monotonic()
         summary = paths.read_json(paths.HARNESS / addr / "oracle_summary.json") or {}
         harness = " ".join(stale[addr]) if addr in stale else "current"
+        meta = paths.read_json(paths.HARNESS / addr / "meta.json") or {}
+        if meta.get("notranslate"):  # the target's prepare is its translator's walk, which refused it: no C, no vectors
+            return dict(addr=addr, **before[addr], harness=harness, verdict="NOTRANSLATE", why=meta.get("unsupported"))
         if summary.get("dev_valid", 0) < mv or summary.get("hidden_valid", 0) < mv:  # job.investigate skips it
             return dict(addr=addr, **before[addr], harness=harness, verdict="NOVECTORS", why=novectors_why(summary, mv))
         probe = Probe(o)  # the attempt writes its row here; only --record's PASS reaches the ledger
@@ -263,13 +273,13 @@ def report(a, paths, filelock, check, job, oracle_fresh, translate_stage):
             stale.update(got)
 
     def one_kept(addr):  # --rows: each function's line as soon as it is judged, so a run killed part way keeps them
+        if spot_stop.skip():
+            return None  # the server is being taken back: this function is left for the next press
         if a.follow:
             arrive(addr)
-        r = one(addr)
-        if a.child:  # tools/judge_split.py writes it to the parent's --rows file
-            with sink:
-                print(judge_split_row() + row_line(r), flush=True)
-        elif a.rows:
+        with __import__("core.admit").admit.job_gate(cfg):  # memory admits each job as it starts (core/admit): the pool is the most
+            r = one(addr)
+        if a.rows:  # a --child's file is its own: tools/judge_split.py forwards it to the parent's
             with sink:
                 short_rows(pathlib.Path(a.rows), [r])
         return r
@@ -281,6 +291,7 @@ def report(a, paths, filelock, check, job, oracle_fresh, translate_stage):
                 rows = [f.result() for f in [ex.submit(one_kept, x) for x in follow(pathlib.Path(a.follow), paths)]]
             else:
                 rows = list(ex.map(one_kept, addrs))
+        rows = [r for r in rows if r is not None]
         from core import run_consts
         try:
             run_consts.end()  # config "judge_run_consts": the judge stamp once more; a judge file changed stops the run
@@ -290,11 +301,8 @@ def report(a, paths, filelock, check, job, oracle_fresh, translate_stage):
         o.close()  # config "ledger_save_s": the rows still in memory, on an error or interrupt too
     total = round(time.monotonic() - t0, 1)
     summarise(a, paths, translate_stage, st, rows, total, addrs, f"{a.jobs} jobs")
-
-
-def judge_split_row():
-    import judge_split
-    return judge_split.ROW
+    if not a.child:
+        spot_stop.finish("translate_backlog", len(rows), len(addrs) if addrs else None)
 
 
 def summarise(a, paths, translate_stage, st, rows, total, addrs, how):
@@ -304,6 +312,8 @@ def summarise(a, paths, translate_stage, st, rows, total, addrs, how):
     c = Counter(r["verdict"] for r in rows)
     print(f"{paths.ROOT.name}: {len(rows)} functions with a harness, {dict(c)} in {total} s "
           f"({st[0]} {translate_stage.revision(st[2])}, {how})")
+    import rows_check
+    rows_check.verify(a, paths, rows)  # every judged function has a whole --rows line (and a recorded one its ledger entry)
     for r in rows:
         if r["verdict"] != "PASS":
             print(" ", r["addr"], r["status"], r["verdict"], r["harness"], r.get("summary") or r.get("why") or "",
@@ -329,6 +339,8 @@ def follow(path, paths):
     only one with a harness meta.json."""
     pos, seen = 0, set()
     while True:
+        if spot_stop.skip():
+            return
         try:
             data = path.read_bytes()
         except OSError:

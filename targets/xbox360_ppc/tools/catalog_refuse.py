@@ -68,7 +68,7 @@ def rerefuse(cat, vabi=None, gaps=None, tails=None, ops=None, confirmed=None):
     the vector ABI ones); return {(old, new): n} for the changed ones."""
     changed = {}
     for f in cat["functions"]:
-        if f.get("kind") != "function":
+        if f.get("kind") not in ("function", "funclet"):   # a funclet is refused by the same rules as a function
             continue
         counts = f.get("counts") or {}
         new = next((why for c, why in ppcscan.REFUSE if counts.get(c)), None)
@@ -106,7 +106,7 @@ def main():
     image = (imgdir / "image.bin").read_bytes()
     base = int(str(ij["load_address"]), 0)
     ops = {f["addr"]: function_ops(f, image, base) for f in cat["functions"]
-           if f.get("kind") == "function" and (f.get("counts") or {}).get("vmx")}
+           if f.get("kind") in ("function", "funclet") and (f.get("counts") or {}).get("vmx")}
     changed = rerefuse(cat, vabi, gaps, tails, ops, confirmed_ops())
     for (old, new), n in sorted(changed.items(), key=lambda kv: -kv[1]):
         print(f"{n:6d}  {old} -> {new}")

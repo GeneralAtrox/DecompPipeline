@@ -13,7 +13,7 @@ async function loadPage() {
     draw();
   } catch (e) { say("Could not read this page: " + e.message); }
 }
-setInterval(() => { if (S.view === "mach" && !S.dlg) loadPage(); }, 10000);  // the Machines page re-reads the app's own files; no ssh
+setInterval(() => { if (S.view === "mach" && !S.dlg) loadPage(); }, 3000);  // the Machines page re-reads the app's own files; no ssh
 
 // ---------------------------------------------------------------- a console's eight steps
 const CSTEPS = [

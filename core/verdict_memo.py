@@ -24,7 +24,7 @@ import pathlib
 import sys
 import threading
 
-from . import callee_drift, paths, ret_reg, run_consts, toolcfg
+from . import callee_drift, ccdriver, paths, ret_reg, run_consts, toolcfg
 
 _LOCK = threading.Lock()
 
@@ -131,6 +131,9 @@ def stamp_now():
     h.update(f"env DP_JUNK_XEMU_SKIP {os.environ.get('DP_JUNK_XEMU_SKIP', '')}\n".encode())  # core/junk_fit
     h.update(f"compiler x64 {compiler_identity(paths.MSVC_ENV)} "
              f"x86 {compiler_identity(paths.STATE / 'msvc_env_x86.json')}\n".encode())
+    ident = ccdriver.get().identity(paths.config())  # None for MSVC (the line above); clang's version, file and flags
+    if ident:
+        h.update(f"compiler {ident}\n".encode())
     return h.hexdigest()
 
 

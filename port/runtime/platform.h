@@ -57,9 +57,10 @@ void port_set_vblank_hook(PortVblankFn fn, void *arg); /* called at each vertica
 u32 port_vblank_phase(int look);
 int port_clock_nap(u32 polls); /* host.c: a game polling a clock in a loop sleeps up to 2 ms after a burst of polls (real clock only); 1 if it slept */
 void port_spin_word(u32 addr); /* tx/tx_rt.c: a word the game spins on until an interrupt changes it */
+void port_tx_sound_poll(int on); /* tx/tx_spin.c: on, a sound-RAM word read twice in a row lets the ARM7 run */
 /* tx/tx_rt.c: runs before(target, arg) before and after(target, arg) after each call to guest address addr that goes
  * through translator C's tc_call (any function, translated or not; whatever unit's code that is; either hook may be
- * NULL; up to 32 hooks). For a game that changes what a function reads for the length of one call (a flag word, say)
+ * NULL; up to 32 hooks; addr 0: every call). For a game that changes what a function reads for the length of one call (a flag word, say)
  * and puts it back, or that notes a call happened. A call the translator made direct, inside one function, is not seen. */
 typedef void (*PortCallHookFn)(u32 target, void *arg);
 void port_hook_call(u32 addr, PortCallHookFn before, PortCallHookFn after, void *arg);
@@ -156,6 +157,9 @@ HostCoro *host_coro_self(void);                       /* the running one (the th
 HostCoro *host_coro_create(HostCoroFn fn, void *arg); /* NULL if the host cannot make one */
 void host_coro_switch(HostCoro *to);                  /* resumes to; returns when something switches back */
 void host_coro_delete(HostCoro *c);                   /* one that is not running */
+HostCoro *host_coro_running(void);                    /* the running one; NULL before any use (no conversion) */
+/* tx/tx_jmp.c: the guest's longjmp back to a translated setjmp call (sdk/guest_jmp.c); does not return. */
+u32 port_guest_longjmp(u32 env, u32 value);
 /* dispatch.c: the host function that runs the code at addr: for guest code, the function starting there (an
  * overlay's or the program's), NULL if the port has none; host code in its P0 form (addr & 0x1fffffff) as that host
  * function; any other address is a host function already. */

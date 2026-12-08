@@ -43,6 +43,7 @@ import pathlib
 import re
 import shutil
 import sys
+import time
 import zlib
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -231,6 +232,14 @@ def refuse_gaps(ws, bad):
     return sorted(hit)
 
 
+def scripts_sha(folder):
+    """One hash over the Ghidra scripts a setup runs (names and bytes), so a setup made by other scripts is not taken as whole."""
+    h = hashlib.sha256()
+    for f in sorted(pathlib.Path(folder).glob("*.java")):
+        h.update(f.name.encode() + f.read_bytes())
+    return h.hexdigest()
+
+
 def audit_args(ws, audit):
     """TcDecodeAudit's function arguments: none (every function in the program) for "all", the roots for "roots"."""
     roots = pathlib.Path(ws) / "setup_roots.json"
@@ -243,7 +252,24 @@ def ghidra_step(ws, audit="all"):
     sys.path.insert(0, str(TOOL))
     from core import ghidra, paths  # noqa: E402  (the workspace is chosen by DECOMP_PROJECT at import)
     cfg = paths.config()
-    ghidra.setup(cfg)
+    done, begun = paths.STATE / "setup_done.json", paths.STATE / "setup_started.json"
+    mark = {"binary": cfg["binary_sha256"], "scripts": scripts_sha(paths.sync_scripts())}
+    try:
+        whole = paths.CATALOG.exists() and json.loads(done.read_text(encoding="utf-8")) == mark
+    except (OSError, ValueError):
+        whole = False
+    if whole:  # a census cut after its setup (or run again): the project and catalog are whole, only the audit is left
+        print("census: the Ghidra project and catalog of an earlier start are whole (setup_done.json): only the decode audit runs")
+    else:
+        cut = begun.exists()  # this tool began a setup here and never finished it: that project is rebuilt, never reused
+        if cut:
+            print("census: the earlier setup here was cut before it finished: the Ghidra project is rebuilt from the start")
+        paths.STATE.mkdir(parents=True, exist_ok=True)
+        begun.write_text(time.strftime("%Y-%m-%d %H:%M:%S"), encoding="utf-8")
+        done.unlink(missing_ok=True)
+        ghidra.setup(cfg, force=cut)
+        done.write_text(json.dumps(mark), encoding="utf-8")
+        begun.unlink(missing_ok=True)
     roots = audit_args(ws, audit)
     said = []  # TcDecodeAudit's count line: how many functions "every function" was
     out = paths.STATE / "decode_audit.tsv"
