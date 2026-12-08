@@ -503,6 +503,8 @@ def main(argv=None):
         fail = f"{console}: not a console this tool knows ({', '.join(S.CONSOLES)}; refused: {', '.join(S.REFUSED)})"
     elif rec.get("console") and rec["console"] != console:
         fail = f"{project} was onboarded as {rec['console']}, not {console}"
+    elif os.environ.get("DP_HELPER_SANDBOX") == "1" and "integrations" in {p.lower() for p in project.parts} and ".work" not in {p.lower() for p in project.parts}:
+        fail = f"DP_HELPER_SANDBOX=1 forbids mutating real game folder {project}; use a .work/ sandbox copy"
     ctx = Ctx(a, project, console, name)
     if fail:
         print(f"onboard: {fail}", file=sys.stderr)

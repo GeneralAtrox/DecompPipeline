@@ -59,3 +59,16 @@ This is a single-developer repo: do not create branches or worktrees for normal 
 - **Only create a temporary worktree** (`.work/<short-name>`) when two agents are editing the same repository at the same time and would otherwise collide.
 - **Clean up immediately when done:** remove any temporary worktree (`git worktree remove`) and delete its local branch (`git branch -d`) as soon as its change lands.
 - **Cleanup & soft guardrail:** run `py -3.12 tools/wt_tidy.py` to list merged/stale worktrees (`--apply` safely removes only clean, already-merged ones). A warn-only hook (`.claude/settings.json`) reminds agents on branch/worktree creation without blocking work.
+
+## Playability & Coordinator Workflow
+- **Playability Milestone Ladder (M1–M5):** never claim a game "shows a picture" or "reaches menu" from vblank or scene counts alone:
+  - **M1 Boot:** >=100 vblanks, no crash/hang.
+  - **M2 First Picture:** non-black pixel % > 0 + saved PNG screenshot inspected visually.
+  - **M3 Menu:** default formatted VMU mounted + scripted Start/A press produces measurable frame-diff + saved PNG.
+  - **M4 In-Game:** reaches live gameplay + saved PNG + stub-hit summary.
+  - **M5 Playable:** 60 fps target + audio + owner smoke test.
+- **Two-tier landing gate:** use a **Fast Gate (~5–8 min)** for iterative playability/runtime landings (ASan + short 500–1,000 frame smoke replays + `merge_check.py`; do **not** run a 45-min `Route:` check per commit). Run the **Full Gate** (full 0-diff replays + 1 end-to-end `Route:`) nightly or before pushing to `public/master`.
+- **Focus & cadence:** drive **1–2 games** all the way to **M4 In-Game** before widening; use report-on-exit helpers instead of 30-min polling loops.
+- **Shared trunk (`join4`):** never assume `.work/join4/wt` has only one writer — always `git fetch` and merge/rebase before pushing.
+- **Live cloud spend:** check live `ec2 describe-instances` (not 12h-lagged Cost Explorer) before launching servers or assuming none are running.
+- **Real game folders off-limits to helpers:** helpers work in `.work/` sandboxes only, never `Integrations/<Console>/<Game>` directly. Pass `DP_HELPER_SANDBOX=1` to helper subagents so `autoonboard.py` enforces this in code; never delete shared `.work/tmp`.

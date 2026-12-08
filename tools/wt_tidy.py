@@ -26,6 +26,7 @@ SOFT_CAP = 10
 _WT_ADD = re.compile(r"\bgit\b[^\n;|&]*\bworktree\s+add\b")
 _BR_NEW = re.compile(r"\bgit\b[^\n;|&]*\b(?:checkout\s+-[bB]|switch\s+-[cC])\b")
 _BR_CMD = re.compile(r"\bgit\b[^\n;|&]*\bbranch\s+(?!-[dDaAlrmMv]|--(?:delete|list|all|remotes|merged|no-merged|show-current|contains|move|copy|unset-upstream|set-upstream))(?!--?h)(?P<name>[A-Za-z0-9._/-]+)")
+_TMP_DEL = re.compile(r"(?:\brm\b|\brmdir\b|\bRemove-Item\b|\bdel\b|\brd\b)[^\n;|&]*\.work[/\\]tmp\b", re.IGNORECASE)
 
 
 def _git(cwd, *args, timeout=15):
@@ -138,19 +139,24 @@ def _cmd_hook():
             return 0
         creating_wt = bool(_WT_ADD.search(cmd))
         creating_br = bool(_BR_NEW.search(cmd) or _BR_CMD.search(cmd))
-        if not (creating_wt or creating_br):
+        deleting_tmp = bool(_TMP_DEL.search(cmd))
+        if not (creating_wt or creating_br or deleting_tmp):
             return 0
-        cwd = payload.get("cwd") or os.getcwd()
-        wts = _parse_worktrees(cwd)
-        n = len(wts)
-        msg = (
-            "Git workflow note (warn-only): commit straight to the active main branch (fix forward or revert) "
-            "instead of creating branches/worktrees for normal work. Only use a temporary worktree in .work/<name> "
-            "when two agents edit the same repo concurrently, and remove it + delete its branch immediately once landed."
-        )
-        if n > SOFT_CAP:
-            msg += f" ({n} worktrees currently exist; run `py -3.12 tools/wt_tidy.py` to see what can be cleaned up.)"
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": msg}}))
+        msgs = []
+        if deleting_tmp:
+            msgs.append("Sandbox note (warn-only): `.work/tmp` is shared across agents — do not delete it; remove only your own subdirectory.")
+        if creating_wt or creating_br:
+            cwd = payload.get("cwd") or os.getcwd()
+            n = len(_parse_worktrees(cwd))
+            m = (
+                "Git workflow note (warn-only): commit straight to the active main branch (fix forward or revert) "
+                "instead of creating branches/worktrees for normal work. Only use a temporary worktree in .work/<name> "
+                "when two agents edit the same repo concurrently, and remove it + delete its branch immediately once landed."
+            )
+            if n > SOFT_CAP:
+                m += f" ({n} worktrees currently exist; run `py -3.12 tools/wt_tidy.py` to see what can be cleaned up.)"
+            msgs.append(m)
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": " ".join(msgs)}}))
     except Exception:  # never block or slow down a command if the hook hits an error
         pass
     return 0
