@@ -3,13 +3,17 @@
 The capture is the kit's XB_FCAP_AT frame with XB_FCAP_DRAWS (draw_<n>.bin, XBDV) and XB_FCAP_TEX_SLOTS (tex_<n>_s<slot>.bin, XBTG) for its draws;
 the shaders are the build's converted HLSL (gen/shaders.c, shader_convert.py). Each draw goes in with its XBDV vertices and constants, every
 guest render-state word the frame sets (scissor.guest_states, 0 where a draw leaves one unset), its host sampler states and its textures'
-XBTG blobs; clears, target binds, resolves and the present keep the capture's order and surfaces. The capture ran at an output scale (headless
-0.5): the pack is made at that host size (viewport and game size scaled), so every surface keeps the captured size and replays at scale 1.
+XBTG blobs; clears, target binds, resolves and the present keep the capture's order and surfaces;
+each colour resolve keeps its captured mode (clamp, tiled, unorm8), source box, destination point and destination guest format (op 6; op 4 for a
+capture that recorded no box). The capture ran at an output scale (headless
+0.5): the pack is made at that host size (viewports scaled), so every surface keeps the captured size and replays at scale 1; each draw keeps
+the game size, which maps a draw whose vertices are the game's pixels (render state 304 off: xb_gpu_bind.h kit_regs) onto the scaled target.
 A rectangle list (primitive 8) goes in as a triangle list with its fourth corners made from the inputs as the kit's geometry shader makes
 them from the outputs (a + b - j, j the corner opposite the longest edge of attribute 0): the replay's shader rows carry no rectangle-list
 geometry shader. Depth surfaces stay out (their clears, binds and resolves too; depth_unbound lists the draws that had one):
 xb_gpu_replay_dv.c surfaces() makes a depth surface as a render target (xb_gpu_tex target 2), and the host refuses a render-target bind on
-its R24G8_TYPELESS texture (CreateTexture2D E_INVALIDARG). Each resolve the replay writes (pass_NNN.png) is compared with the capture's destination picture, and each replayed draw's
+its R24G8_TYPELESS texture (CreateTexture2D E_INVALIDARG). Each resolve's picture the replay's kit writes (its frame.jsonl dst_picture, made by the same fcap_resolve_image from the same guest format;
+pass_NNN.png when it has none) is compared with the capture's destination picture, and each replayed draw's
 record with the captured one.
 
 Nearest existing: xb_gpu_replay_dv.py - writes a synthetic XBR2 pack from its own fixed draws and shaders; this writes a game's.
@@ -44,7 +48,7 @@ def shader_table(path):
 
 
 def xbdv(raw, scale, game):
-    """The capture's XBDV with the viewport and game size at the host scale, and a rectangle list's corners: (bytes, vertices, made)."""
+    """The capture's XBDV with the viewport at the host scale and the game size game: (vertices, the bytes after them)."""
     nv, na = struct.unpack_from("<2I", raw, 4)
     verts = np.frombuffer(raw, np.float32, nv * na * 4, 12).reshape(nv, na, 4)
     tail = bytearray(raw[12 + verts.nbytes:])
@@ -131,7 +135,7 @@ def write(src, out, shaders_c, frame=0, limit=None):
             if vs is None or ps is None:
                 notes["left"].append({"n": r["n"], "why": "no converted HLSL for vs %s / ps %s" % (r["vs"], r["ps"])})
                 continue
-            verts, tail = xbdv((src / ("draw_%d.bin" % r["n"])).read_bytes(), scale, (width, height))
+            verts, tail = xbdv((src / ("draw_%d.bin" % r["n"])).read_bytes(), scale, game)
             prim = r["prim"]
             if prim == 8:
                 verts, prim = rect_list(verts), 4
@@ -161,7 +165,11 @@ def write(src, out, shaders_c, frame=0, limit=None):
                 continue
             a = sid(s["id"], S_COLOUR, s["w"], s["h"], RGBA16F)
             b = sid(d["id"], S_TEXTURE, d["w"], d["h"], r.get("dst_host_fmt", RGBA16F))
-            ops.append(struct.pack("<4IiII", 4, kind, a, b, r.get("exp_bias", 0), 0, 0))
+            mode, box = r.get("mode", 0) & 7, r.get("box")
+            if box:
+                ops.append(struct.pack("<4IiII6Ii", 6, kind, a, b, r.get("exp_bias", 0), mode, 0, *box, *(r.get("at") or [0, 0]), r.get("dst_fmt", -1)))
+            else:
+                ops.append(struct.pack("<4IiII", 4, kind, a, b, r.get("exp_bias", 0), mode, 0))
             notes["resolves"].append({"n": r["n"], "picture": r.get("dst_picture"), "kind": "depth" if kind else "colour"})
         elif k == "resolve":
             notes["left"].append({"n": r["n"], "why": "resolve not done: %s" % r.get("why")})
@@ -198,8 +206,11 @@ def check(exe, pack, out, capture, notes):
     result = {"exit": run.returncode, "tail": (run.stdout + run.stderr).strip().splitlines()[-3:], "resolves": [], "state": {}}
     if run.returncode:
         return result
+    made = [json.loads(x) for x in (Path(out) / "frame.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+    made = [r.get("dst_picture") for r in made if r.get("k") == "resolve"]
     for i, rv in enumerate(notes["resolves"]):
-        got, want = picture(Path(out) / ("pass_%03d.png" % i)), picture(Path(capture) / ("%s.png" % rv["picture"]))
+        mine = "%s.png" % made[i] if len(made) == len(notes["resolves"]) and made[i] else "pass_%03d.png" % i
+        got, want = picture(Path(out) / mine), picture(Path(capture) / ("%s.png" % rv["picture"]))
         if got.shape[:2] != want.shape[:2]:
             result["resolves"].append({"n": rv["n"], "shape": [list(got.shape), list(want.shape)]})
             continue

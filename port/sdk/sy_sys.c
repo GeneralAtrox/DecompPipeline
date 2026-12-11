@@ -1,7 +1,9 @@
 /* Platform layer: Shinobi's system services on the host. Hardware set-up is a no-op. The system configuration is
  * the console game.json "console" describes (country, language, broadcast; stereo until the game sets mono, and the
  * game's choice stays saved in the port's settings as the console's flash keeps it) with a VGA cable. The RTC is the host's local time, and the timer is the host's performance counter at the SH-4 TMU2
- * rate the game expects (Pphi/64 = 781250 Hz).
+ * rate the game expects (Pphi/64 = 781250 Hz). Shinobi's general timer (syTmrGen*: TMU channel 2, the clock a game
+ * picks, Pphi/4 to Pphi/1024) counts on the same host clock: the library's own code only stores to the TMU's registers,
+ * which nothing counts here, so a game's timed waits and fades would stand still (Soul Calibur).
  *
  * Needs from the game's headers: none. Needs game.json: console. The module brings its own cable value and date
  * record and does not include game.h, so a game's registry may declare these functions with its own types (Shinobi's
@@ -114,6 +116,58 @@ s32 syRtcGetDate(void *out)
 void Sy_TimerStart(void) { g_timer_base = host_ticks(TIMER_HZ); }
 
 s32 Sy_TimerGetCount(void) { return session_timer((s32)(u32)(host_ticks(TIMER_HZ) - g_timer_base)); }
+
+/* syTmrGen*: TCNT2 counts down from what syTmrGenSetCount stored (minus the count) while started, at Pphi over 4 <<
+ * (2 * clock); syTmrGenGetCount reads its complement, the ticks counted, as the library does (~TCNT2). */
+#define PPHI_HZ 50000000u
+#define GEN_CLOCKS 5u
+#define GEN_DEFAULT_CLOCK 2u /* Pphi/64: what the library's syTmrGenSetClock takes for a clock it does not know */
+
+static u32 g_gen_tcnt, g_gen_clock = GEN_DEFAULT_CLOCK, g_gen_running;
+static u64 g_gen_mark, g_gen_part; /* Pphi ticks: the last settle, and the ones short of a whole count since */
+
+static void gen_settle(void)
+{
+    u64 now = host_ticks(PPHI_HZ), div = 4ull << (2u * g_gen_clock);
+    if (g_gen_running) {
+        u64 ticks = now - g_gen_mark + g_gen_part;
+        g_gen_tcnt -= (u32)(ticks / div);
+        g_gen_part = ticks % div;
+    }
+    g_gen_mark = now;
+}
+
+void syTmrGenSetClock(u32 clock)
+{
+    gen_settle();
+    g_gen_clock = (clock & 0xffffu) < GEN_CLOCKS ? clock & 0xffffu : GEN_DEFAULT_CLOCK;
+    g_gen_part = 0;
+}
+
+void syTmrGenStart(void)
+{
+    gen_settle();
+    g_gen_running = 1;
+}
+
+void syTmrGenStop(void)
+{
+    gen_settle();
+    g_gen_running = 0;
+}
+
+void syTmrGenSetCount(u32 count)
+{
+    gen_settle();
+    g_gen_tcnt = 0u - count;
+    g_gen_part = 0;
+}
+
+u32 syTmrGenGetCount(void)
+{
+    gen_settle();
+    return (u32)session_timer((s32)~g_gen_tcnt);
+}
 
 /* The operand-cache invalidate and write-back over a range (ocbi / ocbwb loops in the library): the host's caches
  * are coherent, so neither has anything to do. */

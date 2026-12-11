@@ -1,7 +1,5 @@
-/* xb_d3d.c, entries of older XDK builds that have no Mega Man 10 or Too Human counterpart (one translation unit with it, for its state; here
- * for the 400-line cap). Each label is the first game's own address, as Too Human's own cases are; another game maps its entry onto it with
- * an XB_LIB_CALLS row. Nearest existing: xb_d3d_res.h's LockRect (821cbf30), which makes the kit's own memory for a kit texture and takes a
- * D3DLOCKED_RECT; here the game made the header and its memory itself (CreateTexture is kept translated) and the caller asks for an address */
+/* xb_d3d.c, entries of older XDK builds with no Mega Man 10 or Too Human counterpart (one unit with it, for its state; here for the 400-line cap). Each
+ * label is the first game's own address; another game maps its entry onto it with an XB_LIB_CALLS row. Nearest existing: xb_d3d_res.h's LockRect. */
 
 /* Where packets go with no GPU behind the device. The game's own code writes packets inline (the XDK's header functions): into the ring at
  * device +0 (the write pointer) while it is not past +8, else it asks 82140638 for room; into a command buffer (Full Auto's tiling one at
@@ -61,12 +59,14 @@ static void old_scissor_apply(u32 dev)
 #ifdef XB_D3D_STATES_3529
 #include "xb_d3d_3529.h"
 #endif
+#include "xb_d3d_2099.h"   /* XDK 2099 (Kameo) */
 
 static int entry_old(u32 target, const TcArgs *a, u64 *r3)
 {
 #ifdef XB_D3D_STATES_3529
     if (entry_3529(target, a, r3)) return 1;
 #endif
+    if (entry_2099(target, a, r3)) return 1;
     switch (target) {
     case 0x82337220:   /* 2417 GetTickCount: the race's update loop (82257fb0) can wait between presents. */
         *r3 = (u32)(tc_timebase() / 49875u);
@@ -93,11 +93,11 @@ static int entry_old(u32 target, const TcArgs *a, u64 *r3)
             (void)xb_free_block(header);
         } else {
             free_args.r[1] = 0xb1800000u;
-            if (base) { free_args.r[0] = base; (void)tc_call(0x820d9970u, &free_args); }
-            if (mip && mip != base) { free_args.r[0] = mip; (void)tc_call(0x820d9970u, &free_args); }
+            if (base) { free_args.r[0] = base; d3d_xmemfree(&free_args); }
+            if (mip && mip != base) { free_args.r[0] = mip; d3d_xmemfree(&free_args); }
             free_args.r[0] = header;
             free_args.r[1] = 0x24800000u;
-            (void)tc_call(0x820d9970u, &free_args);
+            d3d_xmemfree(&free_args);
         }
         return 1;
     }
@@ -389,7 +389,7 @@ static int entry_old(u32 target, const TcArgs *a, u64 *r3)
                           * shader's container was bound as the vertex one while the two were the other way round (the draw at 823152c0 stopped on f8d1aa8c).
                           * The shaders are the kit's own headers (the creates are mapped), so here the count and the device's word, then the kit's
                           * SetVertexShader and SetPixelShader (xb_d3d_draw.h 821cd248, 821cd088) */
-        u32 dev = (u32)a->r[0], sh = (u32)a->r[1], ps = target == 0x82149fc8u, slot = dev + (ps ? 0x3290u : 0x4ffcu), old = rd32(slot);
+        u32 dev = (u32)a->r[0], sh = (u32)a->r[1], ps = target == 0x82149fc8u, slot = dev + (ps ? 0x3290u : XB_D3D_VS_SLOT), old = rd32(slot);
         if (sh) wr32(sh + 4, rd32(sh + 4) + 1);
         if (old) wr32(old + 4, rd32(old + 4) - 1);
         wr32(slot, sh);
@@ -484,12 +484,12 @@ static int entry_old(u32 target, const TcArgs *a, u64 *r3)
         u32 dev = (u32)a->r[0];
         int done = entry_draw(0x821d0e58u, a, r3);
         s_fetch_dev = dev, s_begin_decl = s_bound_decl, s_begin_index = 0, s_begin_pending = 1;
-        wr32(dev + 0x3554u, rd32(dev));
+        wr32(dev + XB_D3D_BEGIN_END, rd32(dev));
         return done;
     }
     case 0x82314e10:     /* Full Auto (XDK 2417): EndVertices(device): the ring's write pointer at +0 from +0x3554. The draw BeginVertices left was made on the
                           * way here (xb_lib_entry's begin_flush) */
-        wr32((u32)a->r[0], rd32((u32)a->r[0] + 0x3554u));
+        wr32((u32)a->r[0], rd32((u32)a->r[0] + XB_D3D_BEGIN_END));
         *r3 = 0;
         return 1;
     case 0x82314e20:     /* Full Auto (XDK 2417): DrawVerticesUP(device, primitive type, vertex count, vertex data, stride): first stop 8238f6b8 at vertical
@@ -514,7 +514,7 @@ static int entry_old(u32 target, const TcArgs *a, u64 *r3)
         s_begin_data = buf, s_begin_prim = (unsigned)a->r[1], s_begin_n = nv, s_begin_stride = st;
         s_begin_index = (buf + nv * st + 3u) & ~3u, s_begin_icount = ni, s_begin_iwide = wide;
         s_fetch_dev = dev, s_begin_decl = s_bound_decl, s_begin_pending = 1;
-        wr32(dev + 0x3554u, rd32(dev));
+        wr32(dev + XB_D3D_BEGIN_END, rd32(dev));
         wr32((u32)a->r[7], s_begin_index);
         wr32((u32)a->s[0], s_begin_data);
         *r3 = 0;

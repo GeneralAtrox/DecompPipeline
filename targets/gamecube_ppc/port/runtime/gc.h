@@ -84,6 +84,11 @@ void gc_ai_report(void);
 /* gc_musyx_dsp.c: MusyX's DSP command lists mixed (game.json musyx run) */
 void gc_musyx_dsp_frame(u32 list, u32 size);
 void gc_musyx_dsp_report(void);
+void gc_dsp_mail_out(u32 m, int irq);  /* a mail from the DSP; irq: DSPINT once it is the one waiting */
+void gc_dsp_zelda_init(void);          /* JAudio's microcode (gc_dsp_zelda.c): booted, and its mails */
+void gc_dsp_zelda_mail(u32 m);
+void gc_dsp_zelda_report(void);
+u32 gc_gx_efb_peek(u32 a);           /* gc_gx_fcap.c: an EFB pixel through the CPU window at 0xc8000000 */
 void gc_dev_report(void); /* gc_os.c: all of the above */
 
 /* ---- gc_dvd.c: the disc image ---- */

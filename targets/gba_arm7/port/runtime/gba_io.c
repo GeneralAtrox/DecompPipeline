@@ -28,6 +28,9 @@ static void dma_run(Gba *g, unsigned n, unsigned fifo)
     unsigned count = fifo ? 4u : d->count;
     uint32_t src = d->src & ~(width - 1), dst = d->dst & ~(width - 1);
 
+    unsigned eeprom = n == 3 && width == 2 && gba_eeprom_mapped(g, dst);
+    if (eeprom) gba_eeprom_begin(g, count);
+
     /* Clear one-shot DMA before writing the bus so DMA register writes can arm it again. */
     if (!(control & 0x200) || !(control & 0x3000))
         gba_put16(io + 10, control & ~0x8000u);
@@ -49,6 +52,7 @@ static void dma_run(Gba *g, unsigned n, unsigned fifo)
         src &= src_mask;
         dst &= dst_mask;
     }
+    if (eeprom) gba_eeprom_end(g);
     d->src = src;
     d->dst = dst_mode == 3 ? d->initial_dst : dst;
     if (control & 0x4000) gba_raise_irq(g, 0x100u << n);

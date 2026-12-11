@@ -1,10 +1,4 @@
-/* VDP1: runs the command list in its VRAM into the drawing framebuffer (16-bit pixels, 512 per row). Commands: normal,
- * scaled and distorted sprites, polygons, polylines, lines, and the clip / local-coordinate commands. A quad is drawn
- * the way the chip does it: walk the two long edges together and draw a line between the walkers, one texture
- * column per step. Gouraud shading adds a per-channel offset interpolated over the quad; mesh, half-luminance,
- * shadow and half-transparent combine with what is already in the framebuffer.
- *
- * Nearest existing: pvr/ (PowerVR TA-list renderer on D3D11) - different chip and a CPU framebuffer the VDP2 reads. */
+/* VDP1 rasterizes the list into its drawing framebuffer. Quads walk the two edges together and span each pair. */
 #include <string.h>
 #include "sat.h"
 #include "sat_sys.h"
@@ -65,6 +59,9 @@ static u16 shade(u16 c, u16 g)
 /* (x, y) lands in this band's rows: the framebuffer is 512 words a row and wraps at 256 rows, as fbput writes it */
 static int mine(int x, int y)
 {
+    if (sat_replay_v1_bytes() || sat_replay_v1_interlace())
+        return (u32)x < sat_replay_v1_width() && (u32)y < sat_replay_v1_height() &&
+               (!sat_replay_v1_interlace() || (y & 1) == sat_replay_v1_parity());
     int r = (y + ((x + g_ox) >> g_sh)) & 255;
     return x >= -g_ox && y >= 0 && r >= g_by0 && r <= g_by1;
 }
@@ -78,6 +75,8 @@ static void plot(int x, int y, u16 c, const Draw *d, u16 g)
         if ((clipm & 1u) ? inside : !inside) return;
     }
     if (d->pmod & 0x100u && ((x ^ y) & 1)) return; /* mesh */
+    y >>= sat_replay_v1_interlace();
+    if (sat_replay_v1_bytes()) { g_fb[y * 1024 + x] = (u8)c; return; }
     if (cc == 4u || cc == 6u || cc == 7u) c = shade(c, g);
     if (cc == 1u) { /* shadow: the pixel already there at half luminance */
         u16 b = fbget((u32)x, (u32)y);
@@ -383,11 +382,9 @@ void sat_v1_begin(u8 *fb)
 {
     if (sat_v1g_listing) { sat_v1g_begin(); return; } /* drawn on the GPU (sat_v1g.c) */
     g_fb = fb, g_ox = sat_wide_fb_ox(fb), g_sh = g_ox ? 10 : 9, g_sw1 = (int)sat_wide_sw - 1;
-    g_sysx = wr(511);
-    g_sysy = 255;
+    g_sysx = g_ux1 = wr((int)sat_replay_v1_width() - 1);
+    g_sysy = g_uy1 = (int)sat_replay_v1_height() - 1;
     g_ux0 = wl(0), g_uy0 = 0;
-    g_ux1 = wr(511);
-    g_uy1 = 255;
     g_lx = g_ly = 0;
 }
 

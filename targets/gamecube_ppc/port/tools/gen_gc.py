@@ -50,7 +50,7 @@ import gc_port_form as pf  # noqa: E402
 
 BASE = REPO / "port" / "base"
 RUNTIME = KIT / "runtime"
-KIT_RUNTIME = ["gc_mem.c", "gc_call.c", "gc_rel.c", "gc_irq.c", "gc_thread.c", "gc_hw.c", "gc_vi.c", "gc_dvd.c", "gc_exi.c", "gc_si.c", "gc_dsp.c", "gc_ai.c",
+KIT_RUNTIME = ["gc_mem.c", "gc_call.c", "gc_rel.c", "gc_irq.c", "gc_thread.c", "gc_hw.c", "gc_vi.c", "gc_dvd.c", "gc_exi.c", "gc_si.c", "gc_dsp.c", "gc_dsp_zelda.c", "gc_ai.c",
                "gc_musyx_dsp.c", "gc_os.c",
                "gc_gx_fifo.c", "gc_gx_state.c", "gc_gx_vtx.c", "gc_gx_xf.c", "gc_gx_tex.c", "gc_gx_texcache.c", "gc_gx_tev.c",
                "gc_gx_d3d.c", "gc_gx_efb.c", "gc_gx_fcap.c", "gc_gx_pack.c", "gc_gx_logic.c", "gc_gx_shot.c", "gc_gx_trace.c", "gc_snd.c", "gc_main.c", "console_gc.c"]
@@ -162,7 +162,8 @@ class Kit:
         rel_sections = [(int(s["addr"], 16), int(s["addr"], 16) + s["size"]) for m in self.rels for s in m["sections"]]
         for a, s in srcs.items():
             sections = rel_sections if any(lo <= a < hi for lo, hi in rel_sections) else ()
-            text, why = pf.port_form(s, a, pf.frame_size(dol, self.ws.bodies[a]), sections)
+            text, why = pf.port_form(s, a, pf.frame_size(dol, self.ws.bodies[a]), sections,
+                                     pf.stack_align(dol, self.ws.bodies[a]))
             if why:
                 refused[f"{a:08x}"] = f"port form: {why}"
                 continue
@@ -202,7 +203,8 @@ class Kit:
         out += [f'const char gc_game_id[] = "{self.gj.get("id", "")}";', f'const char gc_game_name[] = "{self.gj.get("name", "GameCube")}";',
                 f"const u32 gc_entry = 0x{entry:08x}u;", f"const u32 gc_stack_top = 0x{sp:08x}u;",
                 f"const u32 gc_musyx_lo = 0x{mlo:08x}u, gc_musyx_hi = 0x{mhi:08x}u;",
-                f'const int gc_dsp_ax = {int(self.gj.get("dsp") == "ax")};', ""]
+                f'const int gc_dsp_ax = {int(self.gj.get("dsp") == "ax")};',
+                f'const int gc_dsp_zelda = {int(self.gj.get("dsp") == "zelda")};', ""]
         text = "\n".join(out)
         p = self.gen / "tables.c"
         if not p.exists() or p.read_text(encoding="utf-8") != text:

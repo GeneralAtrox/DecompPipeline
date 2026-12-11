@@ -127,6 +127,26 @@ def read_pack(pack):
     return manifest, head, calls, mem
 
 
+def missing_pixel_constants(manifest, head, calls):
+    """Locate the first constant read missing reliable call-time bytes."""
+    legacy = 0 < head["xd_size"] < 1912
+    spans = [(int(blob["addr"], 16), int(blob["size"])) for blob in manifest["blobs"]]
+    for index, (name, _, _, args, patches) in enumerate(calls):
+        spans.extend((addr, len(data)) for addr, data in patches)
+        if name == "D3DDevice_SetPixelShaderConstant" and args[0] < 8 and 0 < args[2] <= 8 - args[0]:
+            # Other reads can incidentally cover the same address, but older writers
+            # never recorded updates made between those reads and this call.
+            if legacy:
+                return index
+            start, size = args[1] & 0x03FFFFFF, args[2] * 16
+            known = set()
+            for addr, length in spans:
+                known.update(range(max(start, addr), min(start + size, addr + length)))
+            if len(known) != size:
+                return index
+    return None
+
+
 def _meta(out, kind, renderer, max_draw):
     metadata = dict(console="xbox", verification_kind=kind, renderer=renderer, max_draw=max_draw)
     (out / "oracle_meta.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")

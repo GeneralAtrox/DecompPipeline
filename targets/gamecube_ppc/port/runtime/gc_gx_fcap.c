@@ -245,3 +245,17 @@ void gx_fcap_prefix(void)
     gx_efb_blit_target(0, 0, GX_EFB_W, 480, g_gfx.draw_rtv, rect);
     gx_fcap_xfb(0, 0, GX_EFB_W, 480);
 }
+
+/* The CPU's EFB window (0xc8000000, GXPeekARGB / GXPeekZ): bits 2..11 x, 12..21 y, 22..23 0 colour, 1 depth. Colour
+ * reads as A8R8G8B8, depth as its 24 bits. The pixel is read back from the draws so far. */
+u32 gc_gx_efb_peek(u32 a)
+{
+    u32 x = a >> 2 & 0x3FFu, y = a >> 12 & 0x3FFu, z = (a >> 22 & 3u) == 1u, v = 0;
+    u8 *px;
+    if (x >= GX_EFB_W || y >= GX_EFB_H) return 0;
+    px = gx_read_pixels(z ? g_gxd.depth : g_gxd.efb, x, y, 1, 1);
+    if (!px) return 0;
+    v = z ? ((u32)px[0] | (u32)px[1] << 8 | (u32)px[2] << 16) : (u32)px[3] << 24 | (u32)px[0] << 16 | (u32)px[1] << 8 | px[2];
+    free(px);
+    return v;
+}

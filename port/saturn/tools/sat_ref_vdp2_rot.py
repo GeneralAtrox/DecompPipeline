@@ -57,7 +57,7 @@ def coefficients(p, q, w, h):
     ktctl = r2(0xB4)
     if not ktctl & 1:
         return None
-    ka = q["kast"] + q["dkast"] * np.arange(h, dtype=np.int64)[:, None] + q["dkax"] * np.arange(w, dtype=np.int64)[None, :]
+    ka = q["kast"] + q["dkast"] * p.vdp2_line(np.arange(h, dtype=np.int64))[:, None] + q["dkax"] * np.arange(w, dtype=np.int64)[None, :]
     addr = (r2(0xB6) & 7) << 16 | ((ka >> 16) & 0xFFFF)
     if ktctl & 2:  # 1 word: MSB, then signed 4.10
         a = (addr * 2) & 0x7FFFF
@@ -72,7 +72,7 @@ def coefficients(p, q, w, h):
 def coords(p, g, w, h):
     """RBG0's map dot (X, Y) per screen dot and where it shows (over mode), as h x w arrays."""
     q = table(p)
-    v = np.arange(h, dtype=np.int64)[:, None]
+    v = p.vdp2_line(np.arange(h, dtype=np.int64))[:, None]
     hx = np.arange(w, dtype=np.int64)[None, :]
     xs = q["xst"] + q["dxst"] * v - (q["px"] << 16)
     ys = q["yst"] + q["dyst"] * v - (q["py"] << 16)

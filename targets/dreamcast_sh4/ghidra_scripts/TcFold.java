@@ -7,11 +7,11 @@ import ghidra.pcode.memstate.MemoryPage;
 
 public class TcFold extends MemoryBank {
     final MemoryBank in;
-    // The first address in the P4 operand-cache address array (TcBase.P4_OCA_LO..HI) that was read, or -1. A store
-    // there is logged (TcOracle.collect), but a load returns cache state (tag, U and V bits), which nothing models:
-    // the emulator would hand back the bytes stored, and the C runner (tc_p4.c) faults. TcOracle fails the vector on
-    // such a read, as on any read outside RAM (Toy Commander 8c05be7c, 8c0542c4: a random r4 in P4, read back).
-    long p4Read = -1;
+    // A load from the P4 operand-cache address array (TcBase.P4_OCA_LO..HI) reads 0, never the bytes stored: the
+    // cache's tags with every V bit clear, an empty cache, as memory is coherent in the run and the port (ocbi and its
+    // kin are no-ops). The C runner (tc_rt.c check) reads 0 too. A store there is still logged (TcOracle.collect).
+    // Shinobi's cache purge reads the tags to pick the lines to invalidate (Marvel vs. Capcom 2, 2026-12-11: faulting
+    // every vector left it untested, so a play build stubbed it and its tail-jumped epilogue never restored r14).
     final TcSq sq;  // the function's store queues (TcSq), or null
     // An SH-4 address error (a 2-byte access at an odd address, a longer one off a multiple of 4): the first such
     // access of an instruction TcOracle steps (stepping), or -1. The hardware never completes one, so no run of the
@@ -52,7 +52,10 @@ public class TcFold extends MemoryBank {
             return size;
         }
         long f = TcBase.fold(offset);
-        if (p4Read < 0 && f < TcBase.P4_OCA_HI && f + size > TcBase.P4_OCA_LO) p4Read = Math.max(f, TcBase.P4_OCA_LO);
+        if (!stopOnUninitialized && f < TcBase.P4_OCA_HI && f + size > TcBase.P4_OCA_LO) {
+            java.util.Arrays.fill(res, 0, size, (byte) 0);  // an empty cache's tags (above)
+            return size;
+        }
         return in.getChunk(f, size, res, stopOnUninitialized);
     }
 

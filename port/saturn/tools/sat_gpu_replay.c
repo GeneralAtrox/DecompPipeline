@@ -120,6 +120,7 @@ int main(int argc, char **argv)
     sat_fcap_pack_want = 0; /* this exe writes a pack only when told (--repack) */
     if (!load(pack, fb)) return 3;
     if (warp && !sat_gpu_warp_arm(nopt, opt)) return fprintf(stderr, "sat_gpu_replay: --gpu: no WARP device or its shaders did not compile\n"), 4;
+    sat_v1g_replay = 1;
     if (repack && !sat_fcap_pack_write(repack, fb, g_game, g_scene, g_frame)) return fprintf(stderr, "sat_gpu_replay: could not write %s\n", repack), 3;
     sat_fcap_mkdirs(out);
     fcap_arm(out);
@@ -127,11 +128,11 @@ int main(int argc, char **argv)
     sat_v1_mode(0, 0, 255);
     if (!warp) cmds = sat_v1_run(fb);
     else if (sat_v1g_draw(fb, NULL) && sat_gpu_warp_v1_back(fb)) cmds = (int)sat_v1g_cmds; /* the GPU's target is the framebuffer now */
-    else return fprintf(stderr, "sat_gpu_replay: --gpu: the kit's GPU VDP1 declined this list (an 8-bit, rotation or high-resolution mode)\n"), 4;
+    else return fprintf(stderr, "sat_gpu_replay: --gpu: the kit's GPU VDP1 declined this list or readback failed\n"), 4;
     sat_fcap_v1_post(fb);
     put(out, "vdp1_fb.bin", fb, 0x40000u);
     sat_compose(); /* sat_fcap_v2 records pass 1 at its end */
-    if (warp && !sat_v2g_v1()) return fprintf(stderr, "sat_gpu_replay: --gpu: the kit's GPU compose declined this picture\n"), 4;
+    if (warp && (!sat_v2g_v1() || ((sat_v2_reg[0] & 0x80u) && !sat_v2g_readback()))) return fprintf(stderr, "sat_gpu_replay: --gpu: the kit's GPU compose declined this picture\n"), 4;
     for (u32 i = 0; i < sat_frame_w * sat_frame_h; i++) {
         u8 *p = sat_fcap_rgba + i * 4u;
         p[0] = (u8)(sat_frame[i] >> 16), p[1] = (u8)(sat_frame[i] >> 8), p[2] = (u8)sat_frame[i], p[3] = 255;

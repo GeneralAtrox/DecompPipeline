@@ -133,6 +133,10 @@ static int one_value(const char *name, XbCpu *c, u32 *r)
         }
     if (!strcmp(name, "D3DDevice_SetTextureState_TexCoordIndex"))
         set_tss(D3A(0) & 3u, XBP_TSS_TEXCOORD, D3A(1));
+    if (!strcmp(name, "D3DDevice_SetTextureState_BumpEnv")) {
+        u32 state = D3A(1);
+        if (state >= 22u && state <= 27u) set_tss(D3A(0) & 3u, state, D3A(2));
+    }
     if (!strcmp(name, "D3DDevice_SetRenderState_FogColor")) {
         u32 argb = D3A(0);
         fog_method(0x02A8u, (argb & 0xFF00FF00u) | ((argb >> 16) & 255u) | ((argb & 255u) << 16));
@@ -249,6 +253,8 @@ static int h_vshader(XbCpu *c, u32 *r)
     XBP_MARK(g_xd.vshader);
     return *r = 0, 1;
 }
+static int h_get_vshader(XbCpu *c, u32 *r) { wr32(D3A(0), g_xd.vshader); return *r = 0, 1; }
+
 static int h_constant_mode(XbCpu *c, u32 *r)
 {
     g_xd.constant_mode = D3A(0);
@@ -364,14 +370,15 @@ static const StEnt ST[] = {
     {"D3DDevice_GetTransform", h_get_transform}, {"D3DDevice_SetViewport", h_viewport}, {"D3DDevice_GetViewport", h_get_viewport},
     {"D3DDevice_GetViewportOffsetAndScale", h_vp_offset_scale}, {"D3DDevice_SetTexture", h_texture},
     {"D3DDevice_SetPalette", h_palette}, {"D3DDevice_SetStreamSource", h_stream}, {"D3DDevice_SetIndices", h_indices},
-    {"D3DDevice_SetVertexShader", h_vshader}, {"D3DDevice_SetVerticalBlankCallback", h_vbcb},
+    {"D3DDevice_SetVertexShader", h_vshader}, {"D3DDevice_GetVertexShader", h_get_vshader},
+    {"D3DDevice_SetVerticalBlankCallback", h_vbcb},
     {"D3DDevice_SetRenderTarget", h_render_target},
     {"D3DDevice_Swap", h_swap}, {"D3DDevice_BlockUntilVerticalBlank", h_vblank_wait}, {"D3DDevice_GetDeviceCaps", h_caps},
     {"D3DDevice_SetScissors", h_ok},
     {"D3DDevice_SetMaterial", h_ok}, {"D3DDevice_SetLight", h_ok}, {"D3DDevice_LightEnable", h_ok},
     {"D3DDevice_SetGammaRamp", h_ok}, {"D3DDevice_SetFlickerFilter", h_ok}, {"D3DDevice_SetSoftDisplayFilter", h_ok},
     {"D3DDevice_SetScreenSpaceOffset", h_ok}, {"D3DDevice_SetShaderConstantMode", h_constant_mode},
-    {"D3DDevice_SetPixelShaderConstant", h_ok}, {"D3DDevice_Reset", h_ok},
+    {"D3DDevice_Reset", h_ok},
     {NULL, NULL}};
 
 int xbp_d3d_state_call(const char *name, XbCpu *c, u32 *ret)

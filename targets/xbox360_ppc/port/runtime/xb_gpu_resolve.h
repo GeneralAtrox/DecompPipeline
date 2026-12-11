@@ -72,6 +72,8 @@ static void resolve_blit(XbHostTex *src, XbHostTex *dst, const D3D11_VIEWPORT *v
     if (get_blend && blend) ID3D11BlendState_Release(blend);
 }
 
+static int s_box_fmt = -1;   /* xb_gpu_resolve_box's destination guest format, for fcap_resolve */
+
 /* Blit between host textures, using the overlap when the guest target was rounded up to tiles. */
 static void resolve_region(XbHostTex *src, XbHostTex *dst, int bias, u32 guest, XbResolveMode mode,
                            const D3D11_BOX *box, UINT x, UINT y, unsigned alias_half)
@@ -95,7 +97,7 @@ static void resolve_region(XbHostTex *src, XbHostTex *dst, int bias, u32 guest, 
         static int said_self;
         if (!said_self++) port_log("d3d resolve of a target into itself with exponent bias %d: left unscaled\n", bias);
     }
-    if (g_fcap_on) fcap_resolve(src, dst, bias, guest, mode);
+    if (g_fcap_on) fcap_resolve(src, dst, bias, guest, mode, box, x, y);
 }
 
 static void resolve_overlap(XbHostTex *src, XbHostTex *dst, int bias, u32 guest, XbResolveMode mode, unsigned alias_half)
@@ -113,6 +115,23 @@ static void resolve_overlap(XbHostTex *src, XbHostTex *dst, int bias, u32 guest,
 void xb_gpu_resolve(XbHostTex *src, XbHostTex *dst, int bias, u32 guest, XbResolveMode mode)
 {
     resolve_overlap(src, dst, bias, guest, mode, 0);
+}
+
+/* A colour resolve of a source box to a destination point in host pixels (xb_gpu_replay_dv.c's boxed resolves); guest_fmt is the
+ * destination's guest format, which the capture's picture of it (fcap_resolve_image) needs and the replay has no guest texture to read */
+void xb_gpu_resolve_box(XbHostTex *src, XbHostTex *dst, int bias, XbResolveMode mode, const unsigned box[4], unsigned x, unsigned y, int guest_fmt)
+{
+    D3D11_BOX b = {box[0], box[1], 0, box[2], box[3], 1};
+    gpu_init();
+    if (!src || !dst || !src->tex || !dst->tex) xb_stop("d3d_resolve", "a resolve with a missing host surface", 0);
+    if (b.right > src->w) b.right = src->w;
+    if (b.bottom > src->h) b.bottom = src->h;
+    if (x >= dst->w || y >= dst->h) return;
+    if (b.right > b.left + dst->w - x) b.right = b.left + dst->w - x;
+    if (b.bottom > b.top + dst->h - y) b.bottom = b.top + dst->h - y;
+    s_box_fmt = guest_fmt;
+    if (b.right > b.left && b.bottom > b.top) resolve_region(src, dst, bias, 0, mode, &b, x, y, 0);
+    s_box_fmt = -1;
 }
 
 void xb_gpu_resolve_depth(XbHostTex *src, XbHostTex *dst, u32 guest, unsigned alias_half)

@@ -14,6 +14,7 @@ import argparse
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import time
@@ -22,6 +23,17 @@ HERE = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 from sh2translate.translate import (stack_pop, FunctionTranslator, Image, Signature, TargetFacts, compact, fit,  # noqa: E402
                                     TranslateError)
+
+SIGNED_LITERAL = re.compile(r"\(s32\)\(s(8|16)\)(0x[0-9a-f]+|\d+)u\b")
+
+
+def signed_literals(src):
+    """Emit a signed constant directly when a propagated MAC operand would trigger MSVC C4310."""
+    def replace(match):
+        size, value = int(match[1]), int(match[2], 0)
+        sign = 1 << (size - 1)
+        return f"({((value & (2 * sign - 1)) ^ sign) - sign})"
+    return SIGNED_LITERAL.sub(replace, src)
 
 DP = pathlib.Path(__file__).resolve().parents[4]  # the DecompPipeline checkout this translator is part of
 RUNTIME = DP / "targets" / "saturn_sh2" / "runtime"
@@ -245,7 +257,7 @@ def main():
         if not args.bodies or e in found_by:
             row["found"] = found_by.get(e, "entry")
         if src is not None:
-            (out / "c" / f"{e:08x}.c").write_text(src, encoding="utf-8")
+            (out / "c" / f"{e:08x}.c").write_text(signed_literals(src), encoding="utf-8")
         if row["ok"] or row["why"].startswith("lint"):
             covered.update(ft.primary, ft.slots)
     print(f"code covered: {2 * len(covered)} bytes of {hi - lo} ({200 * len(covered) / (hi - lo):.1f}%)")

@@ -22,7 +22,8 @@ The DVD reader accepts raw ISO and GameCube CISO. The port's translation uses re
 executable, keeping live arguments for native indirect calls. Oracle jobs still use their harness signatures.
 The port build compiles the kit's runtime with `/W4 /WX`.
 
-For a game that loads REL modules, list their disc paths in `game.json`'s `rels` array and stage a workspace with the
+For a game that loads REL modules, list their disc paths in `game.json`'s `rels` array (a member of a Yaz0 or RARC archive as
+`/ARCHIVE.arc:folder/x.rel`, or `"all"` for every REL on the disc) and stage a workspace with the
 selected modules linked into its DOL.
 
 ```powershell
@@ -32,7 +33,7 @@ py -3.12 tools/jobreg.py run --why "Catalogue the port's REL functions" -- py -3
 
 Use `REL_WORKSPACE` as `--ws` for bringup. At runtime the translated OS still links the modules from disc. The port
 uses the OS section table to resolve translated addresses and dispatch calls into the live modules.
-For games using the AX DSP, `"dsp": "ax"` enables the AX task handshake. AX mixing is pending.
+For games using the AX DSP, `"dsp": "ax"` enables the AX task handshake. JAudio's own microcode is `"dsp": "zelda"`.
 
 ## The port form (`tools/gc_port_form.py`)
 
@@ -52,7 +53,7 @@ their result's low word is r4, and the translator's return kinds stop at 32 bits
 |---|---|
 | `runtime/gc_port.h` | what the generated C includes: `tc_rt.h`, `gc_sp`, the thunk and table shapes |
 | `runtime/gc.h` | the kit's own interface |
-| `runtime/gc_mem.c` | MEM1 (and its uncached and physical views), the locked cache, ARAM; `rd*`/`wr*`; a fault stops the run |
+| `runtime/gc_mem.c` | MEM1 (and its uncached and physical views), the locked cache, ARAM; `rd*`/`wr*`; the EFB window (0xc8000000: peeks read back, pokes dropped); a CPU read by a physical MEM1 address reads it (as Dolphin without the MMU; counted); any other fault stops the run |
 | `runtime/gc_call.c` | `tc_call`: one table slot per text word, thunk or role, the last call's r3/r4/f1 (as the callee found them unless it or its calls replace them), call stack and trace |
 | `runtime/gc_irq.c` | MSR[EE] (OSDisable/Enable/RestoreInterrupts as roles), PI causes taken at calls and in spins into the OS's own handlers (found from the exception stubs at 0x80003000), the decrementer (PPCMtdec/PPCMfdec), `gc_spin`; a device's completion raised a little later, dropped if the device is acknowledged or masked first |
 | `runtime/gc_thread.c` | the OS's threads as host fibers: OSSaveContext (wrapped role) binds a context to its fiber, OSLoadContext (role) returns from an interrupt, resumes another fiber or starts a new thread |
@@ -63,6 +64,7 @@ their result's low word is r4, and the translator's return kinds stop at 32 bits
 | `runtime/gc_si.c` | SI: port 1 a standard controller from the base's pad (`host_pads_read` once a frame: keyboard, gamepads, `--input`), polled at each retrace as SIPOLL asks (RDST, RDSTINT); ports 2 to 4 empty |
 | `runtime/gc_exi.c` | EXI: no memory card, the IPL ROM, clock and SRAM read as zeros |
 | `runtime/gc_dsp.c` | DSP mailboxes speaking the SDK's task protocol (boot greeting, DSP_INIT, MusyX frames then DSP_RESUME), ARAM DMA (the address registers' 10 high bits and 32-byte units), the audio DMA's registers, AI's sample counter |
+| `runtime/gc_dsp_zelda.c` | JAudio's DSP microcode (`"dsp": "zelda"`: The Wind Waker, Sunshine, Pikmin): its boot handshake, command queue and frame loop answered as the microcode does, voices not mixed yet (silent) |
 | `runtime/gc_musyx_dsp.c` | MusyX's microcode at the level of its command lists: voices (DSP ADPCM, PCM16, PCM8 from ARAM, loops and streams, 4-point resampling, envelope, nine sends, sub-frame updates), studios, aux buses, the final mix into the AI buffer |
 | `runtime/gc_ai.c` | the audio DMA played on the time base: each block group into the base's sound output (none headless), `GC_WAV`, AID; a block waits for the last AID to be taken and, with MusyX, for the frame it mixes |
 | `runtime/gc_os.c` | the boot block in low memory, the time base (40.5 MHz from the host's counter), the host roles (time base, 64-bit helpers) |

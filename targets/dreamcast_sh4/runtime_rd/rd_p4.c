@@ -5,8 +5,8 @@
  * Raw C stores through wr8/wr16/wr32 (rd_mem.c checks the range). Readable C stores through a pointer: the array is
  * kept reserved and inaccessible, so the store faults; the handler (rd_veh.c) asks rd_p4_fault, which decodes the
  * size of the storing instruction, opens the page and single-steps it, and rd_p4_step then logs the bytes stored and
- * closes the page again. A load faults and is not let through (the original's test run faults on it too:
- * TcFold.p4Read), and so does a store by an instruction the decoder does not know: the vector then differs, it can
+ * closes the page again. A load faults and is not let through (the original's test run reads 0 there:
+ * TcFold.getChunk; the vector differs), and so does a store by an instruction the decoder does not know: the vector then differs, it can
  * never match wrongly.
  *
  * Both pages sit at fixed addresses, so the runner links without ASLR (core/readable_check.link_flags): with it, a

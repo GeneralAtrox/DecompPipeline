@@ -67,6 +67,7 @@ typedef struct {
     u32 r[8];
     f64 f[8];
     u32 s[8];
+    u32 r12[1]; /* r12, at a call to a function that reads it on entry (MWCC's __ptmf_scall): its tc_inr(12u) */
 } TcArgs;
 
 u32 tc_call(u32 target, const TcArgs *args);

@@ -89,7 +89,12 @@ static int d3d_role(const XbpFn *f, XbCpu *c, u32 *result)
     u32 esp = c->esp, stack = esp + 4u;
     u32 regs[] = {0, c->eax, c->ecx, c->edx, c->ebx, esp, c->ebp, c->esi, c->edi};
     int handled;
-    if (f->fn && (!strcmp(f->name, "D3D_DestroyResource") || !strcmp(f->name, "D3DResource_Release"))) {
+    if (f->fn && !strcmp(f->name, "D3D_FreeContiguousMemory")) {
+        f->fn(c);
+        return 2;
+    }
+    if (f->fn && (!strcmp(f->name, "D3D_DestroyResource") || !strcmp(f->name, "D3D::DestroyResource") ||
+                  !strcmp(f->name, "D3DResource_Release"))) {
         u32 reg = f->arg_regs & 15u;
         u32 res = reg ? regs[reg] : A(0);
         /* The SDK's destructor returns its header to the guest heap. Kit

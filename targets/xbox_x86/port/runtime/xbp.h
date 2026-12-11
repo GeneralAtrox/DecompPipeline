@@ -78,6 +78,7 @@ u64 xbp_now_ms(void);
 void xbp_threads_run(u32 entry); /* the boot thread at entry, then every thread until all end */
 u32 xbp_thread_new(u32 sysr, u32 start, u32 ctx, u32 stack_size, u32 tls_size, int suspended);
 u32 xbp_thread_resume(u32 handle);  /* the suspend count before */
+void xbp_thread_ref(u32 kthread, int add);
 u32 xbp_thread_suspend(u32 handle); /* the suspend count before; the running thread stops here */
 s32 xbp_thread_priority(u32 kthread, s32 value, int set); /* the base priority before */
 void xbp_thread_yield(int kind, u64 wake_ms, u32 wait_on);

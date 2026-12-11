@@ -10,6 +10,9 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+
+#include "gba_wav.h"
 
 Gba gba_machine;
 static uint8_t *s_rom;
@@ -17,6 +20,7 @@ static AudioOut *s_audio;
 static int16_t s_samples[1024][2];
 static unsigned s_count, s_limit;
 static int s_exiting;
+static const char *s_wav_path;
 
 static void audio_sample(void *user, int16_t left, int16_t right)
 {
@@ -46,6 +50,7 @@ void gba_host_frame(void)
         else
             audio_out_rest(s_audio);
     }
+    if (!gba_wav_append(s_samples, s_count)) port_exit("GBA WAV write failed", PORT_EXIT_DISC);
     s_count = 0;
     gba_video_post();
     scene_dump_poll(frame);
@@ -67,7 +72,7 @@ static GbaSave save_type(const uint8_t *rom, size_t size)
 {
     static const struct { const char *text; GbaSave type; } ids[] = {
         {"FLASH1M_V", GBA_FLASH128}, {"FLASH512_V", GBA_FLASH64}, {"FLASH_V", GBA_FLASH64},
-        {"SRAM_V", GBA_SRAM}, {"SRAM_F_V", GBA_SRAM}
+        {"EEPROM_V", GBA_EEPROM}, {"SRAM_V", GBA_SRAM}, {"SRAM_F_V", GBA_SRAM}
     };
     for (unsigned i = 0; i < sizeof ids / sizeof ids[0]; ++i) {
         size_t len = strlen(ids[i].text);
@@ -98,12 +103,16 @@ static uint8_t *load_rom(const char *path, size_t *size)
     return data;
 }
 
-void port_exit(const char *why, int code)
+_Noreturn void port_exit(const char *why, int code)
 {
     if (!s_exiting) {
         s_exiting = 1;
         if (!session_replaying()) gba_save_flush(&gba_machine);
         if (s_audio) audio_out_close(s_audio);
+        if (!gba_wav_close() && !code) {
+            why = "GBA WAV finalization failed";
+            code = PORT_EXIT_DISC;
+        }
         port_log("gba: %s (%d), %u frames\n", why, code, gba_machine.frames);
         game_log_end(why, code, code != 0);
         port_log_flush();
@@ -116,12 +125,27 @@ static int own_option(const char *a, const char *v, const char **rom, const char
 {
     if (!v) return 0;
     if (!strcmp(a, "--rom")) *rom = v;
+    else if (!strcmp(a, "--audio-dump")) s_wav_path = v;
     else if (!strcmp(a, "--log")) *log = v;
     else if (!strcmp(a, "--frames")) s_limit = (unsigned)strtoul(v, NULL, 10);
     else if (!strcmp(a, "--save-dir")) host_set_save_dir(v);
     else if (!strcmp(a, "--fixed-clock")) host_set_fixed_clock(atoi(v) != 0);
     else return 0;
     return 2;
+}
+
+static int64_t cartridge_clock(void)
+{
+    HostTime now;
+    struct tm date = {0};
+    host_local_time(&now);
+    date.tm_year = now.year - 1900;
+    date.tm_mon = now.month - 1;
+    date.tm_mday = now.day;
+    date.tm_hour = now.hour;
+    date.tm_min = now.minute;
+    date.tm_sec = now.second;
+    return _mkgmtime64(&date);
 }
 
 int port_main(int argc, char **argv)
@@ -151,11 +175,16 @@ int port_main(int argc, char **argv)
         sprintf_s(save_name, sizeof save_name, "gba-%08x.sav", code);
     }
     gba_init(&gba_machine, s_rom, bytes, save_type(s_rom, bytes), save_name);
+    gba_machine.rtc_clock = cartridge_clock;
     if (!gba_video_open()) port_exit("GBA video initialization failed", PORT_EXIT_DISC);
     play = !g_gfx.headless && !g_gfx.warp && !host_fixed_clock() && !session_replaying() && input_live();
     port_options_start(play);
     port_speed_allow(play);
     cpu_present_thread_start(play);
+    if (s_wav_path) {
+        if (!gba_wav_open(s_wav_path)) port_exit("GBA WAV open failed", PORT_EXIT_DISC);
+        gba_machine.audio = audio_sample;
+    }
     if (play) {
         s_audio = audio_out_open(GBA_AUDIO_RATE);
         if (s_audio) {

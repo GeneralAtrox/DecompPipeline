@@ -83,136 +83,7 @@ static void spr_setup(void)
     for (u32 i = 0; i < 8u; i++) g_spr_prio[i] = (int)((R(0xf0 + (i & 6u)) >> (8 * (i & 1u))) & 7u), g_spr_ratio[i] = (int)((R(0x100 + (i & 6u)) >> (8 * (i & 1u))) & 31u);
 }
 
-static void nbg_setup(int n)
-{
-    Nbg *g = &g_n[n];
-    u32 bgon = R(0x20), chctl = n < 2 ? R(0x28) : R(0x2a), pnc = R(0x30 + 2u * (u32)n), plsz = (R(0x3a) >> (2 * n)) & 3u;
-    u32 mpofn = (R(0x3c) >> (4 * n)) & 7u, sh = n == 1 ? 8u : 0u;
-    static const u8 prio_reg[4] = {0xf8, 0xf8, 0xfa, 0xfa};
-    if (n == 0) cram_load(), spr_setup(); /* once a frame, with the first plane */
-    if (n == 4) {
-        sat_rbg0_setup(g);
-        return;
-    }
-    memset(g, 0, sizeof *g);
-    g->on = (bgon >> n) & 1;
-    if (!g->on) return;
-    g->maps = 2;
-    g->tpon = (bgon >> (8 + n)) & 1;
-    g->prio = (int)((R(prio_reg[n]) >> ((n & 1) ? 8 : 0)) & 7u);
-    g->pn1w = (pnc >> 15) & 1;
-    g->cnsm = (pnc >> 14) & 1;
-    g->splt = (int)((pnc >> 5) & 7u);
-    g->scn = (int)(pnc & 31u);
-    g->plw = (plsz & 1u) ? 2 : 1;
-    g->plh = (plsz & 2u) ? 2 : 1;
-    if (n < 2) {
-        g->charpx = (chctl >> sh) & 1u ? 16 : 8;
-        g->bitmap = (int)((chctl >> (sh + 1)) & 1u);
-        g->cc = (int)((chctl >> (sh + 4)) & 7u);
-        g->bmw = ((chctl >> (sh + 2)) & 2u) ? 1024 : 512;
-        g->bmh = ((chctl >> (sh + 2)) & 1u) ? 512 : 256;
-        g->bmpal = (int)((R(0x2c) >> sh) & 7u) << 4;
-    } else {
-        g->charpx = (chctl >> (4 * (n - 2))) & 1u ? 16 : 8;
-        g->cc = (int)((chctl >> (4 * (n - 2) + 1)) & 1u);
-    }
-    {
-        u32 pagebytes = (u32)(g->charpx == 8 ? 4096 : 1024) * (g->pn1w ? 2u : 4u);
-        u32 base = 0x40u + 4u * (u32)n;
-        u32 ab = R(base), cd = R(base + 2u);
-        u32 mp[4] = {ab & 0x3fu, (ab >> 8) & 0x3fu, cd & 0x3fu, (cd >> 8) & 0x3fu};
-        for (int i = 0; i < 4; i++) g->map[i] = (((mpofn << 6) | mp[i]) * pagebytes) & 0x7ffffu;
-        g->bmbase = (mpofn << 17) & 0x7ffffu;
-    }
-    if (n < 2) {
-        u32 o = 0x70u + 0x10u * (u32)n;
-        g->scx = ((R(o) & 0x7ffu) << 8) | (R(o + 2u) >> 8);
-        g->scy = ((R(o + 4u) & 0x7ffu) << 8) | (R(o + 6u) >> 8);
-        g->zx = ((R(o + 8u) & 7u) << 8) | (R(o + 10u) >> 8);
-        g->zy = ((R(o + 12u) & 7u) << 8) | (R(o + 14u) >> 8);
-    } else {
-        g->scx = (R(0x90u + 4u * (u32)(n - 2)) & 0x7ffu) << 8;
-        g->scy = (R(0x92u + 4u * (u32)(n - 2)) & 0x7ffu) << 8;
-    }
-    if (!g->zx) g->zx = 0x100;
-    if (!g->zy) g->zy = 0x100;
-    g->craoff = (int)((R(0xe4) >> (4 * n)) & 7u) << 8;
-    g->ccen = (int)((g_ccctl >> n) & 1u);
-    g->ccratio = (int)((R(n < 2 ? 0x108 : 0x10a) >> ((n & 1) ? 8 : 0)) & 31u);
-    g->sfpr = (int)((R(0xea) >> (2 * n)) & 3u), g->sfcc = (int)((R(0xee) >> (2 * n)) & 3u);
-    g->sfcode = (int)(((R(0x24) >> n) & 1u) ? R(0x26) >> 8 : R(0x26) & 0xffu);
-    g->pnsf = (int)(((pnc >> 9) & 1u) | ((pnc >> 7) & 2u));
-    if (n < 2) g->bmsf = (int)(((R(0x2c) >> (sh + 5)) & 1u) | ((R(0x2c) >> (sh + 3)) & 2u));
-}
-
-/* the dot at scroll-space (px, py): 1 and *rgb when it is opaque, and in *sf what the special functions read: bit 0 the
- * character's (or bitmap's) special priority bit SPR, bit 1 its special colour calculation bit SCC, bit 2 the dot's code is
- * one the special code (SFCODE) names, bit 3 the colour's MSB */
-static int nbg_dot(Band *b, const Nbg *g, u32 px, u32 py, u32 *rgb, u32 *sf)
-{
-    u32 base, dot, idx, pal = 0, chsf = (u32)g->pnsf, cidx;
-    int cx, cy;
-    if (g->bitmap) {
-        b->lt = sat_text_v2_bm >> (u32)(g - g_n) & 1u; /* clearer text: this bitmap has lettering (the map says where) */
-        px &= (u32)g->bmw - 1u; /* every size here is a power of two: masks and shifts, not a divide per pixel per layer */
-        py &= (u32)g->bmh - 1u;
-        cx = (int)px;
-        cy = (int)py;
-        base = g->bmbase;
-        pal = (u32)g->bmpal;
-        chsf = (u32)g->bmsf;
-        switch (g->cc) {
-        case 0: dot = vb(base + (py * (u32)g->bmw + px) / 2u); dot = (px & 1u) ? dot & 15u : dot >> 4; break;
-        case 1: dot = vb(base + py * (u32)g->bmw + px); break;
-        case 2:
-        case 3: dot = vw(base + (py * (u32)g->bmw + px) * 2u); break;
-        default: dot = vl(base + (py * (u32)g->bmw + px) * 4u); break;
-        }
-    } else {
-        u32 cs = (u32)g->charpx, csh = cs == 16u ? 4u : 3u, x, y, charnum, cellidx, cellbytes, cxx, cyy, key;
-        int hf, vf, layer = (int)(g - g_n);
-        px &= 512u * (u32)g->plw * (u32)g->maps - 1u;
-        py &= 512u * (u32)g->plh * (u32)g->maps - 1u;
-        key = (py >> csh) << 16 | (px >> csh);
-        x = px & 511u;
-        y = py & 511u;
-        if (b->cell[layer].key != key) { /* a new cell: its name, and whether clearer text took it as lettering */
-            SatV2Name nm;
-            sat_v2_name_at(g, px, py, &nm);
-            b->cell[layer].key = key, b->cell[layer].charnum = nm.charnum, b->cell[layer].pal = nm.pal, b->cell[layer].sf = nm.sf;
-            b->cell[layer].hf = nm.hf, b->cell[layer].vf = nm.vf, b->cell[layer].tag = g_v2on ? sat_text_v2_tag(layer, nm.charnum, nm.pal, nm.hf, nm.vf) : 0u;
-        }
-        charnum = b->cell[layer].charnum, pal = b->cell[layer].pal, hf = b->cell[layer].hf, vf = b->cell[layer].vf, chsf = b->cell[layer].sf, b->lt = b->cell[layer].tag;
-        cxx = x & (cs - 1u);
-        cyy = y & (cs - 1u);
-        if (hf) cxx = cs - 1u - cxx;
-        if (vf) cyy = cs - 1u - cyy;
-        cellidx = (cyy / 8u) * 2u + cxx / 8u;
-        cellbytes = g->cc == 0 ? 32u : g->cc == 1 ? 64u : g->cc <= 3 ? 128u : 256u;
-        base = charnum * 0x20u + (cs == 16u ? cellidx * cellbytes : 0u);
-        cx = (int)(cxx & 7u);
-        cy = (int)(cyy & 7u);
-        switch (g->cc) {
-        case 0: dot = vb(base + (u32)cy * 4u + (u32)cx / 2u); dot = (cx & 1) ? dot & 15u : dot >> 4; break;
-        case 1: dot = vb(base + (u32)cy * 8u + (u32)cx); break;
-        case 2:
-        case 3: dot = vw(base + ((u32)cy * 8u + (u32)cx) * 2u); break;
-        default: dot = vl(base + ((u32)cy * 8u + (u32)cx) * 4u); break;
-        }
-    }
-    switch (g->cc) {
-    case 0: if (dot == 0 && !g->tpon) return 0; idx = ((pal & 0x7fu) << 4) | dot; break;
-    case 1: if (dot == 0 && !g->tpon) return 0; idx = ((pal & 0x70u) << 4) | dot; if (g == &g_n[1]) b->hist[(idx + (u32)g->craoff) & 0x7ffu]++; break;
-    case 2: if ((dot & 0x7ffu) == 0 && !g->tpon) return 0; idx = dot & 0x7ffu; break;
-    case 3: if (!(dot & 0x8000u) && !g->tpon) return 0; *rgb = sat_rgb555(dot); *sf = chsf | (dot >> 12 & 8u); return 1;
-    default: if (!(dot & 0x80000000u) && !g->tpon) return 0; *rgb = ((dot & 0xffu) << 16) | (dot & 0xff00u) | ((dot >> 16) & 0xffu); *sf = chsf | (dot >> 28 & 8u); return 1;
-    }
-    cidx = (idx + (u32)g->craoff) & sat_cram_mask;
-    *rgb = sat_cram[cidx];
-    *sf = chsf | (((u32)g->sfcode >> ((dot >> 1) & 7u) & 1u) << 2) | ((u32)g_cram_msb[cidx] << 3);
-    return 1;
-}
+#include "sat_vdp2_plane.h"
 
 /* a plane's dot's priority and colour calculation, with the special functions (SFPRMD, SFCCMD) applied: per character the
  * priority's LSB is the name's SPR bit and the calculation only where its SCC bit is set; per dot only where the dot's
@@ -242,7 +113,14 @@ static __inline void spr_split(u32 w, u32 type, u32 *ppr, u32 *pcc, u32 *pdc)
     case 5: pr = (w >> 12) & 7u; cc = (w >> 11) & 1u; dc = w & 0x7ffu; break;
     case 6: pr = (w >> 12) & 7u; cc = (w >> 10) & 3u; dc = w & 0x3ffu; break;
     case 7: pr = (w >> 12) & 7u; cc = (w >> 9) & 7u; dc = w & 0x1ffu; break;
-    default: pr = (w >> 7) & 1u; cc = 0; dc = w & 0x7fu; break;
+    default: {
+        static const u8 dot[8] = {0x7f, 0x3f, 0x3f, 0x3f, 0xff, 0xff, 0xff, 0xff};
+        if (!sat_v1g_replay) { pr = (w >> 7) & 1u, cc = 0u, dc = w & 0x7fu; break; }
+        pr = type == 11u || type == 15u ? 0u : type == 10u || type == 14u ? (w >> 6) & 3u : (w >> 7) & 1u;
+        cc = type == 11u || type == 15u ? (w >> 6) & 3u : type == 9u || type == 13u ? (w >> 6) & 1u : 0u;
+        dc = w & dot[type & 7u];
+        break;
+    }
     }
     *ppr = pr, *pcc = cc, *pdc = dc;
 }
@@ -250,14 +128,16 @@ static __inline void spr_split(u32 w, u32 type, u32 *ppr, u32 *pcc, u32 *pdc)
 int sat_v2_word_rgb(u32 w, u32 *rgb)
 {
     u32 pr, cc, dc;
-    if ((g_spctl & 0x20u) && (w & 0x8000u)) return *rgb = sat_rgb555(w), 1;
+    if ((!sat_v1g_replay || (g_spctl & 15u) < 8u) && (g_spctl & 0x20u) && (w & 0x8000u)) return *rgb = sat_rgb555(w), 1;
     spr_split(w, g_spctl & 15u, &pr, &cc, &dc);
     return dc ? (*rgb = sat_cram_rgb(dc + g_spr_craoff), 1) : 0;
 }
 static int spr_dot(const u8 *fb, u32 x, u32 y, u32 *rgb, int *prio, int *ccen, int *ratio)
 {
-    u32 o = (((y << g_spr_sh) + x + g_spr_ox) * 2u) & g_spr_mask, w = ((u32)fb[o] << 8) | fb[o + 1], type = g_spctl & 15u, pr, cc, dc, code, msb;
-    if ((g_spctl & 0x20u) && (w & 0x8000u)) { /* RGB data */
+    u32 o = (((y << g_spr_sh) + x + g_spr_ox) * 2u) & g_spr_mask;
+    u32 w = sat_replay_v1_bytes() ? sat_replay_sprite_word(fb, g_w, x, y) : (u32)fb[o] << 8 | fb[o + 1];
+    u32 type = g_spctl & 15u, pr, cc, dc, code, msb;
+    if ((!sat_v1g_replay || type < 8u) && (g_spctl & 0x20u) && (w & 0x8000u)) { /* RGB data */
         *rgb = sat_rgb555(w);
         pr = 0;
         cc = 0;
@@ -329,14 +209,14 @@ static void rows(void *ctx, unsigned band, unsigned bands)
         int act[5], each[6], na = 0, spr;
         SatWinLine wl;
         if (xa >= xe) continue; /* part(): no lettering on this line */
-        back = sat_rgb555(vw(back + (bklines ? y * 2u : 0u)));
+        back = sat_rgb555(vw(back + (bklines ? sat_replay_v2_line(y) * 2u : 0u)));
         sat_win_line(&wl, y, g_n);
         spr = (sat_layer_mask & 1u) && !sat_win_span(&wl, 0, x0, g_ww, &each[5]);
         for (int i = 0; i < g_nact; i++)
-            if (!sat_win_span(&wl, g_act[i] + 1, x0, g_ww, &each[na]) && (g_act[i] < 4 || sat_rbg0_row(&b->rot, y, x0, g_ww, b->rx, b->ry, b->rok))) act[na++] = g_act[i];
+            if (!sat_win_span(&wl, g_act[i] + 1, x0, g_ww, &each[na]) && (g_act[i] < 4 || sat_rbg0_row(&b->rot, sat_replay_v2_line(y), x0, g_ww, b->rx, b->ry, b->rok))) act[na++] = g_act[i];
         for (u32 wx = xa, x = xa - g_ox; wx < xe; wx++, x++) { /* x: the screen's, before it when widened */
             Top t = {-1, -1, 0, 0, 0, 0, 0u, 0u}, tw = t; /* tw: with the lettering, at a dot clearer text took it from */
-            u32 rgb, sf, spx = w > 512u ? x / 2u : x, mk = 0, lt = 0, id;
+            u32 rgb, sf, spx = w > 512u && !sat_replay_v1_bytes() ? x / 2u : x, mk = 0, lt = 0, id;
             int pr, cce, rat, np, ncc, sa = spr && !(each[5] && sat_win_hide(&wl, 0, x));
             if (sa && !g_gpu) { /* with g_gpu the GPU places the sprite (sat_v2g.c) */
                 if (spr_dot(g_spr_fb, spx, y, &rgb, &pr, &cce, &rat) && pr) top(&t, L_SPR, pr, rgb, cce, rat);

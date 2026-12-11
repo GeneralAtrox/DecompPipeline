@@ -8,10 +8,7 @@
  * sprite covers the target dots of the Saturn dots it covers and the same walk runs on finer lines. Lines and polylines
  * stay one Saturn dot thick. Shadow and half-transparent read a copy of their box; the others are drawn in runs.
  *  Back to the CPU's VDP1: for the run when the game reads or writes a VDP1 framebuffer (sat_vdp.c; logged), for a
- *  list when the screen is high resolution or VDP1 is in an 8-bit or rotation mode. VDP2 then shows the CPU's.
- *  Design: C:\Projects\SegaSaturn\Robopit\.work\gpu\DESIGN.md.
- *
- * The commands become records in sat_v1g_rec.c; this file holds the targets, the draws and the switches.
+ *  list when the live screen is high resolution or VDP1 is in an 8-bit or rotation mode.
  *
  * Nearest existing: sat_vdp1.c (the software VDP1: the same commands drawn on the CPU at the Saturn's resolution);
  * pvr/ draws the Dreamcast's lists on D3D11, another chip. */
@@ -26,7 +23,7 @@
 enum { MAXREC = 32768 };
 typedef struct { int kmap[4], kmisc[4]; float krt[4]; int kfill[4]; } Konst;
 
-int sat_v1g_listing;
+int sat_v1g_listing, sat_v1g_replay;
 SatGpuMap sat_gpu_map;
 static int g_want, g_choice = -1, g_fine = 1, g_plant, g_fail, g_ready, g_check; /* --vdp1 check: both drawn, compared, the CPU's shown */
 static u32 g_lists, g_fail_vb, g_bad;
@@ -191,7 +188,7 @@ static void konst(int base, int fill, const int *box)
     Konst k;
     memset(&k, 0, sizeof k);
     k.kmap[0] = sat_gpu_map.nx, k.kmap[1] = sat_gpu_map.dx, k.kmap[2] = sat_gpu_map.ny, k.kmap[3] = sat_gpu_map.dy;
-    k.kmisc[0] = base, k.kmisc[1] = sat_gpu_map.ox, k.kmisc[2] = g_fine | (g_plant == 1 ? 2 : 0) | (g_plant == 2 ? 4 : 0), k.kmisc[3] = fill;
+    k.kmisc[0] = base, k.kmisc[1] = sat_gpu_map.ox, k.kmisc[2] = g_fine | (g_plant == 1 ? 2 : 0) | (g_plant == 2 ? 4 : 0) | sat_replay_v1_shader_flags(), k.kmisc[3] = fill;
     k.krt[0] = (float)sat_gpu_map.vw, k.krt[1] = (float)sat_gpu_map.vh;
     if (box) memcpy(k.kfill, box, sizeof k.kfill);
     ID3D11DeviceContext_UpdateSubresource(g_gfx.ctx, (ID3D11Resource *)g_kb, 0, NULL, &k, 0, 0);
@@ -227,15 +224,14 @@ static void unbind(void)
 
 static int imin(int a, int b) { return a < b ? a : b; }
 
-/* target i from the CPU's framebuffer fb (512 dots a line, big-endian words), each target pixel from the dot it maps to:
- * what the lists drawn on the CPU since the GPU's last (or before the target was made) left there. In the wide view the dots
- * left and right of the Saturn's screen start as 0. */
+/* Upload the guest framebuffer and leave the widened columns clear. */
 static void upload(int i, const u8 *fb)
 {
     const SatGpuMap *m = &sat_gpu_map;
     u16 *px = (u16 *)malloc((size_t)m->vw * m->vh * 2u);
     if (!px) return;
-    for (u32 y = 0; y < m->vh; y++)
+    if (sat_v1g_replay) sat_replay_v1_upload(px, fb, m->vw, m->vh);
+    else for (u32 y = 0; y < m->vh; y++)
         for (u32 x = 0, sy = (u32)((int)y * m->dy / m->ny); x < m->vw; x++) {
             int sx = (int)x * m->dx / m->nx - m->ox;
             px[y * m->vw + x] = sy < 256u && sx >= 0 && sx < 512 ? (u16)(fb[(sy * 512u + (u32)sx) * 2u] << 8 | fb[(sy * 512u + (u32)sx) * 2u + 1u]) : 0;
@@ -292,6 +288,7 @@ static int frame_ok(u32 *sw, u32 *h)
     u32 tvmr = ((u32)sat_v1_reg[0] << 8) | sat_v1_reg[1], fbcr = ((u32)sat_v1_reg[2] << 8) | sat_v1_reg[3];
     *sw = (hres & 2u ? 640u : 320u) + ((hres & 1u) ? (hres & 2u ? 64u : 32u) : 0u);
     *h = vres == 0 ? 224u : vres == 1 ? 240u : 256u;
+    if (sat_v1g_replay) return *sw = sat_replay_v1_width(), *h = sat_replay_v1_height(), !(tvmr & 6u);
     return *sw <= 352u && !(tvmr & 7u) && !(fbcr & 8u);
 }
 

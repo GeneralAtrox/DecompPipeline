@@ -1,8 +1,8 @@
 /* P4 operand-cache address array stores (0xF4000000..0xF4FFFFFF): the game invalidates the cache by writing its
  * address array (Toy Commander 8c04c230: 512 stores of 0 at a stride of 0x20). Such a store changes no RAM; the
  * oracle (TcOracle.collect) logs each address written with its last value as W lines, and so does the runner here,
- * so the stores are compared like memory writes. Reads stay faults (what they return is cache state, not modelled);
- * the oracle faults on them too (TcFold.p4Read), also on a read of bytes the run stored there. Stores to QACR0/1
+ * so the stores are compared like memory writes. A read returns 0, an empty cache's tags (tc_rt.c check), as the
+ * oracle's does (TcFold.getChunk), also after a store there. Stores to QACR0/1
  * (0xFF000038..0xFF00003F, the store queues' area: Spawn 8c05fec2) are logged the same way (TcExit.p4). */
 #include <stdio.h>
 #include <stdlib.h>

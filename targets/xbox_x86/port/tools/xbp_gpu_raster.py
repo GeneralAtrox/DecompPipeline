@@ -12,7 +12,68 @@ import numpy as np
 
 import xbp_gpu_combiner
 
-LINEAR = {0x10: 0x02, 0x11: 0x05, 0x12: 0x06, 0x1C: 0x03, 0x1D: 0x04, 0x1E: 0x07}  # LIN_* code: its swizzled twin
+LINEAR = {0x10: 0x02, 0x11: 0x05, 0x12: 0x06, 0x1C: 0x03, 0x1D: 0x04, 0x1E: 0x07, 0x2E: 0x2A}
+BPP = {2: 2, 3: 2, 4: 2, 5: 2, 6: 4, 7: 4, 0x0B: 1, 0x28: 2, 0x2A: 4}
+TEXTURE_MODES = {0, 1, 4, 6, 7, 9, 0x11}
+
+
+def surface_shape(ref, obj):
+    fmt, size = ref.rd32(obj + 12), ref.rd32(obj + 16)
+    return ((size >> 12 & 0xFFF) + 1, (size & 0xFFF) + 1) if size else (1 << (fmt >> 24 & 15), 1 << (fmt >> 20 & 15))
+
+
+def surface_key(ref, obj):
+    # Surface-level headers and their parent texture share the same backing bytes.
+    return (ref.rd32(obj + 4) & 0x03FFFFFF or obj, surface_shape(ref, obj))
+
+
+def color_surface(ref, obj, create=False):
+    if obj == ref.backbuffer:
+        return ref.back_color
+    if ref.rd32(obj) >> 16 & 7 != 5:
+        return None
+    key = surface_key(ref, obj)
+    if create and key not in ref.targets:
+        ref.targets[key] = np.zeros((*key[1], 4), np.float32)
+    return ref.targets.get(key)
+
+
+def bind_target(ref):
+    color = color_surface(ref, ref.rt, create=True)
+    if color is None:
+        return False
+    ref.color = color
+    ref.h, ref.w = color.shape[:2]
+    if not ref.zs:
+        ref.depth = ref.back_depth if not ref.backbuffer and not ref.rt else None
+    else:
+        key = surface_key(ref, ref.zs)
+        if key not in ref.depth_surfaces:
+            ref.depth_surfaces[key] = np.ones(key[1], np.float32)
+        depth = ref.depth_surfaces[key]
+        ref.depth = depth if depth.shape[0] >= ref.h and depth.shape[1] >= ref.w else None
+    return True
+
+
+def copy_rects(ref, source, rects, count, dest, points):
+    src = color_surface(ref, source)
+    if src is None or not dest or source == dest:
+        return False
+    h, w = src.shape[:2]
+    dh, dw = ref.back_color.shape[:2] if dest == ref.backbuffer else surface_shape(ref, dest)
+    regions = []
+    for i in range(count if rects else 1):
+        l, t, r, b = struct.unpack("<4I", ref.rd(rects + i * 16, 16)) if rects else (0, 0, w, h)
+        x, y = struct.unpack("<2I", ref.rd(points + i * 8, 8)) if points else (l, t)
+        if not (l < r <= w and t < b <= h and x + r - l <= dw and y + b - t <= dh):
+            return False
+        regions.append((l, t, r, b, x, y))
+    dst = color_surface(ref, dest, create=True) if regions else None
+    if dst is None or dst is src:
+        return False
+    for l, t, r, b, x, y in regions:
+        dst[y:y + b - t, x:x + r - l] = src[t:b, l:r]
+    return True
 
 
 def _cmp(n, a, b):
@@ -64,6 +125,12 @@ def texture(self, s):
         return None
     data, fmtw, sizew = self.rd32(res + 4) & 0x03FFFFFF, self.rd32(res + 12), self.rd32(res + 16)
     code = (fmtw >> 8) & 0xFF
+    key = surface_key(self, res)
+    if key in self.targets and (self.rt == self.backbuffer or key != surface_key(self, self.rt)):
+        return self.targets[key], code in LINEAR
+    if key in self.depth_surfaces and code in (0x2A, 0x2E):
+        d = self.depth_surfaces[key]
+        return np.stack((d, np.ones_like(d), np.zeros_like(d), np.zeros_like(d)), -1), code in LINEAR
     if code in (0x0C, 0x0E, 0x0F):
         w, h = 1 << ((fmtw >> 20) & 0xF), 1 << ((fmtw >> 24) & 0xF)
         pitch = 8 if code == 0x0C else 16
@@ -74,7 +141,7 @@ def texture(self, s):
                 data += pitch
         return pixels[:h, :w].astype(np.float32) / 255, False
     linear, base = code in LINEAR, LINEAR.get(code, code)
-    bpp = {2: 2, 3: 2, 4: 2, 5: 2, 6: 4, 7: 4, 0x0B: 1}.get(base, 0)
+    bpp = BPP.get(base, 0)
     if not bpp:
         return None
     if linear:
@@ -92,7 +159,11 @@ def texture(self, s):
         return np.stack(rgba, -1).astype(np.float32), linear
     v = np.ascontiguousarray(raw).view("<u4" if bpp == 4 else "<u2").reshape(h, w).astype(np.int64)
     one = np.ones((h, w))
-    if bpp == 4:
+    if base == 0x28:
+        rgba = [np.zeros_like(v), (v >> 8) / 255.0, (v & 255) / 255.0, one]
+    elif base == 0x2A:
+        rgba = [(v >> 8) / 16777215.0, one, np.zeros_like(v), np.zeros_like(v)]
+    elif bpp == 4:
         rgba = [v >> 16 & 255, v >> 8 & 255, v & 255, (v >> 24) if base == 6 else one * 255]
         rgba = [c / 255.0 for c in rgba]
     elif base == 5:
@@ -157,27 +228,65 @@ def fog_factor(self, coord):
     return np.clip(np.abs(factor) if 0x802 <= mode <= 0x804 else factor, 0, 1)
 
 
+def _signed_byte(component):
+    byte = component * 255
+    return np.maximum(-1, np.where(byte >= 128, byte - 256, byte) / 127)
+
+
+def _dot_map(rgb, mode):
+    byte = rgb * 255
+    if mode == 1:
+        return (byte - 128) / 127
+    if mode == 2:
+        return np.where(byte >= 128, byte - 255.5, byte + 0.5) / 127.5
+    return _signed_byte(rgb) if mode == 3 else rgb
+
+
 def _program(self, words, dif, spec, coords, fog):
     textures = []
+    dots = {}
     for stage in range(4):
         mode = words[54] >> (5 * stage) & 31
         uv = coords[:, stage]
-        if mode == 0:
+        dep = (words[56] >> (8 + 4 * stage)) & 15 if stage >= 2 else 0
+        if mode in (0, 0x11):
             pixels = np.zeros_like(dif)
-            pixels[:, 3] = 1
+            if mode == 0:
+                pixels[:, 3] = 1
         elif mode == 1:
             q = np.where(uv[:, 3:4] == 0, 1, uv[:, 3:4])
             pixels = self.sample(stage, uv[:, :2] / q)
         elif mode == 4:
             pixels = np.clip(uv, 0, 1)
-        else:
-            raise ValueError(f"unsupported NV2A texture mode 0x{mode:02x} on stage {stage}")
+        if mode in (0x11, 9):
+            mapping = (words[55] >> (4 * (stage - 1))) & 15
+            dots[stage] = np.sum(uv[:, :3] * _dot_map(textures[dep][:, :3], mapping), axis=1)
+            if mode == 9:
+                pixels = self.sample(stage, np.column_stack((dots[stage - 1], dots[stage])))
+        elif mode in (6, 7):
+            prev = textures[dep]
+            m00, m01, m11, m10, scale, offset = struct.unpack("<6f", struct.pack("<6I", *self.tss[stage][22:28]))
+            bump = _signed_byte(prev[:, [2, 1]]) @ np.array(((m00, m01), (m10, m11)))
+            pixels = self.sample(stage, uv[:, :2] + bump)
+            if mode == 7:
+                pixels[:, :3] *= (prev[:, 0] * scale + offset)[:, None]
         textures.append(pixels)
     return xbp_gpu_combiner.evaluate(words, dif, spec, fog, textures, argb)
 
 
 def unsupported_texture_mode(words):
-    return next((mode for i in range(4) if (mode := words[54] >> (5 * i) & 31) not in (0, 1, 4)), None)
+    modes = tuple(words[54] >> (5 * i) & 31 for i in range(4))
+    for stage, mode in enumerate(modes):
+        if mode not in TEXTURE_MODES:
+            return mode
+        if mode in (6, 7, 9, 0x11):
+            dep = (words[56] >> (8 + 4 * stage)) & 15 if stage >= 2 else 0
+            if dep >= stage:
+                return mode
+        if mode in (9, 0x11):
+            if ((words[55] >> (4 * (stage - 1))) & 15) > 3 or (mode == 9 and modes[stage - 1] != 0x11):
+                return mode
+    return None
 
 
 def combine(self, dif, spec, attrs):
@@ -252,13 +361,15 @@ def raster(self, idx, sx, sy, sz, iw, col, uv):
     z = b @ sz[idx].astype(np.float64)
     pw = b * iw[idx]
     total = pw.sum(1, keepdims=True)
-    valid = total[:, 0] > 0
+    near, far = (0.0, 1.0) if self.pretransformed() else self.vp[4:6]
+    valid = (total[:, 0] > 0) & (z >= near) & (z <= far)
     if not valid.any():
         return
     ys, xs, z, pw = ys[valid], xs[valid], z[valid], pw[valid] / total[valid]
     dif, spec = (pw @ col[idx, k].astype(np.float64) for k in range(2))
     src = self.combine(dif, spec, pw @ uv[idx])
-    keep = _cmp(self.simple[0x15], z, self.depth[ys, xs]) if self.zenable else np.ones(len(z), bool)
+    depth_enabled = self.zenable and self.depth is not None
+    keep = _cmp(self.simple[0x15], z, self.depth[ys, xs]) if depth_enabled else np.ones(len(z), bool)
     if self.simple[0] & 1:
         keep &= _cmp(self.simple[0xF], src[:, 3], (self.simple[0x10] & 255) / 255.0)
     ys, xs, src, z = ys[keep], xs[keep], src[keep], z[keep]
@@ -272,5 +383,5 @@ def raster(self, idx, sx, sy, sz, iw, col, uv):
     m = self.simple[0x16]
     mask = np.array([m >> 16 & 1, m >> 8 & 1, m & 1, m >> 24 & 1], bool)
     self.color[ys, xs] = np.where(mask, np.round(np.clip(out, 0, 1) * 255) / 255, dst)
-    if self.zenable and self.simple[0x17]:
+    if depth_enabled and self.simple[0x17]:
         self.depth[ys, xs] = z

@@ -121,3 +121,22 @@ def exit_f2(blocks, types):
             rets += [s for s in b.term.default if isinstance(s, Ret)]
         for r in rets:
             r.xr = [x for x in r.xr if x[:2] != (2, "f")] + [(2, "f", Var("f2", types["f2"]))]
+
+
+def reads_r12_on_entry(dol, a, limit=8):
+    """True when the function at a reads r12 before anything writes it, in its first straight-line instructions: MWCC's
+    __ptmf_scall (lwz r0,0(r12)) takes the member pointer there. A call to one passes r12 (TcArgs.r12), and the function
+    starts r12 from tc_inr(12u). Only a D-form load, store or addi based on r12 counts as a read; any other instruction
+    naming r12, and any branch, ends the look."""
+    for k in range(limit):
+        if not dol.has(a + 4 * k, 4):
+            return False
+        w = dol.u32(a + 4 * k)
+        op, rd, ra = w >> 26, (w >> 21) & 31, (w >> 16) & 31
+        if op in (16, 18, 19):
+            return False
+        if (32 <= op <= 55 or op in (14, 15)) and ra == 12:
+            return True
+        if 12 in (rd, ra) or op == 31 and (w >> 11) & 31 == 12:
+            return False
+    return False

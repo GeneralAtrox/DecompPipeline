@@ -8,16 +8,15 @@ transparent dots (or TPON); the sprite layer from VDP1's framebuffer (sprite
 types 0-7 and the 8-bit types 8-15 read from each word's low byte, RGB dots with SPCLMD in types 0-7, priorities
 PRISA..PRISD, colour calculation by SPCCCS/SPCCN and CCRSA..CCRSD); the sprite window (SPWINEN: in types 2-7 the dots
 whose bit 15, SD, is set and that are not RGB dots; its enable and area in each layer's window control byte, with W0 and
-W1 through the AND/OR logic); special colour calculation by the colour's MSB (SFCCMD mode 3); per dot
+W1 through the AND/OR logic); special priority and colour calculation by character, dot code or colour MSB; per dot
 the top two layers by priority (a later layer in sprite, NBG0..NBG3 order only wins with a higher one; 0 hides); the
 top layer's colour calculation with the second (ratio (31-r):(r+1) of 32, or added and held at 255: CCMD); colour offset
 A or B (9-bit signed, held at 0..255) by CLOFEN/CLOFSL; the back screen (one colour or per line). 5-bit channels show
 as c << 3 | c >> 2. A pack using what this does not model (RBG1, rotation parameter B, coefficients in colour RAM or their line colour, the
-colour calculation or rotation parameter windows, vertical line or cell scroll, special priority modes, special colour
-calculation per character or per dot (SFCCMD 1 and 2), mosaic, line colour or shadow screens, an 8-bit VDP1 framebuffer
-(TVMR bit 0), and a sprite window that holds any dot: the manual this follows does not settle whether an SD dot also
+colour calculation or rotation parameter windows, vertical line or cell scroll, reserved special priority mode,
+mosaic, line colour or shadow screens, VDP1 rotation or dedicated monitor mode, and a sprite window that holds any dot: the manual this follows does not settle whether an SD dot also
 shows, so a frame whose sprite window is not empty is not compared; the helpers' own lists) is named in unsupported and
-the oracle does not compare its picture. v1_view(pack, fb_words) is pass_000.png's picture.
+the oracle does not compare its picture. Each pack contains one field. v1_view(pack, fb_words) is pass_000.png's picture.
 
 Nearest existing: port/saturn/sat_vdp2.c - the composer under test (C, banded, windows, RBG0, Clearer text); a
 reference must not share its code to be an answer key.
@@ -61,17 +60,13 @@ def cram_table(p):
 
 def unsupported(p):
     r2, out = p.r2, sat_ref_vdp2_rot.unsupported(p) + sat_ref_vdp2_win.unsupported(p, p.size()[1])
-    if r2(0xEA):
-        out.append("special priority mode")
-    if any(((r2(0xEE) >> (2 * n)) & 3) in (1, 2) for n in range(5)):
-        out.append("special colour calculation per character or per dot")
+    if any(((r2(0xEA) >> (2 * n)) & 3) == 3 for n in range(5)):
+        out.append("reserved special priority mode")
     for off, name in ((0x22, "mosaic"), (0xE8, "line colour screen"), (0xE2, "shadow")):
         if r2(off):
             out.append(name)
-    if p.v1_reg[1] & 1:
-        out.append("8-bit VDP1 framebuffer")
-    if ((r2(0) >> 6) & 3) == 3:
-        out.append("double-density interlace")
+    if p.v1_reg[1] & 6:
+        out.append("VDP1 rotation or dedicated monitor mode")
     return out
 
 
@@ -79,11 +74,18 @@ def _fb_array(fb_words):
     return np.asarray(fb_words, dtype=np.int64).reshape(256, 512)
 
 
+def _sprite_words(p, fbw, w, h):
+    xs = np.arange(w)
+    if p.v1_reg[1] & 1:
+        xs = xs if w > 512 else xs * 2
+        return (fbw[:h, xs // 2] >> (8 * (1 - xs % 2))) & 255
+    return fbw[:h, xs // 2 if w > 512 else xs]
+
+
 def _sprite(p, fbw, w, h, crgb, cmsb, cmask):
     r2 = p.r2
     spctl = r2(0xE0)
-    xs = np.arange(w) // 2 if w > 512 else np.arange(w)
-    word = fbw[:h, :][:, xs]
+    word = _sprite_words(p, fbw, w, h)
     pr, ccb, dc, is_rgb, sd = sprite_fields(p, word)
     idx = (dc + ((r2(0xE6) >> 4) & 7) * 256) & cmask
     rgb = np.where(is_rgb, rgb555(word), crgb[idx])
@@ -108,7 +110,7 @@ def compose(p, fb_words):
     crgb, cmsb, cmask = cram_table(p)
     r2, vram = p.r2, p.v2_vram
     bk = ((r2(0xAC) & 7) << 16 | r2(0xAE)) * 2
-    lines = np.arange(h) * 2 if r2(0xAC) & 0x8000 else np.zeros(h, dtype=np.int64)
+    lines = p.vdp2_line(np.arange(h)) * 2 if r2(0xAC) & 0x8000 else np.zeros(h, dtype=np.int64)
     back = rgb555(np.array([vram[(bk + o) & 0x7FFFF] << 8 | vram[(bk + o + 1) & 0x7FFFF] for o in lines]))[:, None] * np.ones((1, w), dtype=np.int64)
     sprite, sw = _sprite(p, _fb_array(fb_words), w, h, crgb, cmsb, cmask)
     layers = [sprite] + [sat_ref_vdp2_plane.layer(p, n, w, h, crgb, cmask, cmsb) for n in range(5)]
@@ -146,8 +148,7 @@ def v1_view(p, fb_words):
     """pass_000.png's picture: (h x w x 4 uint8) VDP1's words through the sprite layer's colours, alpha 0 where no dot."""
     w, h = p.size()
     crgb, _, cmask = cram_table(p)
-    xs = np.arange(w) // 2 if w > 512 else np.arange(w)
-    word = _fb_array(fb_words)[:h, :][:, xs]
+    word = _sprite_words(p, _fb_array(fb_words), w, h)
     _, _, dc, is_rgb, _ = sprite_fields(p, word)
     rgb = np.where(is_rgb, rgb555(word), crgb[(dc + ((p.r2(0xE6) >> 4) & 7) * 256) & cmask])
     on = is_rgb | (dc != 0)

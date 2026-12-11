@@ -37,7 +37,7 @@ def extents(p, d, h):
     """Window d's (first X, last X, raw start, raw end) per screen line: first > last where it covers no dot of the line."""
     r2, o = p.r2, 0xC0 + 8 * d
     if r2(0xD8 + 4 * d) & 0x8000:
-        a = _table(p, 0xD8 + 4 * d) + 4 * np.arange(h, dtype=np.int64)
+        a = _table(p, 0xD8 + 4 * d) + 4 * p.vdp2_line(np.arange(h, dtype=np.int64))
         xs, xe = _words(p, a) & 0x3FF, _words(p, a + 2) & 0x3FF
     else:
         xs, xe = np.full(h, r2(o) & 0x3FF, dtype=np.int64), np.full(h, r2(o + 4) & 0x3FF, dtype=np.int64)
@@ -74,7 +74,7 @@ def line_scroll(p, n, h, scx, zx):
     sc = (p.r2(0x9A) >> (8 * n)) & 0xFF
     if not sc & 0x0E:
         return lscx, lzx
-    a = _table(p, 0xA0 + 4 * n) + (np.arange(h, dtype=np.int64) >> ((sc >> 4) & 3)) * 4 * bin(sc & 0x0E).count("1")
+    a = _table(p, 0xA0 + 4 * n) + (p.vdp2_line(np.arange(h, dtype=np.int64)) >> ((sc >> 4) & 3)) * 4 * bin(sc & 0x0E).count("1")
     if sc & 2:
         lscx = lscx + ((_words(p, a) & 0x7FF) << 8 | _words(p, a + 2) >> 8)
         a = a + 4

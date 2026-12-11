@@ -57,6 +57,8 @@ int tcrt_hw_load(u32 a, u32 size, u32 *v);     /* 1: a load from them, *v its by
 void tcrt_set_hw_store(void);                  /* header line h: the register blocks are storage (TcHw.derive) */
 void tcrt_set_vbr_state(void);                 /* header line B: VBR is state (TcHw) */
 void tcrt_report_vbr(FILE *out);               /* line VB: VBR at exit, only after a line B */
+/* A load from the operand-cache address array reads 0 (an empty cache's tags, as the oracle's: TcFold.getChunk) */
+static inline int tcrt_p4_oca(u32 a, u32 size) { return a >= TCRT_P4_OCA_LO && a <= TCRT_P4_OCA_HI - size; }
 static inline int tcrt_p4_logged(u32 a, u32 size)
 {
     return (a >= TCRT_P4_OCA_LO && a <= TCRT_P4_OCA_HI - size) || (a >= TCRT_P4_QACR_LO && a <= TCRT_P4_QACR_HI - size)

@@ -43,6 +43,12 @@ class Pack:
         w = (640 if hres & 2 else 320) + ((64 if hres & 2 else 32) if hres & 1 else 0)
         return w, (224, 240, 256)[min(vres, 2)]
 
+    def vdp2_line(self, field_line):
+        """Map a captured field row to its VDP2 source line."""
+        if self.r2(0) & 0xC0 == 0xC0:
+            return 2 * field_line + ((self.v1_reg[3] >> 2) & 1)
+        return field_line
+
     def fb_words(self):
         """The framebuffer before the list, as a list of 0x20000 words."""
         if self.fb is None:

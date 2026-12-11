@@ -8,7 +8,7 @@ still running then is recorded as a timeout and the next worker resumes after it
 timeout too.
 
 usage: python tools/compile_all.py --ws <workspace> [--out out/all] [--workers 4] [--batch 48] [--limit N]
-       python tools/compile_all.py --worker <json args>   (internal)
+       python tools/compile_all.py --worker <json args | @file>   (internal)
 """
 import argparse
 import collections
@@ -84,8 +84,10 @@ def translate_all(ws, addrs, out, workers, wtimeout, *, generic_signatures=False
         while todo:
             spec = {"ws": str(ws), "cdir": str(cdir), "log": str(log), "addrs": todo, "cache": str(out / "cache"),
                     "generic_signatures": generic_signatures}
+            spec_file = out / f"translate_{k}.spec.json"  # a file: thousands of addresses overflow a command line
+            spec_file.write_text(json.dumps(spec), encoding="utf-8")
             try:
-                subprocess.run([sys.executable, __file__, "--worker", json.dumps(spec)], timeout=wtimeout,
+                subprocess.run([sys.executable, __file__, "--worker", f"@{spec_file}"], timeout=wtimeout,
                                capture_output=True, text=True)
             except subprocess.TimeoutExpired:
                 pass
@@ -162,7 +164,8 @@ def main():
     ap.add_argument("--skip-translate", action="store_true", help="compile the C already in --out")
     args = ap.parse_args()
     if args.worker:
-        worker(json.loads(args.worker))
+        spec = args.worker
+        worker(json.loads(pathlib.Path(spec[1:]).read_text(encoding="utf-8") if spec.startswith("@") else spec))
         return
     ws, out = pathlib.Path(args.ws).resolve(), pathlib.Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)

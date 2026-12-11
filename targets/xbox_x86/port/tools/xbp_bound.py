@@ -1,13 +1,7 @@
 """The library boundary of an original Xbox title for the port kit: which functions the host answers instead of their
 translated bodies. libmatch.py names the XDK functions linked into the XBE (lib/xdk_functions.tsv: address, name,
-table:file, object, length, confidence); here every named function of the hardware-driving libraries becomes a role:
-D3D8 (the NV2A), DSOUND (the APU) and XAPI's controller functions (the USB host controller). D3DX8, XGraphics, the
-C runtime and the rest of XAPI stay translated: they are plain code. Ambiguous places are never cut. The XBE's own
-library table says which libraries are there (image.json "libs"); a link-time-optimised D3D8 (D3D8LTCG) is matched
-only where its plain twin's code survived, and the report says so.
-
-Nearest existing: targets/gamecube_ppc/port/tools/gen_gc.py's MusyX cut (an address range from game.json) - an Xbox
-title's libraries are named per function by libmatch, not given as a range.
+table:file, object, length, confidence). D3D8, DSOUND and XInput drive hardware through roles. D3DX8, XGraphics, the
+C runtime and the rest of XAPI stay translated. For LTCG libraries, libmatch uses surviving plain-library matches.
 """
 import csv
 import pathlib
@@ -298,16 +292,16 @@ def resource_passthroughs(ws, purge, have):
 
 
 def section_roles(sections, starts, purge, have, referenced=None, passthrough=()):
-    """{addr: (role, purge bytes, "D3D8@addr")} for the function starts in the XBE's D3D and DSOUND sections that
-    libmatch left unnamed or ambiguous: they drive the NV2A or the APU through the library's own objects, so they are
-    cut and the host answers them (logged as not modelled) rather than running against objects the host never built.
-    Recover SetPixelShader when the reference signatures name its D3D entry point but the full library match missed it."""
-    shader_binds = set()
+    """Find unnamed D3D and DSOUND entries that need host dispatch to access NV2A and APU objects.
+    Unidentified entries retain their address-based names.
+    Recover supported entries from the same-image reference signatures when the full library match missed them."""
+    supported = {"D3DDevice_SetPixelShader", "D3DDevice_SetTexture"}
+    named_refs = {}
     if referenced and referenced.is_file():
         for line in referenced.read_text(encoding="utf-8").splitlines()[1:]:
             fields = line.split("\t")
-            if len(fields) == 4 and fields[1] == "_D3DDevice_SetPixelShader@4" and fields[3] == "code":
-                shader_binds.add(int(fields[0], 16))
+            if len(fields) == 4 and fields[3] == "code" and (m := re.fullmatch(r"_([A-Za-z0-9_]+)@(\d+)", fields[1])):
+                named_refs.setdefault(int(fields[0], 16), set()).add((m[1], int(m[2])))
     out = {}
     for s in sections:
         role = SECTION_ROLES.get(s["name"].upper())
@@ -315,8 +309,11 @@ def section_roles(sections, starts, purge, have, referenced=None, passthrough=()
             if s["va"] <= a < s["va"] + s["vsize"] and a not in have and a not in passthrough:
                 pop = purge(a) or 0
                 name = f"{role[1]}@{a:08x}"
-                if role[0] == "d3d" and pop == 4 and a in shader_binds:
-                    name = "D3DDevice_SetPixelShader"
+                matches = named_refs.get(a, set())
+                if role[0] == "d3d" and len(matches) == 1:
+                    ref_name, ref_pop = next(iter(matches))
+                    if ref_name in supported and ref_pop == pop:
+                        name = ref_name
                 out[a] = (role[0], pop, name)
     return out
 

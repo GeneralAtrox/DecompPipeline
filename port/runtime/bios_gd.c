@@ -20,6 +20,7 @@
  * console makes it from an interrupt after the read, never inside ReqCmd). Sectors are the 2048-byte data form;
  * another form set by ChangeDataType is logged, and reads stay 2048-byte. The sub-channel's audio status byte is
  * cdda.c's: 0x11 playing, 0x12 paused, 0x13 ended, 0x15 none; GetDrvStat says 3 (playing) while it plays. */
+#include <stdlib.h>
 #include <string.h>
 #include "platform.h"
 #include "bios_dc.h"
@@ -246,7 +247,29 @@ static u32 dma_trans(u32 id, u32 p)
     return 0;
 }
 
+static u32 bios_gd_call(const PortTcArgs *a);
+
+/* DP_GD_TRACE=N: the first N drive calls and what each returned, in port.log (diagnosis only; off by default). */
 u32 bios_gd(const PortTcArgs *a)
+{
+    static int left = -1, every;
+    static u32 n;
+    u32 v = bios_gd_call(a);
+    if (left < 0) {
+        const char *e = getenv("DP_GD_TRACE");
+        left = e ? atoi(e) : 0;
+        every = left;
+    }
+    n++;
+    if (left > 0 || (every && n % 20000u == 0u)) {
+        left -= left > 0;
+        port_log("gd: #%u r4..r7 %08x %08x %08x %08x -> %08x (param %08x %08x %08x)\n", n, a->r[0], a->r[1], a->r[2],
+                 a->r[3], v, a->r[3] ? 0u : rd(a->r[1], 0), a->r[3] ? 0u : rd(a->r[1], 1), a->r[3] ? 0u : rd(a->r[1], 2));
+    }
+    return v;
+}
+
+static u32 bios_gd_call(const PortTcArgs *a)
 {
     u32 r4 = a->r[0], r5 = a->r[1];
     Req *r;

@@ -7,6 +7,7 @@
 #define SAT_GPU_H
 
 #include "sat.h"
+#include "sat_vdp.h"
 #include "present.h"
 
 /* the targets' mapping: framebuffer column c (Saturn x + the list's ox) covers target dots lo(c)..lo(c+1)-1 */
@@ -28,6 +29,36 @@ void sat_gpu_batch_end(int taken);
 int sat_v1g_on(void);                          /* wanted, a device, and the game has not touched its framebuffer */
 int sat_v1g_draw(u8 *guest_fb, u8 *wide_fb);   /* sat_vdp1.c: 1 if the list was drawn on the GPU (not on the CPU) */
 extern int sat_v1g_listing;                    /* the list being walked is recorded for the GPU (sat_vdp1.c) */
+extern int sat_v1g_replay;                     /* capture replay reads packed native pixels and one field */
+static __inline int sat_replay_v1_bytes(void) { return sat_v1g_replay && (sat_v1_reg[1] & 1u); }
+static __inline int sat_replay_v1_interlace(void) { return sat_v1g_replay && (sat_v1_reg[3] & 8u); }
+static __inline int sat_replay_v1_parity(void) { return (sat_v1_reg[3] >> 2) & 1u; }
+static __inline u32 sat_replay_v2_line(u32 y)
+{
+    return sat_v1g_replay && (sat_v2_reg[1] & 0xc0u) == 0xc0u ? 2u * y + (u32)sat_replay_v1_parity() : y;
+}
+static __inline u32 sat_replay_v1_width(void) { return sat_replay_v1_bytes() ? 1024u : 512u; }
+static __inline u32 sat_replay_v1_height(void) { return sat_replay_v1_interlace() ? 512u : 256u; }
+static __inline u32 sat_replay_sprite_word(const u8 *fb, u32 w, u32 x, u32 y)
+{
+    if (sat_replay_v1_bytes()) return fb[y * 1024u + (w > 512u ? x : x * 2u)];
+    u32 o = (y << 10) + (w > 512u ? x : x * 2u);
+    o &= ~1u;
+    return (u32)fb[o] << 8 | fb[o + 1u];
+}
+static __inline int sat_replay_v1_shader_flags(void)
+{
+    return (sat_replay_v1_bytes() ? 8 : 0) | (sat_replay_v1_interlace() ? 16 | (sat_replay_v1_parity() << 5) : 0);
+}
+static __inline void sat_replay_v1_upload(u16 *dst, const u8 *fb, u32 w, u32 h)
+{
+    const u32 interlace = (u32)sat_replay_v1_interlace(), bytes = (u32)sat_replay_v1_bytes();
+    for (u32 y = 0; y < h; y++)
+        for (u32 x = 0; x < w; x++) {
+            u32 o = (y >> interlace) * 1024u + x * (2u - bytes);
+            dst[y * w + x] = bytes ? fb[o] : (u16)(fb[o] << 8 | fb[o + 1u]);
+        }
+}
 void sat_v1g_begin(void);                      /* the list's state at its top (each walk) */
 void sat_v1g_cmd(u32 cmd, u32 ctrl);           /* one command, recorded */
 void sat_v1g_erase(const u8 *guest_fb, u32 data, u32 x0, u32 y0, u32 x1, u32 y1); /* sat_wide.c, with the CPU's erase */
@@ -92,6 +123,7 @@ void sat_v2g_consts(const SatV2gFrame *f, int soft); /* the compose's constants 
 /* the compose pass over the stack stk: the sprite from the GPU's VDP1 target, or from soft_fb at 1x; which: 0 the picture
  * shown, 1 Clearer text's with the lettering, 2 the picture checked (not shown); read back into out at 1x (1 if so) */
 int sat_v2g_comp(const SatV2gFrame *f, ID3D11ShaderResourceView *stk, const u8 *soft_fb, int which, u32 *out);
+int sat_v2g_readback(void);                    /* the compose pass was read back into sat_frame */
 int sat_v2g_v1(void);                          /* this picture's VDP1 list was drawn on the GPU */
 ID3D11Texture2D *sat_v2g_pic(u32 *w, u32 *h);  /* the picture composed last (shown) and its size */
 int sat_v2g_drew(void);                        /* the hook drew over one of the last 8 pictures */

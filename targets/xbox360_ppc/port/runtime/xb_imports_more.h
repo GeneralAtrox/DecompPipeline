@@ -163,6 +163,12 @@ static int xam2_call(const XbImp *imp, const TcArgs *a, u64 *r3)
         *r3 = 0;
         return 1;
     }
+    case 423:     /* XamLoaderGetLaunchDataSize(u32 *size): Kameo, first stop 820b7f60 under 820b8058 at start-up. The size 422 kept, else ERROR_NOT_FOUND
+                   * (0x490) as for a title started from the dashboard, as 424 answers */
+        if (!s_launch_set) { *r3 = 0x490u; return 1; }
+        wr32((u32)a->r[0], s_launch_n);
+        *r3 = 0;
+        return 1;
     case 424: {   /* XamLoaderGetLaunchData(buffer, size): Full Auto, first stop under its start-up (r4 0x3fc). A title started from the dashboard has
                    * none: ERROR_NOT_FOUND (0x490), as the console answers */
         u32 i, n = (u32)a->r[1] < s_launch_n ? (u32)a->r[1] : s_launch_n;
@@ -171,6 +177,27 @@ static int xam2_call(const XbImp *imp, const TcArgs *a, u64 *r3)
         *r3 = (u32)a->r[1] < s_launch_n ? 0xEAu : 0u;   /* ERROR_MORE_DATA when the buffer is smaller than the data */
         return 1;
     }
+    case 504:     /* XMsgCancelIORequest(overlapped, wait): Kameo, first stop 826c1c70 under 826c2380 (from 822b1ed0 at start-up), r4 1. The kit completes every
+                   * request at once (503, 508), so none is pending to cancel: success, as for a request already done */
+        *r3 = 0;
+        return 1;
+    case 780:     /* XamVoiceCreate(user, flags, void **voice): Kameo, first stop 826c2380's caller under 822b1ed0 at start-up, user 0, flags 0xf. The port has no
+                   * headset or voice device: no voice object and ERROR_DEVICE_NOT_CONNECTED, as the console answers for a pad without a headset */
+        if ((u32)a->r[2]) wr32((u32)a->r[2], 0);
+        *r3 = 0x48Fu;
+        return 1;
+    case 781:     /* XamVoiceHeadsetPresent(voice): Kameo, first stop 826cf5ec right after 780 gave no voice (r3 0). No headset: 0 */
+    case 782:     /* XamVoiceSubmitPacket(voice, ...): no voice object to send through: nothing sent, 0 */
+    case 783:     /* XamVoiceClose(voice): the voice 780 never made: nothing to close */
+        *r3 = 0;
+        return 1;
+    case 530:     /* XamUserCheckPrivilege(user, privilege, BOOL *result): Kameo, first stop 826cedac at start-up (user 0, privilege 0xfc, communications).
+                   * The kit's one profile is local, signed in without Live (528): it holds no Live privilege, so FALSE; the other users are signed out:
+                   * ERROR_NO_SUCH_USER, as 522 answers them */
+        if ((u32)a->r[0]) { *r3 = 0x525u; return 1; }
+        wr32((u32)a->r[2], 0);
+        *r3 = 0;
+        return 1;
     case 425:     /* XamLoaderTerminateTitle(): the title ends itself (Full Auto's main, 82338758) */
         port_exit("the game returned to the dashboard", 0);
         return 1;

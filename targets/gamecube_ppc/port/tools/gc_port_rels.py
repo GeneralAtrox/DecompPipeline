@@ -20,8 +20,10 @@ import gcrel  # noqa: E402
 def stage(project, game, iso, out):
     config = json.loads(project.read_text(encoding="utf-8"))
     game_config = json.loads(game.read_text(encoding="utf-8"))
-    names = set(game_config["rels"])
-    if not names or config["target"] != "gamecube_ppc":
+    wanted = game_config.get("rels")
+    every = wanted == "all"
+    names = set() if every else set(wanted or [])
+    if not (every or names) or config["target"] != "gamecube_ppc":
         raise ValueError("expected a GameCube project and at least one REL path in game.json")
     if (out / "project.json").exists():
         raise ValueError(f"{out} already holds a workspace")
@@ -32,10 +34,14 @@ def stage(project, game, iso, out):
             raise ValueError("the disc's main DOL does not match the project")
         if disc.header()["game_id"] != game_config["id"]:
             raise ValueError("the disc ID does not match game.json")
-        modules = [(name, disc.read(off, size)) for name, off, size in disc.walk() if name in names]
+        # A name is a disc path or an archive member ("/ARCHIVE.arc:folder/x.rel", as gcdisc.modules names it).
+        holders = {n.split(":")[0] for n in names}
+        files = [f for f in disc.walk() if every or f[0] in holders]
+        modules = [(name, b) for name, _how, _info, b in gcdisc.modules(disc, files) if every or name in names]
     finally:
         disc.close()
-    if missing := names - {name for name, _ in modules}:
+    missing = names - {name for name, _ in modules} if modules else names or {"any REL"}
+    if missing:
         raise ValueError(f"REL paths absent from the disc: {', '.join(sorted(missing))}")
     linked, record, seeds = gcrel.link(dol, modules, [], start=0x81800000, end=0x82000000)
     staged_disc = out / "disc"

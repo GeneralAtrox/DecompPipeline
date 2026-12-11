@@ -8,7 +8,7 @@ import struct
 
 import numpy as np
 
-from xbp_gpu_raster import LINEAR
+from xbp_gpu_raster import BPP, LINEAR
 
 _BLEND = dict(enumerate(("src_color", "inv_src_color", "src_alpha", "inv_src_alpha", "dst_alpha",
                          "inv_dst_alpha", "dst_color", "inv_dst_color", "src_alpha_sat"), 0x300))
@@ -46,7 +46,7 @@ def _textures(ref):
     if code in (0x0C, 0x0E, 0x0F):
         count = ((w + 3) // 4) * ((h + 3) // 4) * (8 if code == 0x0C else 16)
     else:
-        bpp = {2: 2, 3: 2, 4: 2, 5: 2, 6: 4, 7: 4, 0x0B: 1}.get(LINEAR.get(code, code))
+        bpp = BPP.get(LINEAR.get(code, code))
         if bpp is None or (code == 0x0B and not ref.pal[0]):
             return []
         count = ((size >> 24) + 1) * 64 * h if size and code in LINEAR else w * h * bpp

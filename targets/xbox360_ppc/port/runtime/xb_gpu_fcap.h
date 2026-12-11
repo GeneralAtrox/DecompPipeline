@@ -185,7 +185,8 @@ static int fcap_chosen(unsigned n)
 
 /* XB_FCAP_TEX_SLOTS=10,3 (a developer check): for each chosen draw, each listed slot's fetch words, its guest bytes and the host copy, to decode a
  * texel by hand against the kit's decode. tex_<n>_s<slot>.bin: "XBTG", words 0 1 2 3 5, source (1 decoded, 2 resolve), guest bytes count, host w, h,
- * half, the host DXGI format, then the guest bytes as read (big-endian words, each stored as its value), then the host level 0 as read back */
+ * half, the host DXGI format, then the guest bytes as read (big-endian words, each stored as its value), then the host level 0 as read back.
+ * A slot with no host colour copy writes nothing: its blob would be empty, and the frame's blob cap (FCAP_BLOBS, 200) is for the draws */
 static void fcap_tex_guest(unsigned n)
 {
     const char *e = getenv("XB_FCAP_TEX_SLOTS");
@@ -209,7 +210,8 @@ static void fcap_tex_guest(unsigned n)
         if (gsz > (32u << 20) || !(f1 & ~0xfffu)) gsz = 0;
         DXGI_FORMAT host_fmt = DXGI_FORMAT_UNKNOWN;
         if (s_tex[i] && s_tex[i]->tex && !s_tex[i]->depth) hp = tex_read(s_tex[i]->tex, 1, &tw, &th, &half, &host_fmt);
-        hsz = hp ? (size_t)tw * th * (half ? 8 : 4) : 0;
+        if (!hp) continue;
+        hsz = (size_t)tw * th * (half ? 8 : 4);
         if (!(b = (u32 *)malloc(48 + gsz + hsz))) {
             free(hp);
             continue;
@@ -290,24 +292,25 @@ static void fcap_clear(const char *kind, u32 flags, const float *rgba, float z, 
              s_target[0] ? s_target[0]->w : 0, s_target[0] ? s_target[0]->h : 0, fcap_id(s_depth));
 }
 
-static void fcap_resolve(XbHostTex *src, XbHostTex *dst, int exp_bias, u32 dst_guest, XbResolveMode mode)
+static void fcap_resolve(XbHostTex *src, XbHostTex *dst, int exp_bias, u32 dst_guest, XbResolveMode mode, const D3D11_BOX *box, UINT x, UINT y)
 {
     static unsigned n;
     char src_name[48], dst_name[48];
     double am;
     unsigned src_id = fcap_id(src), dst_id = fcap_id(dst);
-    int src_png, guest_fmt = dst_guest ? xb_d3d_texture_format(dst_guest) : -1;
+    int src_png, guest_fmt = dst_guest ? xb_d3d_texture_format(dst_guest) : s_box_fmt;
     FcapResolveStats stats;
     sprintf_s(dst_name, sizeof dst_name, "resolve_%03u_dst%u_%d", n, dst_id, guest_fmt);
     sprintf_s(src_name, sizeof src_name, "resolve_%03u_src%u", n++, src_id);
     stats = fcap_resolve_image(dst, guest_fmt, dst_name);
     src_png = fcap_tex_png(src, src_name, &am);
     fcap_rec("\"k\":\"resolve\",\"kind\":\"resolve\",\"done\":true,\"how\":\"%s\",\"src\":{\"id\":%u,\"w\":%u,\"h\":%u,\"depth\":%d},"
-             "\"dst\":{\"id\":%u,\"w\":%u,\"h\":%u},\"dst_fmt\":%d,\"dst_host_fmt\":%u,\"exp_bias\":%d,"
+             "\"dst\":{\"id\":%u,\"w\":%u,\"h\":%u},\"dst_fmt\":%d,\"dst_host_fmt\":%u,\"exp_bias\":%d,\"mode\":%u,\"box\":[%u,%u,%u,%u],\"at\":[%u,%u],"
              "\"picture\":\"%s\",\"src_alpha_mean\":%.3f,\"dst_picture\":\"%s\",\"readback\":%s,"
              "\"min\":%.9g,\"max\":%.9g,\"mean\":%.9g,\"pct_zero\":%.9g,\"pct_over_1\":%.9g,\"nan_inf\":%zu",
              (mode & XB_RESOLVE_TILED) ? "EndTiling" : dst_guest ? "Resolve" : "copy", src_id, src->w, src->h, src->depth,
-             dst_id, dst->w, dst->h, guest_fmt, (unsigned)stats.host_fmt, exp_bias, src_png ? src_name : "", am,
+             dst_id, dst->w, dst->h, guest_fmt, (unsigned)stats.host_fmt, exp_bias, (unsigned)mode, box->left, box->top, box->right, box->bottom,
+             x, y, src_png ? src_name : "", am,
              stats.png ? dst_name : "", stats.readback ? "true" : "false", stats.min, stats.max, stats.mean,
              stats.pct_zero, stats.pct_over_1, stats.nan_inf);
 }

@@ -54,6 +54,7 @@ static void select_state(u8 *mask, u32 type)
 {
     if (type != 3u) {
         MARK(mask, tex); MARK(mask, pal); MARK(mask, tss); MARK(mask, tfactor); MARK(mask, pshader); MARK(mask, fog);
+        MARK(mask, ps_const); MARK(mask, ps_written);
         MARK(mask, zenable); MARK(mask, fill); MARK(mask, stencil); MARK(mask, simple);
     }
     if (type != 2u) {

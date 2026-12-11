@@ -21,7 +21,7 @@ if str(HERE / "tools") not in sys.path:
     sys.path.insert(0, str(HERE / "tools"))
 
 
-def run_check(cfg, addr, work_file, sets=("dev", "hidden"), build_dir=None, harness_dir=None):
+def run_check(cfg, addr, work_file, sets=("dev", "hidden"), build_dir=None, harness_dir=None, include_dirs=()):
     import kit_harness
     import slice_compare
     import xb_build
@@ -46,7 +46,7 @@ def run_check(cfg, addr, work_file, sets=("dev", "hidden"), build_dir=None, harn
     bd = pathlib.Path(build_dir or paths.BUILD / addr)
     shutil.rmtree(bd, ignore_errors=True)
     bd.mkdir(parents=True)
-    exe, res["build"] = xb_build.build_one(cfg, bd, work_file, addr)
+    exe, res["build"] = xb_build.build_one(cfg, bd, work_file, addr, include_dirs=include_dirs)
     if exe is None:
         return core_check._finish(res, sets, summary)
     res["stage"] = "run"

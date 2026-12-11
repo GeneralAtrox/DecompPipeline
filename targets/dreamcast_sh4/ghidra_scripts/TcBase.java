@@ -39,7 +39,7 @@ public abstract class TcBase extends GhidraScript {
     static long frameLo = SP - FRAME_MAX;  // TcPrepare sets the facts' value
     // P4 operand-cache address array: a store there is no RAM write and no fault; it is logged as a W line and compared
     // (TcOracle.collect, runtime tc_p4.c). Toy Commander 8c04c230 invalidates the cache this way. A load there is a
-    // fault in both (TcFold.p4Read): it returns cache state, never the bytes stored.
+    // reads 0 in both (TcFold.getChunk, tc_rt.c check): an empty cache's tags, never the bytes stored.
     static final long P4_OCA_LO = 0xf4000000L, P4_OCA_HI = 0xf5000000L;
     // QACR0/1, the store queues' area registers (Spawn 8c05fec2 sets them from a TA list pointer before its sends):
     // a store there is logged and compared as the OCA's are; the window still maps onto RAM (TcSq, port.h).

@@ -3,7 +3,7 @@
  * brings the machine up, and runs the game's entry function (translated C) on a thread with a deep stack. The entry
  * values (code load address, entry function, initial stack and GBR, frame rate) come from the game's sat_game.h.
  *
- *   port.exe --disc <image.cue> [--image FILE] [--seconds N] [--log FILE] [--save FILE | --save-dir DIR] [--cdrate N]
+ *   port.exe --disc <image.cue> [--image FILE] [--entry-sr HEX] [--seconds N] [--log FILE] [--save FILE | --save-dir DIR] [--cdrate N]
  *            (no --image: the code image is made from the disc, game.json image_files, sat_image.c; else game.json image)
  *            [--fixed-clock 1]  (virtual time: the vertical blank comes by the machine's own count, so a run repeats exactly)
  *            [--headless] [--fast] [--frames N] [--dump-ram on] [--wav FILE | --audio-dump FILE] [--shot VB FILE] [--shot-every N] [--shot-max N]
@@ -66,6 +66,7 @@ extern jmp_buf sat_state_jb; /* sat_state.c: where a save state's load leaves ev
 
 static u32 g_max_frames, g_watch_s;
 static const char *g_image = SAT_IMAGE_DEFAULT, *g_cue = "";
+static u32 g_entry_sr = 0xf0u;
 static int g_image_given; /* --image: that file, as before the disc-made image */
 static volatile LONG g_exiting;
 static int g_audio_off; /* --audio off */
@@ -130,6 +131,7 @@ static DWORD WINAPI game_thread(LPVOID unused)
     (void)unused;
     sat_video_init(); /* the window belongs to the thread that pumps its events: this one, which also reads the pads */
     sh4_ldc_gbr(SAT_ENTRY_GBR);
+    sh4_ldc_sr(g_entry_sr);
     if (!setjmp(sat_state_jb)) {
         sat_state_ready();
         sat_call(SAT_ENTRY_SP, SAT_ENTRY_FN, 0, 0, 0, 0);
@@ -225,6 +227,7 @@ static int kit_option(const char *a, const char *v, KitRun *r)
     else if (!strcmp(a, "--watch") || !strcmp(a, "--seconds")) g_watch_s = (u32)atoi(v);
     else if (!strcmp(a, "--volume")) audio_set_volume(atoi(v), 0);
     else if (!strcmp(a, "--audio")) g_audio_off = !strcmp(v, "off");
+    else if (!strcmp(a, "--entry-sr")) g_entry_sr = (u32)strtoul(v, NULL, 0);
     else if (!strcmp(a, "--image")) g_image = v, g_image_given = 1;
     else if (!strcmp(a, "--disc")) g_cue = v;
     else if (!strcmp(a, "--log")) r->log = v;

@@ -4,8 +4,10 @@
  * of 2x2 texels, then one twiddled index byte per 2x2 block), rectangle (rows of the texture's width) and stride
  * (rows of TEXT_CONTROL's width). Mip-mapped textures store their levels smallest first; the TCW addresses the chain.
  * 16-bit texels expand to 8 bits per channel by repeating their top bits, as the texture unit does. YUV422 stores
- * two texels in 32 bits (U, Y0, V, Y1) and converts with the ITU-R BT.601 equations; only the rectangle and stride
- * layouts hold it here (the TA's YUV converter writes those; the game's movie frames use them). A movie frame is the
+ * two texels in 32 bits (U, Y0, V, Y1) and converts with the ITU-R BT.601 equations; the rectangle and stride layouts
+ * hold it as the TA's YUV converter writes it (a game's movie frames). Twiddled, each texel's word sits at its own
+ * twiddled place and a pair is two texels side by side, the even one's low byte U and the odd one's V (a game's
+ * own YUV textures: Soul Calibur's first frames). A movie frame is the
  * largest texture decoded every tick, so its rows go a pair at a time with SSE2 (--pvr-yuv: simd, the default; table,
  * one texel at a time as before; check, simd and every texel compared with table, for a replay's proof).
  * Palettized textures (formats 5 and 6: 4-bit and 8-bit indices, twiddled, low nibble first) look their texels up in
@@ -211,8 +213,8 @@ static int decodable(u32 tcw, u32 w, u32 h)
         return 0;
     }
     tcw = pvr_tcw_layout(tcw);
-    if (fmt == FMT_YUV422 && !(tcw & TCW_NON_TWIDDLED)) {
-        pvr_todo("pvr: a twiddled YUV422 texture (tcw %08x)", tcw & 0xfe000000u);
+    if (fmt == FMT_YUV422 && (tcw & TCW_VQ)) {
+        pvr_todo("pvr: a VQ YUV422 texture (tcw %08x)", tcw & 0xfe000000u);
         return 0;
     }
     if (fmt > FMT_YUV422 && !palettized(tcw)) {
@@ -264,9 +266,24 @@ static __forceinline void twiddled_loop(const u8 *vram, u32 at, u32 w, u32 h, u3
         for (u32 x = 0; x < w; x++) out[y * w + x] = texel(rd16(vram, at + twiddled(x, y, w, h) * 2u), fmt);
 }
 
+/* Twiddled YUV422: texel (x, y)'s Y is its own word's high byte; U and V are the low bytes of the pair's even and odd
+ * texels, (x & ~1, y) and (x | 1, y), each at its twiddled place (a 1-wide level pairs a texel with itself). */
+static void level_yuv_twiddled(const u8 *vram, u32 at, u32 w, u32 h, u32 *out)
+{
+    if (!g_yuv_ready) yuv_tables();
+    for (u32 y = 0; y < h; y++)
+        for (u32 x = 0; x < w; x++) {
+            u32 odd = (x | 1u) < w ? x | 1u : x;
+            u32 even_w = rd16(vram, at + twiddled(x & ~1u, y, w, h) * 2u);
+            u32 odd_w = rd16(vram, at + twiddled(odd, y, w, h) * 2u);
+            out[y * w + x] = yuv((x & 1u ? odd_w : even_w) >> 8, even_w & 255u, odd_w & 255u);
+        }
+}
+
 static void level_twiddled(const u8 *vram, u32 at, u32 w, u32 h, u32 fmt, u32 *out)
 {
-    if (fmt == FMT_1555) twiddled_loop(vram, at, w, h, FMT_1555, out);
+    if (fmt == FMT_YUV422) level_yuv_twiddled(vram, at, w, h, out);
+    else if (fmt == FMT_1555) twiddled_loop(vram, at, w, h, FMT_1555, out);
     else if (fmt == FMT_565) twiddled_loop(vram, at, w, h, FMT_565, out);
     else twiddled_loop(vram, at, w, h, FMT_4444, out);
 }

@@ -98,7 +98,7 @@ static unsigned s_frames, s_draws, s_draws0, s_draws_last, s_draws_nothing, s_up
 
 #include "xb_gpu_window.h"   /* the window kept answering while its thread waits */
 static void fcap_clear(const char *kind, u32 flags, const float *rgba, float z, u32 stencil, unsigned rects);   /* xb_gpu_fcap.h */
-static void fcap_resolve(XbHostTex *src, XbHostTex *dst, int exp_bias, u32 dst_guest, XbResolveMode mode);
+static void fcap_resolve(XbHostTex *src, XbHostTex *dst, int exp_bias, u32 dst_guest, XbResolveMode mode, const D3D11_BOX *box, UINT x, UINT y);
 static void fcap_present(XbHostTex *src);
 static void fcap_draw_data(unsigned nverts, unsigned nattr, const float *vdata);   /* XB_FCAP_DRAWS */
 static void fcap_draw_after(void);
@@ -718,7 +718,6 @@ void xb_gpu_clear_rects(u32 flags, const float *rgba, float z, u32 stencil, u32 
 #ifdef XB_GPU_REPLAY
 u8 *xb_replay_pixels(const XbHostTex *target, unsigned *w, unsigned *h)
 {
-    int half;
-    return tex_read(target ? target->tex : g_gfx.frame, 1, w, h, &half, NULL);
+    return tex_read_rgba8(target ? target->tex : g_gfx.frame, w, h);
 }
 #endif

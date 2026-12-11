@@ -117,7 +117,8 @@ static void quad_rec(const int *sx, const int *sy, const u32 *g, int flat, u32 p
 void sat_v1g_begin(void)
 {
     g_sw1 = (int)sat_wide_sw - 1, g_ox = sat_gpu_map.ox;
-    g_sysx = wr(511), g_sysy = 255, g_ux0 = wl(0), g_uy0 = 0, g_ux1 = wr(511), g_uy1 = 255, g_lx = g_ly = 0;
+    const int xmax = (int)sat_replay_v1_width() - 1, ymax = (int)sat_replay_v1_height() - 1;
+    g_sysx = wr(xmax), g_sysy = ymax, g_ux0 = wl(0), g_uy0 = 0, g_ux1 = wr(xmax), g_uy1 = ymax, g_lx = g_ly = 0;
 }
 
 void sat_v1g_cmd(u32 cmd, u32 ctrl)

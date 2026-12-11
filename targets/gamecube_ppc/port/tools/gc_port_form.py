@@ -45,6 +45,29 @@ def frame_size(dol, body):
     return 0
 
 
+def stack_align(dol, body):
+    """The largest alignment the body rounds a stack address to (addi rA,r1,K, then within four instructions rlwinm
+    rB,rA,0,0,ME: 2^(31-ME) bytes), or 0. The judge form folds that rounding against ENTRY_SP (0x2000-aligned), so the
+    thunk enters such a function on a stack pointer aligned the same way."""
+    best = 0
+    for lo, hi in body:
+        recent = {}  # register -> instructions since addi reg,r1,K set it
+        for a in range(lo, hi, 4):
+            w = _w(dol, a)
+            op, rd, ra = w >> 26, (w >> 21) & 31, (w >> 16) & 31
+            recent = {r: n + 1 for r, n in recent.items() if n < 4}
+            if op == 21:  # rlwinm rA,rS,SH,MB,ME: rS in the rd field
+                sh, mb, me = (w >> 11) & 31, (w >> 6) & 31, (w >> 1) & 31
+                if rd in recent and sh == 0 and mb == 0 and 20 <= me <= 27:
+                    best = max(best, 1 << (31 - me))
+                recent.pop(ra, None)
+            elif op == 14 and ra == 1:
+                recent[rd] = 0
+            else:
+                recent.pop(rd, None)
+    return min(best, 0x2000)
+
+
 def stack_top(dol, entry, depth=2):
     """The stack pointer the boot code sets (CodeWarrior's __init_registers: lis r1,HI; ori/addi r1,r1,LO), from the entry
     point and the functions it calls directly; None if not found."""
@@ -192,7 +215,7 @@ def _rebase_rel(body, sections):
     return REL_SWITCH.sub(r"switch (gc_rel_entry(\1))", body)
 
 
-def port_form(src, addr, frame, rel_sections=()):
+def port_form(src, addr, frame, rel_sections=(), align=0):
     """(C text, None) for the port form of one translated function, or (None, why). The function itself becomes static
     fn_ADDR(u32 tc_spe, ...) and the kit's thunk gx_ADDR(const TcArgs *, GcRet *) is appended. An integer body that
     reports f1 at exit (tc_xrf(1u, ...): the translator's frames.exit_f1, for a function whose return analysis found r3
@@ -234,8 +257,13 @@ def port_form(src, addr, frame, rel_sections=()):
     kind = {"void": 0, "u32": 1, "s32": 1, "f64": 2, "f32": 2, "u64": 3}[ret]
     if ret in ("u32", "s32") and "tc_xrf(1u, " in rebased:
         store, kind = f"gc_rf1 = 0.0;\n    {store}\n    o->f1 = gc_rf1;", 4
-    thunk = (f"\nvoid gx_{addr:08x}(const TcArgs *a, GcRet *o)\n{{\n    u32 spe = gc_sp;\n"
-             f"    gc_sp = spe - 0x{frame:x}u;\n    o->kind = {kind};\n    {store}\n    gc_sp = spe;\n}}\n")
+    enter = "spe"
+    if align:  # stack_align: a stack buffer's rounding was folded against ENTRY_SP; enter on an SP aligned like it
+        enter = "fspe"
+        store = store.replace(f"{name}(spe", f"{name}(fspe", 1)
+    thunk = (f"\nvoid gx_{addr:08x}(const TcArgs *a, GcRet *o)\n{{\n    u32 spe = gc_sp;\n" +
+             (f"    u32 fspe = spe & ~0x{align - 1:x}u;\n" if align else "") +
+             f"    gc_sp = {enter} - 0x{frame:x}u;\n    o->kind = {kind};\n    {store}\n    gc_sp = spe;\n}}\n")
     if not plist:
         thunk = thunk.replace("    u32 spe = gc_sp;\n", "    (void)a;\n    u32 spe = gc_sp;\n")
     body = head + rebased + tail

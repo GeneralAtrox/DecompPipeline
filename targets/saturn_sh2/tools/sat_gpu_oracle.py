@@ -138,10 +138,13 @@ def compare(cand, pack, cut=0, ref=None):
     """The replay's output folder against the reference for pack; the verdict, also written to cand/oracle.json."""
     cand = pathlib.Path(cand)
     ref = ref or reference(pack, cut)
-    fb = np.frombuffer((cand / "vdp1_fb.bin").read_bytes(), dtype=">u2").astype(np.int64).reshape(256, 512)
+    fb_bytes = (cand / "vdp1_fb.bin").read_bytes()
+    fb_dtype = np.uint8 if pack.v1_reg[1] & 1 else ">u2"
+    fb = np.frombuffer(fb_bytes, dtype=fb_dtype).reshape(256, -1)
+    fb_ref = np.asarray(ref["fb"], dtype=">u2").view(fb_dtype).reshape(256, -1)
     recs = [json.loads(line) for line in (cand / "frame.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
     draws = sum(1 for r in recs if r.get("k") == "draw" and r.get("pass_id") == 0)
-    passes = {"vdp1_fb": _diff(fb, np.asarray(ref["fb"], dtype=np.int64).reshape(256, 512)),
+    passes = {"vdp1_fb": _diff(fb, fb_ref),
               "pass_000": _diff(_png(cand / "pass_000.png"), ref["view"])}
     if ref["unsupported"]:
         passes["pass_001"] = {"skipped": "the reference does not model: " + ", ".join(ref["unsupported"])}

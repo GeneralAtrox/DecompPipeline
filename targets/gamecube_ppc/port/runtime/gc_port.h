@@ -9,6 +9,7 @@
 /* The guest stack pointer (r1) of the running function: a thunk takes its callee's entry r1 from here and lowers it by
  * the callee's frame while the body runs. One guest thread for now (the OS's threads are host work still to come). */
 extern u32 gc_sp;
+extern u32 gc_in_r12; /* r12 the current call passed (TcArgs.r12): tc_inr(12u) */
 
 /* Recursive translations hold r1 in PxState. Calls out of a recursive body start on that frame. */
 static inline u32 gc_call_sp(u32 sp, u32 target, const TcArgs *args)
@@ -62,6 +63,7 @@ extern const unsigned gc_fn_count;
 extern const char gc_game_id[], gc_game_name[];
 extern const u32 gc_entry, gc_stack_top, gc_musyx_lo, gc_musyx_hi;
 extern const int gc_dsp_ax;
+extern const int gc_dsp_zelda;
 
 typedef struct GcRelSection {
     u32 module, index, address, size, executable;

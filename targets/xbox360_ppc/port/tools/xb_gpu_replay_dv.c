@@ -13,6 +13,8 @@
  *      u32 count + (slot, gamma, sign bias) per texture, from tex_<n>_s<slot>.bin (XBTG: the fetch words and the host's level 0)
  *   4 resolve: kind (0 colour, 1 depth, 2 cube face), source, destination, int exponent bias, mode, face
  *   5 present: source (once, the last op)
+ *   6 boxed resolve: as 4, then the source box (left, top, right, bottom) and the destination point (x, y) in host pixels, and the
+ *     destination's guest format (int, -1 unknown) for the kit's picture of it; colour only
  * Each resolve's destination is written as pass_NNN.png in order, and the presented frame as final.png. The kit's own records (frame.jsonl)
  * come from xb_gpu_fcap.h as in a game's capture. */
 #include <stdlib.h>
@@ -174,7 +176,8 @@ static int draw(Dv *d)
     if (!b || b[0] != 0x56444258u || !b[1] || !b[2] || b[2] > 32 || b[1] > (1u << 20)) return free(b), refuse("XBDV blob", a[0]);
     size_t verts = (size_t)b[1] * b[2] * 4;   /* floats */
     const float *vdata = (const float *)(b + 3), *vc = vdata + verts, *vp = vc + 1024, *pc = vp + 8;
-    if (size != 12 + verts * 4 + 4096 + 32 + 4096 + 32 || vp[6] != (float)d->w || vp[7] != (float)d->h) return free(b), refuse("XBDV size", a[0]);
+    if (size != 12 + verts * 4 + 4096 + 32 + 4096 + 32 || !(vp[6] >= (float)d->w && vp[6] <= 8192 && vp[7] >= (float)d->h && vp[7] <= 8192))
+        return free(b), refuse("XBDV size", a[0]);
     xb_gpu_viewport(vp[0], vp[1], vp[2], vp[3], vp[4], vp[5]);
     xb_gpu_set_constants(0, 0, 256, vc);
     xb_gpu_set_constants(1, 0, 256, pc);
@@ -184,7 +187,9 @@ static int draw(Dv *d)
     if (a[8] != NO) xb_blend_packed(a[8]);
     if (!states(d, a[0], slots, &nslots)) return free(b), 0;
     xb_gpu_bind_shaders(XB_REPLAY_SHADER_BASE + a[1], a[2] == NO ? 0 : XB_REPLAY_SHADER_BASE + a[2]);
-    xb_gpu_draw(a[3], b[1], b[2], vdata);
+    xb_gpu_game_size((unsigned)vp[6], (unsigned)vp[7]);   /* the game's size for the draw only: its pixels (render state 304 off) onto the */
+    xb_gpu_draw(a[3], b[1], b[2], vdata);                 /* pack-sized target; surfaces and textures keep being made at the pack's size */
+    xb_gpu_game_size(d->w, d->h);
     for (unsigned i = 0; i < nslots; i++) {
         xb_gpu_bind_texture(slots[i], NULL, 0);
         memset(xb_slot_fetch[slots[i]], 0, sizeof xb_slot_fetch[0]), memset(xb_slot_fetch_w05[slots[i]], 0, sizeof xb_slot_fetch_w05[0]);
@@ -203,15 +208,17 @@ static int picture(const char *name, const XbHostTex *t, int final)
     return ok;
 }
 
-static int resolve(Dv *d)
+static int resolve(Dv *d, int boxed)
 {
-    u32 r[6];
+    u32 r[6], b[7];
     char name[24];
     const XbHostTex *out;
     if (!get(d->f, r, sizeof r) || r[0] > 2 || r[4] > 7 || r[5] > 5 || d->passes >= MAX_PASSES) return refuse("resolve", r[0]);
+    if (boxed && (r[0] || !get(d->f, b, sizeof b))) return refuse("boxed resolve", r[0]);
     if (r[0] == 0) {
         if (!surface(d, r[1], S_COLOUR) || !(surface(d, r[2], S_TEXTURE) || surface(d, r[2], S_COLOUR))) return refuse("colour resolve", r[2]);
-        xb_gpu_resolve(s_surf[r[1]], s_surf[r[2]], (int)r[3], 0, (XbResolveMode)r[4]);
+        if (boxed) xb_gpu_resolve_box(s_surf[r[1]], s_surf[r[2]], (int)r[3], (XbResolveMode)r[4], b, b[4], b[5], (int)b[6]);
+        else xb_gpu_resolve(s_surf[r[1]], s_surf[r[2]], (int)r[3], 0, (XbResolveMode)r[4]);
         out = s_surf[r[2]];
     } else if (r[0] == 1) {
         XbHostTex *z = xb_gpu_depth_scene();
@@ -242,7 +249,7 @@ int xb_replay_dv(FILE *f, const char *pack, const char *out, u32 frame, unsigned
         if (ok && op == 1) ok = clear(&d);
         else if (ok && op == 2) ok = target(&d);
         else if (ok && op == 3) ok = draw(&d);
-        else if (ok && op == 4) ok = resolve(&d);
+        else if (ok && (op == 4 || op == 6)) ok = resolve(&d, op == 6);
         else if (ok && op == 5) {
             ok = get(f, &src, 4) && (surface(&d, src, S_TEXTURE) || surface(&d, src, S_COLOUR));
             if (ok) xb_gpu_present(s_surf[src]), ok = presented = picture("final", NULL, 1);

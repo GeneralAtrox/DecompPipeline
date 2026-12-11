@@ -69,7 +69,9 @@ static void xform(const Layout *l, const u8 *v, const f32x *m, XbpHv *o)
     f32x p[4] = {0, 0, 0, 1};
     memcpy(p, v, 4u * l->pos_n);
     if (l->rhw) {
-        f32x w = p[3] != 0 ? 1.0f / p[3] : 1.0f, bw = (f32x)(g_xd.bb_w ? g_xd.bb_w : 640u), bh = (f32x)(g_xd.bb_h ? g_xd.bb_h : 480u);
+        u32 width, height;
+        xbp_target_size(&width, &height);
+        f32x w = p[3] != 0 ? 1.0f / p[3] : 1.0f, bw = (f32x)width, bh = (f32x)height;
         o->p[0] = (p[0] / bw * 2.0f - 1.0f) * w, o->p[1] = (1.0f - p[1] / bh * 2.0f) * w;
         o->p[2] = p[2] / 16777215.0f * w, o->p[3] = w;
     } else {
@@ -83,19 +85,23 @@ static void xform(const Layout *l, const u8 *v, const f32x *m, XbpHv *o)
     o->fog = l->rhw ? spec_alpha : xbp_fog_coordinate(p, spec_alpha, 0.0f);
     o->uv[0] = o->uv[1] = 0;
     memset(o->uv_extra, 0, sizeof o->uv_extra);
-    o->tex1_q = 1.0f;
+    memset(o->tex_z, 0, sizeof o->tex_z);
+    for (u32 s = 0; s < 4u; s++) o->tex_q[s] = 1.0f;
     if (l->tex_count) {
-        f32x coords[4][2] = {{0}};
+        f32x coords[4][4] = {{0,0,0,1}, {0,0,0,1}, {0,0,0,1}, {0,0,0,1}};
         u32 off = l->tex;
         for (u32 k = 0; k < l->tex_count; k++) {
             u32 n = sizes[(l->tex_sizes >> (2u * k)) & 3u];
-            memcpy(coords[k], v + off, n >= 2u ? 8u : 4u);
+            memcpy(coords[k], v + off, n * 4u);
             off += n * 4u;
         }
         for (u32 s = 0; s < 4u; s++) {
             u32 coord = g_xd.tss[s][XBP_TSS_TEXCOORD] & 0xFFFFu;
             f32x *dst = s ? o->uv_extra[s - 1u] : o->uv;
-            if (coord < 4u) memcpy(dst, coords[coord], sizeof coords[coord]);
+            if (coord < 4u) {
+                memcpy(dst, coords[coord], 2u * sizeof(f32x));
+                o->tex_z[s] = coords[coord][2], o->tex_q[s] = coords[coord][3];
+            }
         }
     }
 }

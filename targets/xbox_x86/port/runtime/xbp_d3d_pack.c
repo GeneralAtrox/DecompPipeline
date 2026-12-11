@@ -105,6 +105,7 @@ static void reads(const char *name, const XbCpu *c, const u32 *a)
 {
     if (IS("D3DDevice_CreatePixelShader")) grab(a[0], XBP_PS_DEF_WORDS * sizeof(u32));
     else if (IS("D3DDevice_SetPixelShader") && xbp_ps_definition(a[0])) grab(a[0], 12u + XBP_PS_DEF_WORDS * sizeof(u32));
+    else if (IS("D3DDevice_SetPixelShaderConstant") && a[2] <= 8u) grab(a[1], a[2] * 16u);
     else if (IS("D3DDevice_SetTransform")) grab(a[1], 64u);
     else if (IS("D3DDevice_SetViewport")) grab(a[0], 24u);
     else if (IS("D3DDevice_SetVertexShaderConstant1")) grab(c->edx, 16u);

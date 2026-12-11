@@ -20,7 +20,8 @@
 int xbp_replay_device(int warp);
 
 /* gpu_pack_v1 snapshots are also read by xbp_gpu_ref.py. */
-_Static_assert(sizeof(XbpD3d) == 1876u && offsetof(XbpD3d, simple) == 868u && offsetof(XbpD3d, tss) == 1284u,
+_Static_assert(sizeof(XbpD3d) == 1912u && offsetof(XbpD3d, ps_const) == 1876u &&
+               offsetof(XbpD3d, simple) == 868u && offsetof(XbpD3d, tss) == 1284u,
                "gpu_pack_v1 XbpD3d layout");
 _Static_assert(sizeof(XbpVsh) == 2440u && offsetof(XbpVsh, in) == 2184u, "gpu_pack_v1 XbpVsh layout");
 
@@ -92,7 +93,7 @@ static int take(Cur *c, void *out, size_t n)
 
 static int restore(Cur *c, const u32 *h)
 {
-    if (h[6] && h[6] != sizeof g_xd && h[6] != offsetof(XbpD3d, tss_guest) &&
+    if (h[6] && h[6] != sizeof g_xd && h[6] != offsetof(XbpD3d, ps_const) && h[6] != offsetof(XbpD3d, tss_guest) &&
         h[6] != offsetof(XbpD3d, fog) &&
         h[6] != offsetof(XbpD3d, constant_mode) &&
         h[6] != offsetof(XbpD3d, pshader)) return 0;

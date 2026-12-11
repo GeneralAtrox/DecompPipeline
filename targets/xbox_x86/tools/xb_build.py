@@ -143,7 +143,7 @@ def run(out, ws_dir, cdir=None, job=None, mem=None, got="got.txt"):
     return dict(build_s=round(t1 - t0, 1), run_s=round(t2 - t1, 1), build_errors=len(errors))
 
 
-def build_one(cfg, bdir, work_file, addr):
+def build_one(cfg, bdir, work_file, addr, include_dirs=()):
     """bdir/runner.exe from one function's C (its own name ADDR.c, a one-entry table and the cached runtime objects);
     (runner or None, [messages]): any warning or error fails it."""
     from core import ccdriver, paths
@@ -160,10 +160,11 @@ def build_one(cfg, bdir, work_file, addr):
     others = list(map(str, rt)) if rt else [str(RT / s) for s in rts]
     exe = bdir / "runner.exe"
     if drv.name == "msvc":
-        cmd = [cc, *drv.flags(), f"/I{RT}", f"/Fo{bdir}\\", f"/Fe{exe}", *(x for u in units for x in ("/Tc", str(u))), *others]
+        cmd = [cc, *drv.flags(), *(f"/I{d}" for d in (*include_dirs, RT)), f"/Fo{bdir}\\", f"/Fe{exe}",
+               *(x for u in units for x in ("/Tc", str(u))), *others]
     else:
-        cmd = [cc, *drv.flags(), "-Wno-unused-command-line-argument", f"-I{RT}", "-o", str(exe), *map(str, units), *others,
-               *drv.LIBM]
+        cmd = [cc, *drv.flags(), "-Wno-unused-command-line-argument", *(f"-I{d}" for d in (*include_dirs, RT)),
+               "-o", str(exe), *map(str, units), *others, *drv.LIBM]
     rc, text, reason = paths.run_bounded(cmd, 300, cwd=str(bdir), env=env)
     msgs = [re.sub(r"^.*[\\/]([0-9a-f]{8}\.c)", r"\1", ln.strip()) for ln in text.splitlines()
             if ("error" in ln or "warning" in ln) and ".c" in ln and "C2220" not in ln][:20]

@@ -1,5 +1,5 @@
 /* Guest memory of the original Xbox port: xb_rt.h's rd and wr over 64 MB of little-endian RAM, its kernel view at
- * 0x80000000, the devices' registers (0xFD000000..0xFEFFFFFF: NV2A, APU, AC97, USB, NIC) as a plain register file whose
+ * 0x80000000, the NV2A framebuffer aperture at 0xF0000000, the devices' registers (0xFD000000..0xFEFFFFFF) as a file whose
  * accesses are counted per 4 KB page, and the flash (0xFF000000..) as zeros. The null page (0..0xFFFF) and anything
  * else stop the run with a fault.
  *
@@ -12,6 +12,7 @@
 #include "base.h"
 
 #define MMIO_BASE 0xFD000000u
+#define NV2A_VRAM_BASE 0xF0000000u
 #define MMIO_SIZE 0x02000000u
 #define MMIO_PAGES (MMIO_SIZE >> 12)
 
@@ -30,7 +31,7 @@ int xbp_mem_init(void)
 
 u8 *xbp_ram(u32 a, u32 n)
 {
-    u32 o = a >= XBP_KSEG ? a - XBP_KSEG : a;
+    u32 o = a >= NV2A_VRAM_BASE ? a - NV2A_VRAM_BASE : a >= XBP_KSEG ? a - XBP_KSEG : a;
     if (a < XBP_KSEG && a < 0x10000u) return NULL; /* the title's null page */
     if (o < XBP_RAM_SIZE && n <= XBP_RAM_SIZE - o) return xbp_mem + o;
     return NULL;

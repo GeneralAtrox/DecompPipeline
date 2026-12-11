@@ -147,7 +147,7 @@ def build(work, src):
 
 def check_seed(work, seed, ncases):
     rom, entries = progs.build(seed)
-    src, summary = translate(rom, [(e & ~1, bool(e & 1)) for _, e in entries])
+    (src,), summary = translate(rom, [(e & ~1, bool(e & 1)) for _, e in entries])
     ok, log = build(work, src)
     if not ok:
         return False, ["seed %d: MSVC /W4 /WX build failed:" % seed, log], summary, 0

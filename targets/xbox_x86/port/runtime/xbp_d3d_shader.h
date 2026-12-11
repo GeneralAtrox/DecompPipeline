@@ -1,19 +1,21 @@
 /* Vertex layout follows XbpHv. The programmable sprite and composite
  * paths share the draw pipeline with the D3D8 texture-stage combiners. */
-static const char k_main[] =
-    "struct HV { float4 p; float2 uv; uint c; float q; float2 uv1, uv2, uv3; float fog; uint spec; };\n"
+static const char XBP_DRAW_SHADER[] =
+    "struct HV { float4 p; float2 uv; uint c; float2 uv1, uv2, uv3; float fog; uint spec; float4 texZ, texQ; };\n"
     "StructuredBuffer<HV> vb : register(t1);\n"
-    "cbuffer C : register(b0) { uint4 misc; float4 tf, fogColor, fogParams, blendAlpha; uint4 stage[8]; };\n"
+    "cbuffer C : register(b0) { uint4 misc; float4 tf, fogColor, fogParams, blendAlpha; uint4 stage[8];\n"
+    "  uint4 psWords[15]; float4 psBump[4], psScale[4]; };\n"
     "Texture2D t0 : register(t0); SamplerState s0 : register(s0);\n"
     "Texture2D t1 : register(t1); SamplerState s1 : register(s1);\n"
     "Texture2D t2 : register(t2); SamplerState s2 : register(s2);\n"
     "Texture2D t3 : register(t3); SamplerState s3 : register(s3);\n"
-    "struct P { float4 p : SV_Position; float2 uv : TEXCOORD0; float q : TEXCOORD1;\n"
+    "struct P { float4 p : SV_Position; float2 uv : TEXCOORD0; float4 texZ : TEXCOORD1;\n"
     "  float2 uv1 : TEXCOORD2; float2 uv2 : TEXCOORD3; float2 uv3 : TEXCOORD4; float fog : TEXCOORD5;\n"
+    "  float4 texQ : TEXCOORD6;\n"
     "  float4 c : COLOR0; float4 spec : COLOR1; };\n"
     "float4 unpack(uint c) { return float4((c >> 16) & 255, (c >> 8) & 255, c & 255, c >> 24) / 255.0; }\n"
     "P vs_main(uint id : SV_VertexID) {\n"
-    "  HV v = vb[id]; P o; o.p = v.p; o.uv = v.uv; o.q = v.q; o.uv1 = v.uv1; o.uv2 = v.uv2; o.uv3 = v.uv3;\n"
+    "  HV v = vb[id]; P o; o.p = v.p; o.uv = v.uv; o.texZ = v.texZ; o.texQ = v.texQ; o.uv1 = v.uv1; o.uv2 = v.uv2; o.uv3 = v.uv3;\n"
     "  o.c = unpack(v.c); o.spec = unpack(v.spec); o.fog = 1;\n"
     "  if (fogParams.w != 0) {\n"
     "    uint mode = (uint)fogParams.z; float x = v.fog * fogParams.y;\n"
@@ -38,12 +40,19 @@ static const char k_main[] =
     "    case 23: return a*b+c; case 24: return lerp(b,a,c); default: return a*b;\n"
     "  }\n"
     "}\n"
+#ifdef XBP_DRAW_PROGRAM
+#include "xbp_d3d_program.h"
+#endif
     "struct PSOut { float4 color : SV_Target0; float4 factor : SV_Target1; };\n"
     "PSOut ps_main(P i) {\n"
     "  float4 r = i.c, tmp = 0;\n"
     "  if (misc.x != 0) {\n"
-    "    float4 t = (misc.w & 1) ? t0.Sample(s0, i.uv) : 1;\n"
-    "    if (misc.x == 2) r = t; else { r *= t; r.rgb *= r.a; r.a *= saturate(i.q); }\n"
+#ifdef XBP_DRAW_PROGRAM
+    "    r = program(i);\n"
+#else
+    "    r *= (misc.w & 1) ? t0.Sample(s0, i.uv * psScale[0].xy) : 1;\n"
+    "    r.rgb *= r.a; r.a *= saturate(i.texQ.y);\n"
+#endif
     "  } else {\n"
     "    for (uint j = 0; j < 4; j++) {\n"
     "      uint4 rgb = stage[2*j], alpha = stage[2*j+1]; if (rgb.x <= 1) break;\n"
@@ -57,8 +66,8 @@ static const char k_main[] =
     "      next.a = alpha.x <= 1 ? r.a : op(alpha.x, a, b, c, i, t, r).a;\n"
     "      if (alpha.w >> 8 == 5) tmp = saturate(next); else r = saturate(next);\n"
     "    }\n"
+    "    r.rgb = lerp(fogColor.rgb, r.rgb, saturate(i.fog));\n"
     "  }\n"
-    "  r.rgb = lerp(fogColor.rgb, r.rgb, saturate(i.fog));\n"
     "  uint f = misc.y; float a = r.a, ref = misc.z / 255.0;\n"
     "  bool ok_ = f == 0 ? false : f == 1 ? a < ref : f == 2 ? a == ref : f == 3 ? a <= ref : f == 4 ? a > ref :\n"
     "              f == 5 ? a != ref : f == 6 ? a >= ref : true;\n"

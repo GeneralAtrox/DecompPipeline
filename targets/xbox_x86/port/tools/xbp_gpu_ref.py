@@ -13,6 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
+import xbp_gpu_combiner
 import xbp_gpu_oracle
 import xbp_gpu_raster
 import xbp_gpu_records
@@ -33,10 +34,12 @@ class Ref:
         self.shader, self.base_vertex, self.cull, self.zenable, self.tfactor, self.draws = 0, 0, 0x901, 1, 0xFFFFFFFF, 0
         self.pal = [0] * 4
         self.pixel_shader = self.constant_mode = self.tss_guest = 0
+        self.ps_constants = {}
         self.fog = [0x2601, 0, 0, 0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
         self.records = records
         self.texture_cache = {}
-        self.backbuffer = self.rt = 0
+        self.backbuffer = self.rt = self.zs = 0
+        self.targets, self.depth_surfaces = {}, {}
         self.max_draw = None
         self.size(640, 480)
 
@@ -44,6 +47,7 @@ class Ref:
         self.w, self.h = w, h
         self.color, self.depth = np.zeros((h, w, 4), np.float32), np.ones((h, w), np.float32)
         self.color[..., 3] = 1
+        self.back_color, self.back_depth = self.color, self.depth
         self.vp = [0.0, 0.0, float(w), float(h), 0.0, 1.0]
 
     def restore(self, head):
@@ -52,11 +56,11 @@ class Ref:
         self.size(head["width"], head["height"])
         if size:
             # A suffix was added as the runtime gained pixel shaders, fog and deferred texture state.
-            if size not in (1820, 1824, 1828, 1872, 1876):
+            if size not in (1820, 1824, 1828, 1872, 1876, 1912):
                 raise ValueError(f"unknown XbpD3d snapshot size {size}")
-            state = data[:size].ljust(1876, b"\0")
-            words = struct.unpack("<469I", state)
-            self.backbuffer, self.rt = words[2], words[4]
+            state = data[:size].ljust(1912, b"\0")
+            words = struct.unpack("<478I", state)
+            self.backbuffer, self.rt, self.zs = words[2], words[4], words[5]
             if words[6:8] != (self.w, self.h):
                 self.size(*words[6:8])
             self.tex, self.pal = list(words[8:12]), list(words[12:16])
@@ -74,6 +78,7 @@ class Ref:
             if size >= 1872:
                 self.fog = list(struct.unpack_from("<4I7f", state, 1828))
             self.tss_guest = words[468]
+            self.ps_constants = {i: words[469 + i] for i in range(8) if words[477] & (1 << i)}
         count = head["vsh_count"]
         if count == 0xFFFFFFFF:
             return
@@ -132,10 +137,10 @@ class Ref:
             xbp_gpu_records.record(self.records, "clear", flags=0xF3, color="0xff000000", z=1, stencil=0, applied=True)
         elif n == "Clear":
             argb, z = a[3], _f32(a[4])
-            applied = self.rt == self.backbuffer
+            applied = xbp_gpu_raster.bind_target(self)
             if applied and a[2] & 0xF0:
                 self.color[:] = xbp_gpu_raster.argb(argb)
-            if applied and a[2] & 1:
+            if applied and self.depth is not None and a[2] & 1:
                 self.depth[:] = min(max(z, 0.0), 1.0)
             xbp_gpu_records.record(self.records, "clear", flags=a[2], color=f"0x{argb:08x}",
                                    z=z if np.isfinite(z) else 0.0, stencil=a[5], applied=applied)
@@ -152,8 +157,14 @@ class Ref:
             self.set_tss(a[0] & 3, a[1] & 31, a[2])
         elif n == "SetTextureState_TexCoordIndex":
             self.set_tss(a[0] & 3, 28, a[1])
-        elif n == "SetRenderTarget" and a[0]:
-            self.rt = a[0]
+        elif n == "SetTextureState_BumpEnv" and 22 <= a[1] <= 27:
+            self.set_tss(a[0] & 3, a[1], a[2])
+        elif n == "SetRenderTarget":
+            self.rt, self.zs = a[0] or self.rt, a[1]
+        elif n == "CopyRects":
+            if not xbp_gpu_raster.copy_rects(self, *a[:5]):
+                xbp_gpu_records.record(self.records, "skip", reason="CopyRects with unavailable surfaces or invalid bounds",
+                                       expected=False, call=name)
         elif n == "SetTransform" and a[0] < 10:
             self.xf[a[0]] = np.frombuffer(self.rd(a[1], 64), "<f4").reshape(4, 4)
         elif n == "SetViewport":
@@ -163,6 +174,9 @@ class Ref:
             self.pal[a[0] & 3] = a[1]
         elif n == "SetPixelShader" and (not a[0] or self.rd32(a[0] + 8) == a[0] + 12):
             self.pixel_shader = a[0]
+        elif n == "SetPixelShaderConstant" and a[0] < 8 and a[2] <= 8 - a[0]:
+            for i, rgba in enumerate(struct.iter_unpack("<4f", self.rd(a[1], a[2] * 16)), a[0]):
+                self.ps_constants[i] = sum(int(min(1, max(0, c)) * 255 + .5) << s for c, s in zip(rgba, (16, 8, 0, 24)))
         elif n == "SetTexture":
             self.tex[a[0] & 3] = a[1]
         elif n == "SetStreamSource":
@@ -190,11 +204,11 @@ class Ref:
                     self.consts[reg + i] = np.frombuffer(self.rd(src + 16 * i, 16), "<f4")
         elif n in ("DrawVerticesUP", "DrawVertices", "DrawIndexedVertices", "DrawIndexedVerticesUP"):
             self.draw(n, a)
-        elif n in ("RunPushBuffer", "KickPushBuffer", "End", "CopyRects"):
+        elif n in ("RunPushBuffer", "KickPushBuffer", "End"):
             xbp_gpu_records.record(self.records, "skip", reason=f"{name} needs additional reference state", expected=False, call=name)
         elif name.startswith("D3D8@"):
             xbp_gpu_records.record(self.records, "skip", reason=f"{name} is not modelled", expected=False, call=name)
-        elif n in ("SetScissors", "SetPixelShaderConstant", "SetRenderStateNotInline", "SetMaterial", "SetLight",
+        elif n in ("SetScissors", "SetRenderStateNotInline", "SetMaterial", "SetLight",
                    "LightEnable", "SetGammaRamp", "SetFlickerFilter", "SetSoftDisplayFilter", "SetScreenSpaceOffset"):
             xbp_gpu_records.record(self.records, "skip", reason=f"{name} is taken and not applied", expected=True, call=name)
 
@@ -259,14 +273,14 @@ class Ref:
         self.draws += 1
         self.texture_cache.clear()
         definition = self.ps_definition()
-        self.combiner = struct.unpack("<60I", definition) if definition else None
+        self.combiner = xbp_gpu_combiner.bound_words(definition, self.ps_constants) if definition else None
         if self.combiner:
             mode = xbp_gpu_raster.unsupported_texture_mode(self.combiner)
             if mode is not None:
                 xbp_gpu_records.record(self.records, "skip", reason=f"unsupported NV2A texture mode 0x{mode:02x}", expected=False)
                 return
-        if self.rt != self.backbuffer:
-            xbp_gpu_records.record(self.records, "skip", reason="offscreen render target", expected=False)
+        if not xbp_gpu_raster.bind_target(self):
+            xbp_gpu_records.record(self.records, "skip", reason="unavailable render target", expected=False)
             return
         with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
             sx, sy, sz, iw, col, uv = self.transform(regs)
@@ -301,7 +315,7 @@ class Ref:
         coords[:, :, 3] = 1
         for i, state in enumerate(self.tss):
             if (coord := state[28] & 0xFFFF) < 4:
-                coords[:, i, :2] = regs[:, 9 + coord, :2]
+                coords[:, i] = regs[:, 9 + coord]
         attrs = np.column_stack((coords.reshape(-1, 16), xbp_gpu_raster.fog_factor(self, col[:, 1, 3])))
         if not self.shader & 1 and self.shader & 0xE == 4:
             return x, y, z / 16777215.0, w, col, attrs
@@ -330,15 +344,18 @@ def _triangles(prim, n):
 
 def render_pack(pack, max_draw=None, linear_normalized=False, records=None):
     """The pack's final picture as (h, w, 4) uint8 RGBA, alpha shown as opaque (as the replay writes it)."""
-    _, head, calls, mem = xbp_gpu_oracle.read_pack(pack)
+    manifest, head, calls, mem = xbp_gpu_oracle.read_pack(pack)
     ref = Ref(mem, linear_normalized, records)
     ref.restore(head)
     ref.max_draw = max_draw
-    for name, ecx, edx, args, patches in calls:
+    missing = xbp_gpu_oracle.missing_pixel_constants(manifest, head, calls)
+    for i, (name, ecx, edx, args, patches) in enumerate(calls):
         for addr, data in patches:
             mem[addr:addr + len(data)] = data
+        if i == missing:
+            xbp_gpu_records.record(records, "skip", reason="uncaptured pixel shader constants", expected=False, call=name)
         ref.call(name, ecx, edx, args)
-    img = (np.clip(ref.color, 0, 1) * 255 + 0.5).astype(np.uint8)
+    img = (np.clip(ref.back_color, 0, 1) * 255 + 0.5).astype(np.uint8)
     img[..., 3] = 255
     xbp_gpu_records.present(records, head["frame"], img)
     return img

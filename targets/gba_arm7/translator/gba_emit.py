@@ -1,7 +1,7 @@
 """Lowers one decoded ARM7TDMI instruction (insn.Insn, ARM or Thumb) to portable C over rt/gba_cpu.h: the per-
-instruction half of gba_translate.py. Branches inside the function become gotos, BL a direct C call followed by a
-run-until-return, every other change of r15 an exit to the dispatcher (cpu->pc / cpu->t, then return), with an
-inline switch over the jump-table targets the census found. ROM literal-pool loads fold to constants (the ROM is
+instruction half of gba_translate.py. Branches inside the function become gotos (a BL into its own body too), BL
+a direct C call followed by a run-until-return, every other change of r15 an exit to the dispatcher (cpu->pc /
+cpu->t, then return), with an inline switch over the jump-table targets the census found. ROM literal-pool loads fold to constants (the ROM is
 read-only). Each emitted line is /W4 /WX clean under MSVC: no constant conditions, no unused locals or labels.
 
 Nearest existing: tools/arm7_translate.py - emits ARM-state blocks that replay the AICA interpreter's cycle counts;
@@ -30,8 +30,9 @@ class Ctx:
     """What one function's emission needs: its own instruction keys, every function's C name, the ROM and the
     jump tables; collects the labels its gotos use."""
 
-    def __init__(self, keys, names, rom, tables):
+    def __init__(self, keys, names, rom, tables, entry=None, long=frozenset()):
         self.keys, self.names, self.rom, self.tables = keys, names, rom, tables
+        self.entry, self.long = entry, long                # long: (entry, BL key) pairs the census made branches
         self.used = set()
 
     def goto(self, target, thumb):
@@ -202,6 +203,8 @@ def e_b(i, ctx, prev):
         return ctx.goto(i.target, i.tthumb), True
     key = (i.target, i.tthumb)
     out = ["cpu->r[%d] = %s;" % (LR, h((i.addr + i.size) | int(i.thumb)))]
+    if (ctx.entry, i.key) in ctx.long:                 # agbcc's long branch inside a function
+        return out + ctx.goto(i.target, i.tthumb), True
     if key in ctx.names:
         out.append("%s(cpu);" % ctx.names[key])
     else:

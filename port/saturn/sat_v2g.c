@@ -94,31 +94,33 @@ int sat_v2g_begin(const u8 *shown_fb, u32 w)
 {
     int ok = 0, p = 0;
     g_cur = g_rb = 0;
-    g_v1 = w > 512u ? NULL : sat_v1g_shown(shown_fb, &g_v1ox); /* NULL: the list is on the CPU (or declined there) */
+    g_v1 = w > 512u && !sat_v1g_replay ? NULL : sat_v1g_shown(shown_fb, &g_v1ox);
     if ((!g_v1 && !sat_v2p_wanted()) || !g_gfx.dev) return 0;
     gfx_lock();
     if (sat_v2p_wanted()) sat_v2p_hold(), p = sat_v2p_begin(w, make()); /* --vdp2 gpu: the planes too */
-    if (!p && g_v1) ok = make();
+    if (!p && g_v1 && (!sat_v1g_replay || !sat_v2p_wanted())) ok = make();
     gfx_unlock();
     return p ? p : ok;
 }
 
 int sat_v2g_v1(void) { return g_v1 != NULL; }
+int sat_v2g_readback(void) { return g_rb; }
 ID3D11Texture2D *sat_v2g_pic(u32 *w, u32 *h) { *w = g_pw, *h = g_ph; return g_pic; }
 int sat_v2g_drew(void) { return g_drew && sat_vblank_count() - g_drew_vb < 8u; }
 
 /* a picture texture read back into px (w x h, 0x00RRGGBB) */
-static void read_tex(ID3D11Texture2D *src, u32 w, u32 h, u32 *px)
+static int read_tex(ID3D11Texture2D *src, u32 w, u32 h, u32 *px)
 {
     D3D11_MAPPED_SUBRESOURCE m;
-    if (!pic_tex(&g_stage, &g_sw_, &g_sh_, w, h, 0, 1)) return;
+    if (!pic_tex(&g_stage, &g_sw_, &g_sh_, w, h, 0, 1)) return 0;
     ID3D11DeviceContext_CopyResource(g_gfx.ctx, (ID3D11Resource *)g_stage, (ID3D11Resource *)src);
-    if (FAILED(ID3D11DeviceContext_Map(g_gfx.ctx, (ID3D11Resource *)g_stage, 0, D3D11_MAP_READ, 0, &m))) return;
+    if (FAILED(ID3D11DeviceContext_Map(g_gfx.ctx, (ID3D11Resource *)g_stage, 0, D3D11_MAP_READ, 0, &m))) return 0;
     for (u32 y = 0; y < h; y++) {
         const u8 *s = (const u8 *)m.pData + (size_t)y * m.RowPitch;
         for (u32 x = 0; x < w; x++) px[y * w + x] = (u32)s[x * 4] << 16 | (u32)s[x * 4 + 1] << 8 | s[x * 4 + 2];
     }
     ID3D11DeviceContext_Unmap(g_gfx.ctx, (ID3D11Resource *)g_stage, 0);
+    return 1;
 }
 
 void sat_v2g_consts(const SatV2gFrame *f, int soft)
@@ -131,7 +133,9 @@ void sat_v2g_consts(const SatV2gFrame *f, int soft)
     k.cmap[0] = soft ? 1 : sat_gpu_map.nx, k.cmap[1] = soft ? 1 : sat_gpu_map.dx, k.cmap[2] = soft ? 1 : sat_gpu_map.ny, k.cmap[3] = soft ? 1 : sat_gpu_map.dy;
     k.cm1[0] = g_v1ox - (int)f->ox, k.cm1[1] = (int)f->spctl, k.cm1[2] = (int)f->ccctl, k.cm1[3] = (int)f->craoff;
     k.cm2[0] = (int)((f->clofen >> 6) & 1u), k.cm2[1] = (int)((f->clofsl >> 6) & 1u), k.cm2[2] = (int)f->cram_mask;
-    k.cm2[3] = 1 | (sat_v1g_plant() == 3 ? 2 : 0) | (soft ? 4 : 0);
+    int hires = f->w > 512u, bytes = sat_replay_v1_bytes(), interlace = sat_replay_v1_interlace();
+    k.cm2[3] = 1 | (sat_v1g_replay ? 256 : 0) | (sat_v1g_plant() == 3 ? 2 : 0) | (soft ? 4 : 0) | (hires && !bytes ? 8 : 0)
+               | (bytes ? 16 : 0) | (hires ? 32 : 0) | (interlace ? 64 | (sat_replay_v1_parity() << 7) : 0);
     k.cm3[0] = (int)f->ssh, k.cm3[1] = (int)f->sox, k.cm3[2] = (int)(f->smask >> 1), k.cm3[3] = (int)f->ox;
     for (int i = 0; i < 4; i++) k.pr0[i] = f->prio[i], k.pr1[i] = f->prio[i + 4], k.ra0[i] = f->ratio[i], k.ra1[i] = f->ratio[i + 4];
     for (int i = 0; i < 3; i++) k.ofa[i] = f->off[0][i], k.ofb[i] = f->off[1][i];
@@ -187,7 +191,7 @@ int sat_v2g_comp(const SatV2gFrame *f, ID3D11ShaderResourceView *stk, const u8 *
     ID3D11DeviceContext_PSSetShaderResources(cx, 12, 1, none);
     ID3D11DeviceContext_OMSetRenderTargets(cx, 0, NULL, NULL);
     if (which != 1) g_cur = which == 0, g_ww = f->ww, g_h = f->h;
-    if (out && W == f->ww && H == f->h) read_tex(*pt, W, H, out), rd = 1;
+    if (out && W == f->ww && H == f->h) rd = read_tex(*pt, W, H, out);
     if (which == 0) g_rb = rd;
     gfx_unlock();
     return rd;

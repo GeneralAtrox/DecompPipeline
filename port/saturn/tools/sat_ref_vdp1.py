@@ -1,8 +1,9 @@
 """sat_ref_vdp1.py: an integer reference for the Saturn's VDP1, written from the VDP1 manual's rules, for the GPU oracle
 (targets/saturn_sh2/tools/sat_gpu_oracle.py) to check the kit's renderer (port/saturn/sat_vdp1.c) against.
 
-draw(pack, cut=0) walks the command list from VRAM 0 (skip, end, jump/call/return) and draws into the 512 x 256
-16-bit framebuffer, returning (words, drawn): normal, scaled (corner or zoom point) and distorted sprites, polygons,
+draw(pack, cut=0) walks the command list from VRAM 0 (skip, end, jump/call/return) and draws into the 256 KiB
+framebuffer, returning (big-endian words, drawn). Rows hold 512 words or 1024 bytes. Double interlace draws one
+selected parity into the field. Commands include normal, scaled and distorted sprites, polygons,
 polylines and lines; 4/8/16-bit colour banks, colour tables and RGB textures with SPD and end codes and flips; Gouraud
 (+/-16 per channel, held at 0..31), shadow, half-luminance, half-transparency, mesh; system clip, user clip (CMDPMOD
 bit 10 on, bit 9 outside) and local coordinates. A quad is drawn as the chip does: its two long edges walked together and
@@ -36,7 +37,13 @@ def _s13(v):
 class _Vdp1:
     def __init__(self, pack):
         self.vram, self.fb = pack.v1_vram, pack.fb_words()
-        self.sysx, self.sysy, self.uclip, self.lx, self.ly = 511, 255, (0, 0, 511, 255), 0, 0
+        self.bytes = bool(pack.v1_reg[1] & 1)
+        self.interlace = bool(pack.v1_reg[3] & 8)
+        self.parity = (pack.v1_reg[3] >> 2) & 1
+        self.width = 1024 if self.bytes else 512
+        self.height = 512 if self.interlace else 256
+        self.sysx, self.sysy = self.width - 1, self.height - 1
+        self.uclip, self.lx, self.ly = (0, 0, self.sysx, self.sysy), 0, 0
 
     def w(self, a):
         a &= 0x7FFFE
@@ -55,7 +62,16 @@ class _Vdp1:
                 return
         if pm & 0x100 and (x ^ y) & 1:
             return
-        cc, o = pm & 7, ((y << 9) + x) & 0x1FFFF
+        if self.interlace and (y & 1) != self.parity:
+            return
+        if (self.bytes or self.interlace) and (x >= self.width or y >= self.height):
+            return
+        row = (y >> self.interlace) & 255
+        if self.bytes:
+            o, shift = row * 512 + x // 2, 8 * (1 - x % 2)
+            self.fb[o] = (self.fb[o] & ~(255 << shift)) | ((c & 255) << shift)
+            return
+        cc, o = pm & 7, ((row << 9) + x) & 0x1FFFF
         if cc in (4, 6, 7):
             ch = [min(31, max(0, ((c >> s) & 31) + ((g >> s) & 31) - 16)) for s in (0, 5, 10)]
             c = (c & 0x8000) | ch[2] << 10 | ch[1] << 5 | ch[0]

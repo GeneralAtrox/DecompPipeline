@@ -64,10 +64,12 @@ def regs(p, n):
 
 
 def dots(p, g, px, py, crgb, cmask, cmsb=None):
-    """Plane g's (shown, rgb, colour MSB) at map coordinates px, py (same-shape int64 arrays, wrapped to the map)."""
+    """Plane g's visible dots, colours, and special-function inputs at map coordinates px, py."""
     vram = np.frombuffer(bytes(p.v2_vram), dtype=np.uint8).astype(np.int64)
     cs, cc, pnc = g["cs"], g["cc"], g["pnc"]
     if g["bitmap"]:
+        bm = p.r2(0x2E) if g["n"] == 4 else p.r2(0x2C) >> (8 * g["n"])
+        spr, scc = (bm >> 5) & 1, (bm >> 4) & 1
         bmw = g["bmw"]
         x, y, base, pal = px & (bmw - 1), py & (g["bmh"] - 1), g["bmbase"], g["bmpal"]
         lin, cx = y * bmw + x, x
@@ -81,6 +83,7 @@ def dots(p, g, px, py, crgb, cmask, cmsb=None):
         pna = g["map"][plane] + page * g["pagebytes"] + ((y >> csh) * (512 >> csh) + (x >> csh)) * (2 if pn1w else 4)
         scn, cnsm = pnc & 31, (pnc >> 14) & 1
         if pn1w:
+            spr, scc = (pnc >> 9) & 1, (pnc >> 8) & 1
             pn = _vw(vram, pna)
             hf = vf = np.zeros_like(pn)
             if not cnsm:
@@ -92,6 +95,7 @@ def dots(p, g, px, py, crgb, cmask, cmsb=None):
             pal = ((pn >> 12) & 7) << 4 if cc == 1 else ((pn >> 12) & 15) | ((pnc >> 5) & 7) << 4
         else:  # 2-word names: the character number is used as it is, 16 dot characters too (VDP2 manual)
             hi, lo = _vw(vram, pna), _vw(vram, pna + 2)
+            spr, scc = (hi >> 13) & 1, (hi >> 12) & 1
             chn, pal, hf, vf = lo & 0x7FFF, hi & 0x7F, (hi >> 14) & 1, (hi >> 15) & 1
         cxx, cyy = px & (cs - 1), py & (cs - 1)
         cxx, cyy = np.where(hf == 1, cs - 1 - cxx, cxx), np.where(vf == 1, cs - 1 - cyy, cyy)
@@ -117,7 +121,9 @@ def dots(p, g, px, py, crgb, cmask, cmsb=None):
         shown = (dot & 0x7FF) != 0 if cc == 2 else dot != 0
         rgb = crgb[(idx + g["craoff"]) & cmask]
         msb = cmsb[(idx + g["craoff"]) & cmask] if cmsb is not None else np.zeros_like(rgb)
-    return shown | bool(g["tpon"]), rgb, msb
+    codes = p.r2(0x26) >> (8 * ((p.r2(0x24) >> g["n"]) & 1))
+    special_dot = ((codes >> ((dot >> 1) & 7)) & 1) if cc < 3 else 0
+    return shown | bool(g["tpon"]), rgb, spr, scc, special_dot, msb
 
 
 def rgb555(w):
@@ -127,8 +133,7 @@ def rgb555(w):
 
 
 def layer(p, n, w, h, crgb, cmask, cmsb=None):
-    """Plane n's (shown, priority, rgb, colour calculation, ratio) per screen dot, or None when it cannot show. Special
-    colour calculation by MSB (SFCCMD 3) keeps the calculation only on dots whose colour's MSB is set."""
+    """Plane n's (shown, priority, rgb, colour calculation, ratio) per dot, or None when disabled."""
     g = regs(p, n)
     if g is None:
         return None
@@ -145,11 +150,13 @@ def layer(p, n, w, h, crgb, cmask, cmsb=None):
         zx, zy = zx or 0x100, zy or 0x100
         lscx, lzx = sat_ref_vdp2_win.line_scroll(p, n, h, scx, zx)
         px = (lscx[:, None] + np.arange(w, dtype=np.int64)[None, :] * lzx[:, None]) >> 8
-        py = np.broadcast_to((scy + np.arange(h, dtype=np.int64)[:, None] * zy) >> 8, (h, w))
+        py = np.broadcast_to((scy + p.vdp2_line(np.arange(h, dtype=np.int64))[:, None] * zy) >> 8, (h, w))
         ok = True
-    shown, rgb, msb = dots(p, g, px, py, crgb, cmask, cmsb)
+    shown, rgb, spr, scc, special_dot, msb = dots(p, g, px, py, crgb, cmask, cmsb)
     full = np.ones((h, w), dtype=np.int64)
-    cce = full * g["cce"]
-    if ((r2(0xEE) >> (2 * n)) & 3) == 3:
-        cce = cce & (np.asarray(msb, dtype=np.int64) != 0)
-    return shown & ok, full * g["prio"], rgb, cce, full * g["ratio"]
+    sfpr, sfcc = (r2(0xEA) >> (2 * n)) & 3, (r2(0xEE) >> (2 * n)) & 3
+    priority = full * g["prio"]
+    if sfpr in (1, 2):
+        priority = (priority & 6) | (spr if sfpr == 1 else spr & special_dot)
+    cce = (full * g["cce"]) & (1, scc, scc & special_dot, msb)[sfcc]
+    return shown & ok, priority, rgb, cce, full * g["ratio"]

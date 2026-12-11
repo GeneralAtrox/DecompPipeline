@@ -17,6 +17,7 @@
 #include "sat.h"
 #include "sat_sys.h"
 #include "sat_vdp.h"
+#include "sat_gpu.h"
 
 static struct {
     u32 xs[2], xe[2], ys[2], ye[2], lwta[2], hires;
@@ -52,7 +53,7 @@ void sat_win_setup(void)
     u32 tvmd = R(0);
     memset(&g_w, 0, sizeof g_w);
     g_w.hires = (tvmd & 2u) != 0;
-    if (((tvmd >> 6) & 3u) == 3u) once(1, "double-density interlace for windows and line scroll");
+    if (!sat_v1g_replay && ((tvmd >> 6) & 3u) == 3u) once(1, "double-density interlace for windows and line scroll");
     for (int d = 0; d < 2; d++) {
         u32 o = 0xc0u + 8u * (u32)d, lo = 0xd8u + 4u * (u32)d;
         g_w.xs[d] = R(o) & 0x3ffu;
@@ -86,7 +87,7 @@ void sat_win_line(SatWinLine *l, u32 y, const SatPlane *p)
     for (int d = 0; d < 2; d++) {
         u32 xs = g_w.xs[d], xe = g_w.xe[d];
         if (g_w.lw[d]) {
-            u32 a = g_w.lwta[d] + y * 4u;
+            u32 a = g_w.lwta[d] + sat_replay_v2_line(y) * 4u;
             xs = vw(a) & 0x3ffu;
             xe = vw(a + 2u) & 0x3ffu;
         }
@@ -106,10 +107,10 @@ void sat_win_line(SatWinLine *l, u32 y, const SatPlane *p)
     memcpy(l->on, g_w.on, sizeof l->on);
     for (int n = 0; n < 5; n++) {
         l->scx[n] = p[n].scx;
-        l->scy[n] = p[n].scy + y * p[n].zy;
+        l->scy[n] = p[n].scy + sat_replay_v2_line(y) * p[n].zy;
         l->zx[n] = p[n].zx;
         if (n < 2 && g_w.ls[n]) {
-            u32 lss = (g_w.ls[n] >> 4) & 3u, a = g_w.lsa[n] + (y >> lss) * g_w.lsstep[n];
+            u32 lss = (g_w.ls[n] >> 4) & 3u, a = g_w.lsa[n] + (sat_replay_v2_line(y) >> lss) * g_w.lsstep[n];
             if (g_w.ls[n] & 2u) {
                 l->scx[n] = (((vw(a) & 0x7ffu) << 8) | (vw(a + 2u) >> 8)) + p[n].scx;
                 a += 4u;

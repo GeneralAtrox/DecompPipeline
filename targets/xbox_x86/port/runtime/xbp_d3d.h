@@ -36,6 +36,7 @@ typedef struct XbpD3d {
         f32x params[3], plane[4];
     } fog;
     u32 tss_guest;
+    u32 ps_const[8], ps_written;
 } XbpD3d;
 extern XbpD3d g_xd;
 
@@ -53,6 +54,13 @@ u32 xbp_d3d_object(u32 size);
 int xbp_d3d_res_call(const char *name, XbCpu *c, u32 *ret);
 u32 xbp_res_type(u32 res);
 int xbp_tex_info(u32 res, XbpTexInfo *t);
+static inline void xbp_target_size(u32 *w, u32 *h)
+{
+    XbpTexInfo info;
+    *w = g_xd.bb_w ? g_xd.bb_w : 640u;
+    *h = g_xd.bb_h ? g_xd.bb_h : 480u;
+    if (g_xd.rt != g_xd.backbuffer && xbp_tex_info(g_xd.rt, &info)) *w = info.w, *h = info.h;
+}
 u32 xbp_surface_new(u32 w, u32 h, u32 fmt);
 /* xbp_d3d_state.c */
 int xbp_d3d_state_call(const char *name, XbCpu *c, u32 *ret);
@@ -79,9 +87,9 @@ int xbp_push_vertex_method(u32 method, u32 value);
 typedef struct XbpHv {
     f32x p[4], uv[2];
     u32 c; /* D3DCOLOR, ARGB */
-    f32x tex1_q; /* q component of the second texture coordinate */
     f32x uv_extra[3][2], fog;
     u32 specular; /* D3DCOLOR, ARGB */
+    f32x tex_z[4], tex_q[4];
 } XbpHv;
 enum { XG_POINTS, XG_LINES, XG_TRIS };
 int xbp_d3d_draw_call(const char *name, XbCpu *c, u32 *ret);

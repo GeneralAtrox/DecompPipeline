@@ -131,6 +131,8 @@ static void dma3(uint32_t src, uint32_t dst, unsigned count, unsigned flags)
     gba_write32(&g, 0x040000dc, count | (flags << 16));
 }
 
+#include "gba_runtime_vectors.h"
+
 static void dma_and_timers(void)
 {
     const uint32_t src = 0x02000000, dst = 0x03000000;
@@ -214,8 +216,12 @@ int main(int argc, char **argv)
     capture_path = argv[1];
     flash();
     swi();
+    cartridge_vectors();
+    bios_vectors();
+    apu_vectors();
     dma_and_timers();
     sound();
     capture();
+    printf("Hardware vectors passed: 5 original groups, %u added vectors\n", vectors);
     return 0;
 }

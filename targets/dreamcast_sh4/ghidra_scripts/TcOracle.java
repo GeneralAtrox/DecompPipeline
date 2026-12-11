@@ -354,10 +354,6 @@ public abstract class TcOracle extends TcInputs {
                 TcPair.swap(emu, drs);
                 bank.stepping = true; boolean stepped = emu.step(monitor); bank.stepping = false;  // its own accesses only (TcFold.align)
                 TcPair.swap(emu, drs);
-                if (bank.p4Read >= 0 && fault[0] == null) {  // cache state, not the bytes stored (TcFold.p4Read)
-                    fault[0] = "read " + toAddr(bank.p4Read) + " (cache address array)";
-                    faultAt[0] = bank.p4Read;
-                }
                 String fpuWhy = fpu.after(emu, pca, zeroed); TcTrack.step(emu, loadView, pca, specs, pend);
                 if ((fpuWhy != null || fscaRm[0] != null) && stepped && fault[0] == null) {
                     res.reason = fpuWhy != null ? fpuWhy : fscaRm[0];

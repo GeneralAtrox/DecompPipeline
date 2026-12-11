@@ -88,7 +88,7 @@ void xbp_fcap_skip(const char *why, int expected)
 /* A call the kit does not model, or takes and does not apply (state the draws do not use yet) */
 void xbp_fcap_call(const char *name, int modelled)
 {
-    static const char *const kept[] = {"D3DDevice_SetScissors", "D3DDevice_SetPixelShaderConstant", "D3DDevice_SetRenderStateNotInline",
+    static const char *const kept[] = {"D3DDevice_SetScissors", "D3DDevice_SetRenderStateNotInline",
                                        "D3DDevice_SetMaterial", "D3DDevice_SetLight", "D3DDevice_LightEnable", "D3DDevice_SetGammaRamp",
                                        "D3DDevice_SetFlickerFilter", "D3DDevice_SetSoftDisplayFilter", "D3DDevice_SetScreenSpaceOffset",
                                        NULL};
@@ -103,7 +103,7 @@ void xbp_fcap_call(const char *name, int modelled)
 void xbp_fcap_clear(u32 flags, u32 argb, f32x z, u32 stencil)
 {
     fcap_rec("\"k\":\"clear\",\"pass_id\":0,\"flags\":%u,\"color\":\"0x%08x\",\"z\":%g,\"stencil\":%u,\"applied\":%s", flags, argb,
-             isfinite(z) ? (double)z : 0.0, stencil, yes(g_xd.rt == g_xd.backbuffer));
+             isfinite(z) ? (double)z : 0.0, stencil, yes(g_xd.rt == g_xd.backbuffer || xbp_res_type(g_xd.rt) == XR_SURF));
 }
 
 static int clampi(double v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : (int)v; }
@@ -128,7 +128,7 @@ static void texture_json(const void *srv, char *out, size_t cap)
 int xbp_fcap_draw(int topo, const XbpHv *v, u32 nv, u32 ni, int pre, const void *srv)
 {
     static const char *const prims[3] = {"points", "lines", "triangles"};
-    u32 bw = g_xd.bb_w ? g_xd.bb_w : 640u, bh = g_xd.bb_h ? g_xd.bb_h : 480u, bad = 0, m = g_xd.simple[0x16];
+    u32 bw, bh, bad = 0, m = g_xd.simple[0x16];
     double vp[6], x0 = 1e30, y0 = 1e30, x1 = -1e30, y1 = -1e30;
     int behind = 0, b[4];
     char tex[400];
@@ -138,6 +138,7 @@ int xbp_fcap_draw(int topo, const XbpHv *v, u32 nv, u32 ni, int pre, const void 
     }
     s_drawn++;
     if (!g_fcap_on) return 1;
+    xbp_target_size(&bw, &bh);
     for (u32 k = 0; k < 6u; k++) vp[k] = pre ? (k == 2u ? bw : k == 3u ? bh : k == 5u ? 1.0 : 0.0) : (double)g_xd.vp[k];
     for (u32 i = 0; i < nv; i++) {
         const XbpHv *p = &v[i];

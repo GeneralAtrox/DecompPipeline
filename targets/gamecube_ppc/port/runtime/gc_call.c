@@ -120,6 +120,7 @@ static void call(u32 target, const TcArgs *a, GcRet *o)
     s_last_r3 = a->r[0], s_last_r4 = a->r[1], s_last_f1 = a->f[0];
     if (w) watch_log(target, a, NULL);
     gc_rf2 = a->f[1]; /* f2 as the callee found it, unless the body hands back its own (tc_xrf(2u, f2)) */
+    gc_in_r12 = a->r12[0]; /* read by the callee at entry (tc_inr(12u)) before any call of its own */
     if (f->role) gc_role(f, a, o);
     else f->fn(a, o);
     s_last_f2 = gc_rf2;
@@ -130,6 +131,8 @@ static void call(u32 target, const TcArgs *a, GcRet *o)
     else if (o->kind == 3) s_last_r3 = o->r3, s_last_r4 = o->r4;
     else if (o->kind == 4) s_last_r3 = o->r3, s_last_f1 = o->f1;
 }
+
+u32 gc_in_r12;
 
 u32 tc_call(u32 target, const TcArgs *args)
 {

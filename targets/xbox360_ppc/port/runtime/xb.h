@@ -280,6 +280,7 @@ typedef enum { XB_RESOLVE_DEFAULT = 0, XB_RESOLVE_CLAMP = 1, XB_RESOLVE_TILED = 
 int xb_gpu_read_pixel(XbHostTex *texture, u32 *rgba);
 void xb_gpu_resolve(XbHostTex *src, XbHostTex *dst, int exp_bias, u32 dst_guest, XbResolveMode mode);
 void xb_gpu_resolve_rect(XbHostTex *src, XbHostTex *dst, int bias, u32 guest, XbResolveMode mode, u32 rect, u32 point);
+void xb_gpu_resolve_box(XbHostTex *src, XbHostTex *dst, int bias, XbResolveMode mode, const unsigned box[4], unsigned x, unsigned y, int guest_fmt);
 void xb_gpu_resolve_depth(XbHostTex *src, XbHostTex *dst, u32 dst_guest, unsigned alias_half);
 int xb_gpu_resolve_cube(XbHostTex *src, XbHostTex *base, int bias, u32 dst_guest, XbResolveMode mode,
                         unsigned face, unsigned level, unsigned levels, u32 rect, u32 point);

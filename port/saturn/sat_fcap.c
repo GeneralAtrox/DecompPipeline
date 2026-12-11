@@ -15,6 +15,7 @@
 #include "sat_sys.h"
 #include "sat_vdp.h"
 #include "sat_fcap.h"
+#include "sat_gpu.h"
 
 int sat_fcap_cut;
 static int g_sysx, g_sysy, g_u[4], g_lx, g_ly; /* the list's state as the recording walk has it (sat_vdp1.c's own) */
@@ -31,7 +32,7 @@ void sat_fcap_disp(u32 *w, u32 *h)
     *h = vres == 0 ? 224u : vres == 1 ? 240u : 256u;
 }
 
-static void reset(void) { g_sysx = 511, g_sysy = 255, g_u[0] = g_u[1] = 0, g_u[2] = 511, g_u[3] = 255, g_lx = g_ly = 0; }
+static void reset(void) { g_sysx = g_u[2] = (int)sat_replay_v1_width() - 1, g_sysy = g_u[3] = (int)sat_replay_v1_height() - 1, g_u[0] = g_u[1] = g_lx = g_ly = 0; }
 
 static void draw_rec(u32 cmd, u32 ctrl, int idx)
 {
@@ -65,10 +66,10 @@ static void draw_rec(u32 cmd, u32 ctrl, int idx)
     if (tex && cm != 5u && (cc == 4u || cc >= 6u)) strcat_s(un, sizeof un, "\"gouraud_on_palette_dots\",");
     if (un[0]) un[strlen(un) - 1] = 0;
     fcap_rec("\"k\":\"draw\",\"pass_id\":0,\"draw\":%d,\"cmd\":%u,\"prim\":\"%s\",\"vtx_count\":%d,\"vtx\":[[%d,%d],[%d,%d],[%d,%d],[%d,%d]],"
-             "\"target\":\"vdp1_fb\",\"viewport\":[0,0,512,256],\"scissor\":{\"sys\":[0,0,%d,%d],\"user\":[%d,%d,%d,%d],\"user_mode\":\"%s\"},"
+             "\"target\":\"vdp1_fb\",\"viewport\":[0,0,%u,%u],\"scissor\":{\"sys\":[0,0,%d,%d],\"user\":[%d,%d,%d,%d],\"user_mode\":\"%s\"},"
              "\"blend\":\"%s%s\",\"depth\":\"list_order\",\"alpha_test\":\"%s%s\",\"cull\":\"none\",\"prog_hash\":\"%04x%04x\",\"textures\":[%s],"
              "\"bbox_px\":[%d,%d,%d,%d],\"nan_inf\":0,\"unhandled\":[%s]",
-             idx, cmd, prim[comm], nv, x[0], y[0], x[1], y[1], x[2], y[2], x[3], y[3], g_sysx, g_sysy, g_u[0], g_u[1], g_u[2], g_u[3],
+             idx, cmd, prim[comm], nv, x[0], y[0], x[1], y[1], x[2], y[2], x[3], y[3], sat_replay_v1_width(), sat_replay_v1_height(), g_sysx, g_sysy, g_u[0], g_u[1], g_u[2], g_u[3],
              (clipm & 2u) ? ((clipm & 1u) ? "outside" : "inside") : "off" /* CMDPMOD bit 10 on, bit 9 outside */, ccs[cc], (pmod & 0x100u) ? "+mesh" : "",
              !tex ? "none" : (pmod & 0x40u) ? "draw_zero" : "zero_transparent", tex && !(pmod & 0x80u) ? "+end_code" : "", pmod, ctrl, texs, x0, y0, x1, y1, un);
 }
@@ -107,9 +108,9 @@ void sat_fcap_stats(char *out, size_t cap, const u8 *rgba, u32 w, u32 h)
 static int v1_rgb(u32 w, u32 *rgb)
 {
     u32 spctl = R2(0xe0), type = spctl & 15u, mode = (R2(0x0e) >> 12) & 3u, dc, idx;
-    static const u32 mask[16] = {0x7ff, 0x7ff, 0x7ff, 0x7ff, 0x3ff, 0x7ff, 0x3ff, 0x1ff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
-    if ((spctl & 0x20u) && (w & 0x8000u)) return *rgb = sat_rgb555(w), 1;
-    if ((dc = w & mask[type]) == 0) return 0;
+    static const u32 mask[16] = {0x7ff, 0x7ff, 0x7ff, 0x7ff, 0x3ff, 0x7ff, 0x3ff, 0x1ff, 0x7f, 0x3f, 0x3f, 0x3f, 0xff, 0xff, 0xff, 0xff};
+    if ((!sat_v1g_replay || type < 8u) && (spctl & 0x20u) && (w & 0x8000u)) return *rgb = sat_rgb555(w), 1;
+    if ((dc = w & (!sat_v1g_replay && type >= 8u ? 0xffu : mask[type])) == 0) return 0;
     idx = (dc + ((R2(0xe6) >> 4) & 7u) * 256u) & (mode == 1u ? 2047u : 1023u);
     if (mode == 2u) {
         const u8 *c = sat_v2_cram + idx * 4u;
@@ -136,12 +137,12 @@ void sat_fcap_v1_post(const u8 *fb)
     sat_fcap_disp(&w, &h);
     for (u32 y = 0; y < h; y++)
         for (u32 x = 0; x < w; x++) {
-            u32 o = ((y << 9) + (w > 512u ? x / 2u : x)) * 2u, i = (y * w + x) * 4u;
-            int on = v1_rgb((u32)fb[o] << 8 | fb[o + 1], &rgb);
+            u32 i = (y * w + x) * 4u;
+            int on = v1_rgb(sat_replay_sprite_word(fb, w, x, y), &rgb);
             sat_fcap_rgba[i] = (u8)(on ? rgb >> 16 : 0), sat_fcap_rgba[i + 1] = (u8)(on ? rgb >> 8 : 0), sat_fcap_rgba[i + 2] = (u8)(on ? rgb : 0), sat_fcap_rgba[i + 3] = (u8)(on ? 255 : 0);
         }
     png = fcap_png("pass_000", w, h, sat_fcap_rgba, w * 4u);
     sat_fcap_stats(st, sizeof st, sat_fcap_rgba, w, h);
-    fw = w > 512u ? w / 2u : w;
+    fw = w > 512u && !sat_replay_v1_bytes() ? w / 2u : w;
     fcap_rec("\"k\":\"copy\",\"pass_id\":0,\"kind\":\"color\",\"src\":\"vdp1_fb\",\"src_box\":[0,0,%u,%u],\"dst_png\":\"%s\",%s", fw, h, png ? "pass_000.png" : "", st);
 }

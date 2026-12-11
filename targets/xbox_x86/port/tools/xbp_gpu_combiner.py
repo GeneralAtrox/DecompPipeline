@@ -3,7 +3,18 @@
 Nearest existing: xbp_gpu_raster.py, which supplies texture samples and the fixed-function stages.
 """
 
+import struct
+
 import numpy as np
+
+
+def bound_words(definition, constants):
+    words = list(struct.unpack("<60I", definition))
+    # Each stage's C0 and C1 selectors, followed by the final combiner's pair.
+    for i, word in enumerate((*range(10, 26), 43, 44)):
+        mapping = words[57 + i // 8] >> (4 * (i % 8)) & 15
+        words[word] = constants.get(mapping, words[word])
+    return words
 
 
 def _input(regs, field, alpha=False):

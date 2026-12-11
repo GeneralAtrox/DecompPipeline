@@ -86,9 +86,12 @@ void gba_w32(gba_cpu_t *cpu, uint32_t a, uint32_t v)
 
 void gba_unhandled(gba_cpu_t *cpu, uint32_t address)
 {
+    const uint8_t *code = gba_guest_ptr(&gba_machine, address, cpu->t ? 2u : 4u);
     cpu->halted = 1;
     cpu->fault_pc = address;
-    port_log("gba: no translated code at %08x (%s)\n", address, cpu->t ? "Thumb" : "ARM");
+    port_log("gba: no translated code at %08x (%s), opcode=%08x, lr=%08x, irq=%u\n",
+             address, cpu->t ? "Thumb" : "ARM",
+             code ? (cpu->t ? gba_le16(code) : gba_le32(code)) : 0u, cpu->r[14], s_inside_irq);
     port_exit("unhandled GBA guest address", PORT_EXIT_HALTED);
 }
 
@@ -96,11 +99,13 @@ void gba_swi(gba_cpu_t *cpu, uint32_t n)
 {
     uint32_t cpsr = gba_cpsr(cpu);
     gba_cpu_tick(cpu, 1);
+    unsigned frame = gba_machine.frames;
     if (!gba_bios_swi(&gba_machine, n, cpu->r, &cpsr)) {
         port_log("gba: unhandled BIOS SWI %02x\n", n);
         port_exit("unhandled GBA BIOS call", PORT_EXIT_HALTED);
         return;
     }
+    if (gba_machine.frames != frame) gba_host_frame();
     if (!n) {
         cpu->ctl = cpsr & 0xdf;
         cpu->n = cpu->z = cpu->c = cpu->v = cpu->spsr = 0;

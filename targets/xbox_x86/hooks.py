@@ -10,6 +10,7 @@ if _here not in sys.path:
 
 import xb_check  # noqa: E402
 import xb_prepare  # noqa: E402
+import xb_readable  # noqa: E402
 
 
 def run_check(cfg, addr, work_file, sets=("dev", "hidden"), build_dir=None, harness_dir=None):
@@ -18,6 +19,14 @@ def run_check(cfg, addr, work_file, sets=("dev", "hidden"), build_dir=None, harn
 
 def prepare(cfg, addr, on_line=None):
     return xb_prepare.prepare(cfg, addr, on_line)
+
+
+def readable_check(cfg, addr, src_file, build_dir, sets=("dev", "hidden"), reg=None, harness_dir=None, **kw):
+    return xb_readable.check(cfg, addr, src_file, build_dir, sets, harness_dir)
+
+
+def readable_check_raw(cfg, addr, work_file, build_dir, sets=("dev", "hidden"), harness_dir=None):
+    return run_check(cfg, addr, work_file, sets=sets, build_dir=build_dir, harness_dir=harness_dir)
 
 
 def prepare_batch(cfg, addrs):

@@ -23,14 +23,14 @@ enum { T_FREE, T_READY, T_WAIT, T_DELAY, T_SUSPENDED, T_DONE };
 typedef struct XbpThread {
     void *fiber;
     XbCpu cpu;
-    u32 id, state, handle, kthread, sysr, start, ctx, stack_top, wait_on, depth, susp, stack_block;
+    u32 id, state, handle, kthread, sysr, start, ctx, stack_top, wait_on, depth, susp, stack_block, refs;
     s32 prio;
     u64 wake, ran_ms, turns;
     u32 stack[512];
 } XbpThread;
 
 static XbpThread s_t[THREADS];
-static u32 s_n, s_cur, s_switches;
+static u32 s_n, s_cur, s_switches, s_made, s_ended;
 static u64 s_idle_ms;
 static void *s_sched;
 static int s_progress;
@@ -53,6 +53,7 @@ __declspec(noreturn) void xbp_thread_exit(void)
     XbpThread *t = &s_t[s_cur];
     port_log("thread %u ended\n", t->id);
     t->state = T_DONE;
+    s_ended++;
     wr32(t->kthread + 4u, 1); /* a wait on the thread is satisfied */
     s_progress = 1;
     SwitchToFiber(s_sched);
@@ -76,13 +77,23 @@ static void WINAPI fiber_main(void *p)
     xbp_thread_exit();
 }
 
-static XbpThread *make(u32 kthread, u32 sysr, u32 start, u32 ctx, u32 stack_top)
+static u32 available_slot(void)
 {
-    XbpThread *t;
+    for (u32 i = 1; i < s_n; i++) {
+        XbpThread *t = &s_t[i];
+        XbpObj *obj = t->handle ? xbp_obj(t->handle) : NULL;
+        if (t->state == T_DONE && !t->fiber && !t->refs && (!obj || obj->body != t->kthread)) return i;
+    }
     if (s_n >= THREADS) xbp_stop("thread", "more guest threads than the kit holds", THREADS);
-    t = &s_t[s_n];
+    return s_n;
+}
+
+static XbpThread *make(u32 slot, u32 kthread, u32 sysr, u32 start, u32 ctx, u32 stack_top)
+{
+    XbpThread *t = &s_t[slot];
+    if (slot == s_n) s_n++;
     memset(t, 0, sizeof *t);
-    t->id = s_n++, t->kthread = kthread, t->sysr = sysr, t->start = start, t->ctx = ctx, t->stack_top = stack_top;
+    t->id = s_made++, t->kthread = kthread, t->sysr = sysr, t->start = start, t->ctx = ctx, t->stack_top = stack_top;
     t->cpu.esp = stack_top - 16u, t->cpu.fs_base = XBP_KBLK + XBP_K_PCR;
     t->cpu.mxcsr = 0x1F80u, t->cpu.fcw = 0x27Fu, t->cpu.fempty = 0xFFu;
     t->fiber = CreateFiberEx(64u << 10, FIBER_RESERVE, FIBER_FLAG_FLOAT_SWITCH, fiber_main, t);
@@ -95,11 +106,12 @@ u32 xbp_thread_new(u32 sysr, u32 start, u32 ctx, u32 stack_size, u32 tls_size, i
 {
     u32 h, kt, size, stk, tls = 0;
     XbpThread *t;
-    if (s_n >= THREADS) xbp_stop("thread", "more guest threads than the kit holds", THREADS);
+    u32 slot = available_slot();
     /* The body stays valid for handles and waits after exit. Use kernel space
      * already reserved for these objects so it cannot fragment title RAM. */
     h = xbp_obj_new(XBP_OBJ_THREAD, 6);
-    kt = XBP_KBLK + XBP_K_THREADS + s_n * KTHREAD_BYTES;
+    kt = XBP_KBLK + XBP_K_THREADS + slot * KTHREAD_BYTES;
+    memset(xbp_ram(kt, KTHREAD_BYTES), 0, KTHREAD_BYTES);
     size = ((stack_size < 0x10000u ? 0x10000u : stack_size) + 0xFFFFu) & ~0xFFFFu;
     stk = xbp_alloc_stack(size);
     if (stk == 0xFFFFFFFFu) xbp_stop("memory", "no room for a thread's stack", size);
@@ -107,7 +119,7 @@ u32 xbp_thread_new(u32 sysr, u32 start, u32 ctx, u32 stack_size, u32 tls_size, i
     wr8(kt, 6), wr8(kt + 2u, 0x40), wr32(kt + 8u, kt + 8u), wr32(kt + 12u, kt + 8u);
     wr32(kt + 0x1Cu, stk + size), wr32(kt + 0x20u, stk), wr32(kt + 0x28u, tls);
     xbp_obj(h)->body = kt;
-    t = make(kt, sysr, start, ctx, tls ? tls & ~XBP_KSEG : stk + size);
+    t = make(slot, kt, sysr, start, ctx, tls ? tls & ~XBP_KSEG : stk + size);
     t->handle = h, t->stack_block = stk;
     if (suspended) t->state = T_SUSPENDED;
     s_progress = 1;
@@ -116,14 +128,26 @@ u32 xbp_thread_new(u32 sysr, u32 start, u32 ctx, u32 stack_size, u32 tls_size, i
     return h;
 }
 
-/* by handle (NtCurrentThread's -2 too) or by KTHREAD. Newest first: a closed thread's handle value is reused by the
- * next object made, so an ended thread created earlier can still carry the number a newer thread now owns. */
+/* A handle number may refer to another object after the thread's handle closes. */
 static XbpThread *by(u32 h, u32 kthread)
 {
     if (h == 0xFFFFFFFEu) return &s_t[s_cur];
-    for (u32 i = s_n; i-- > 0;)
-        if ((h && s_t[i].handle == h) || (kthread && s_t[i].kthread == kthread)) return &s_t[i];
+    if (h) {
+        XbpObj *obj = xbp_obj(h);
+        if (!obj || obj->type != XBP_OBJ_THREAD) return NULL;
+        kthread = obj->body;
+    }
+    if (kthread)
+        for (u32 i = 0; i < s_n; i++)
+            if (s_t[i].kthread == kthread) return &s_t[i];
     return NULL;
+}
+
+void xbp_thread_ref(u32 kthread, int add)
+{
+    XbpThread *t = by(0, kthread);
+    if (t && add) t->refs++;
+    else if (t && t->refs) t->refs--;
 }
 
 u32 xbp_thread_resume(u32 h)
@@ -224,7 +248,7 @@ void xbp_threads_run(u32 entry)
 {
     s_sched = ConvertThreadToFiberEx(NULL, FIBER_FLAG_FLOAT_SWITCH);
     if (!s_sched) xbp_stop("thread", "the host thread could not become a fiber", 0);
-    make(XBP_KBLK + XBP_K_THREAD, 0, entry, 0, XBP_STACK_TOP);
+    make(0, XBP_KBLK + XBP_K_THREAD, 0, entry, 0, XBP_STACK_TOP);
     for (;;) {
         u32 live = 0;
         u64 now = xbp_now_ms(), next = ~0ull;
@@ -266,10 +290,8 @@ void xbp_threads_run(u32 entry)
 
 void xbp_thread_report(void)
 {
-    u32 done = 0;
-    for (u32 i = 0; i < s_n; i++) done += s_t[i].state == T_DONE;
-    port_log("threads: %u made, %u ended, %u switches; running thread %u; %llu ms with every thread waiting\n", s_n, done,
-             s_switches, s_cur, s_idle_ms);
+    port_log("threads: %u made, %u ended, %u switches; running thread %u; %llu ms with every thread waiting\n", s_made, s_ended,
+             s_switches, s_t[s_cur].id, s_idle_ms);
     for (u32 i = 0; i < s_n; i++) {
         static const char *const st[] = {"free", "ready", "waiting", "delayed", "suspended", "ended"};
         u32 d = i == s_cur ? xbp_call_depth_get() : s_t[i].depth;
@@ -277,7 +299,7 @@ void xbp_thread_report(void)
         int n = 0;
         for (u32 k = d > 8u ? d - 8u : 0; k < d && k < 512u && n < 140; k++)
             n += sprintf_s(calls + n, sizeof calls - n, " %08x", s_t[i].stack[k]);
-        port_log("  thread %u: start %08x, %s, priority %d, suspend count %u, %llu turns, %llu ms run, calls%s\n", i, s_t[i].start,
+        port_log("  thread %u: start %08x, %s, priority %d, suspend count %u, %llu turns, %llu ms run, calls%s\n", s_t[i].id, s_t[i].start,
                  s_t[i].state < 6u ? st[s_t[i].state] : "?", s_t[i].prio, s_t[i].susp, s_t[i].turns, s_t[i].ran_ms, calls);
     }
 }

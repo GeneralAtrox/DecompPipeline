@@ -5,6 +5,31 @@ typedef struct HostTarget {
     ID3D11ShaderResourceView *srv;
 } HostTarget;
 static HostTarget s_targets[32];
+static ID3D11Texture2D *s_depth_sample;
+static ID3D11ShaderResourceView *s_depth_srv;
+
+static ID3D11ShaderResourceView *depth_srv(u32 res)
+{
+    XbpTexInfo sample, depth;
+    if (!g_xd.zs || !xbp_tex_info(res, &sample) || sample.fmt != 0x2Eu ||
+        !xbp_tex_info(g_xd.zs, &depth) || sample.data != depth.data ||
+        sample.w != s_w || sample.h != s_h) return NULL;
+    if (!s_depth_srv) {
+        D3D11_TEXTURE2D_DESC tex;
+        D3D11_SHADER_RESOURCE_VIEW_DESC view = {0};
+        ID3D11Texture2D_GetDesc(s_ds, &tex);
+        tex.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        if (FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &tex, NULL, &s_depth_sample))) return NULL;
+        view.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+        view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        view.Texture2D.MipLevels = 1;
+        if (FAILED(ID3D11Device_CreateShaderResourceView(g_gfx.dev, (ID3D11Resource *)s_depth_sample, &view, &s_depth_srv))) {
+            ID3D11Texture2D_Release(s_depth_sample);
+            s_depth_sample = NULL;
+        }
+    }
+    return s_depth_srv;
+}
 
 static HostTarget *offscreen(u32 surface)
 {
@@ -36,9 +61,16 @@ static HostTarget *offscreen(u32 surface)
 
 static ID3D11ShaderResourceView *offscreen_srv(u32 tex)
 {
+    XbpTexInfo sample;
     if (!tex) return NULL;
-    for (u32 i = 0; i < 32u && s_targets[i].surface; ++i)
-        if (s_targets[i].texture == tex && s_targets[i].surface != g_xd.rt) return s_targets[i].srv;
+    if (!xbp_tex_info(tex, &sample)) return NULL;
+    for (u32 i = 0; i < 32u && s_targets[i].surface; ++i) {
+        HostTarget *t = &s_targets[i];
+        XbpTexInfo surface;
+        if (t->surface == g_xd.rt) continue;
+        if (t->texture == tex || (sample.data && xbp_tex_info(t->surface, &surface) &&
+            sample.data == surface.data && sample.w == surface.w && sample.h == surface.h)) return t->srv;
+    }
     return NULL;
 }
 

@@ -81,8 +81,22 @@ static u8 *at(u32 a, u32 n)
 
 static int mmio(u32 a) { return a - 0xCC000000u < 0x10000u; }
 
+static LONG64 s_efb_peeks, s_efb_pokes, s_low_reads;
+static u32 s_low_first;
+
 static u32 io_read(u32 a, int size)
 {
+    if (a - 0xC8000000u < 0x01000000u) { /* GXPeekARGB / GXPeekZ */
+        InterlockedIncrement64(&s_efb_peeks);
+        return gc_gx_efb_peek(a);
+    }
+    if (a < GC_MEM1_SIZE - 4u) { /* MEM1 by its physical address, as Dolphin reads it without the MMU: a game that
+                                  * reads through a stale or null pointer (an argument slot its caller never wrote)
+                                  * reads low memory instead of stopping; counted, and the first logged */
+        const u8 *m = gc_mem1 + a;
+        if (InterlockedIncrement64(&s_low_reads) == 1) s_low_first = a;
+        return size == 1 ? m[0] : size == 2 ? (u32)m[0] << 8 | m[1] : (u32)m[0] << 24 | (u32)m[1] << 16 | (u32)m[2] << 8 | m[3];
+    }
     if (!mmio(a)) gc_stop("fault", "read outside guest memory", a);
     InterlockedIncrement64(&s_mmio_reads);
     return gc_mmio_read(a & 0xFFFFu, size);
@@ -90,6 +104,10 @@ static u32 io_read(u32 a, int size)
 
 static void io_write(u32 a, u32 v, int size)
 {
+    if (a - 0xC8000000u < 0x01000000u) { /* GXPokeARGB / GXPokeZ: not drawn yet, counted */
+        InterlockedIncrement64(&s_efb_pokes);
+        return;
+    }
     if (!mmio(a)) gc_stop("fault", "write outside guest memory", a);
     InterlockedIncrement64(&s_mmio_writes);
     gc_mmio_write(a & 0xFFFFu, v, size);
@@ -197,10 +215,12 @@ void tc_xrf(u32 k, f64 value)
     else if (k == 2u) gc_rf2 = value; /* f2 at exit: a second float result (frames.exit_f2), read by tc_lastf2 */
 }
 void tc_xmsr(u32 value) { (void)value; }
-u32 tc_inr(u32 k) { return k == 11u ? gc_sp : 0u; }
+u32 tc_inr(u32 k) { return k == 11u ? gc_sp : k == 12u ? gc_in_r12 : 0u; }
 f64 tc_inf(u32 k) { (void)k; return 0.0; }
 
 void gc_mem_report(void)
 {
-    port_log("hw accesses: %lld register reads, %lld register writes\n", (long long)s_mmio_reads, (long long)s_mmio_writes);
+    port_log("hw accesses: %lld register reads, %lld register writes; EFB %lld peeks, %lld pokes (dropped); %lld reads by a "
+             "physical address (first %08x)\n", (long long)s_mmio_reads, (long long)s_mmio_writes, (long long)s_efb_peeks,
+             (long long)s_efb_pokes, (long long)s_low_reads, s_low_first);
 }

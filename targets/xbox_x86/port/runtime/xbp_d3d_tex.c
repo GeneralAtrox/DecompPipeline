@@ -113,6 +113,7 @@ static u32 texel(u32 code, const u8 *p, const u32 *pal, int *ok)
     }
     v = (u32)p[0] | (u32)p[1] << 8;
     switch (code) {
+    case 0x28: return 0xFF000000u | v;
     case 0x1A: case 0x20: return (v >> 8) << 24 | (v & 255u) * 0x010101u;
     case 0x02: case 0x10: case 0x03: case 0x1C:
         a = (code == 0x02 || code == 0x10) ? ((v >> 15) ? 255u : 0) : 255u;

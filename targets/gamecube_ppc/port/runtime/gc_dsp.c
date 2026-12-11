@@ -19,31 +19,48 @@
 #include "gc.h"
 #include "base.h"
 
-#define MAILS 8u
-static u32 s_ar_dmas, s_ar_bytes, s_mails, s_lists, s_ax_lists, s_out[MAILS], s_out_n, s_last, s_babe;
+#define MAILS 64u
+static u32 s_ar_dmas, s_ar_bytes, s_mails, s_lists, s_ax_lists, s_out[MAILS], s_out_n, s_last, s_babe, s_zelda;
+static u8 s_out_irq[MAILS];
 static void ax_list(u32 addr, u32 size);
 static void ax_report(void);
 
-/* A mail from the DSP: queued for 0x5004/0x5006; irq raises DSPINT (the SDK's handler reads it there) */
+static void dspint(void)
+{
+    gc_reg_set(0x500Au, gc_reg(0x500Au, 2) | 0x80u, 2);
+    if (gc_reg(0x500Au, 2) & 0x100u) gc_irq_raise_later(GC_PI_DSP);
+}
+
+/* A mail from the DSP: queued for 0x5004/0x5006; with irq it raises DSPINT (the SDK's handler reads it there) once it
+ * is the one waiting, so each mail that asks for one gets its own interrupt */
 static void mail_out(u32 m, int irq)
 {
-    if (s_out_n < MAILS) s_out[s_out_n++] = m;
-    if (irq) {
-        gc_reg_set(0x500Au, gc_reg(0x500Au, 2) | 0x80u, 2);
-        if (gc_reg(0x500Au, 2) & 0x100u) gc_irq_raise_later(GC_PI_DSP);
-    }
+    if (s_out_n < MAILS) s_out_irq[s_out_n] = (u8)irq, s_out[s_out_n++] = m;
+    if (irq && s_out_n == 1u) dspint();
 }
+
+void gc_dsp_mail_out(u32 m, int irq) { mail_out(m, irq); }
 
 static void mail_pop(void)
 {
-    if (s_out_n) memmove(s_out, s_out + 1, --s_out_n * sizeof s_out[0]);
+    if (!s_out_n) return;
+    --s_out_n;
+    memmove(s_out, s_out + 1, s_out_n * sizeof s_out[0]);
+    memmove(s_out_irq, s_out_irq + 1, s_out_n);
+    if (s_out_n && s_out_irq[0]) dspint();
 }
 
 /* A whole mail to the DSP (the low half's write completes it) */
 static void mail_in(u32 m)
 {
     s_mails++;
-    if (s_last == 0x80F3D001u) mail_out(0xDCD10000u, 1); /* the init vector: the task runs and says so */
+    if (s_zelda) { /* JAudio's microcode has its own protocol (gc_dsp_zelda.c) */
+        gc_dsp_zelda_mail(m);
+        s_last = m;
+        return;
+    }
+    if (s_last == 0x80F3D001u && gc_dsp_zelda) s_zelda = 1, gc_dsp_zelda_init();
+    else if (s_last == 0x80F3D001u) mail_out(0xDCD10000u, 1); /* the init vector: the task runs and says so */
     else if (s_babe) {
         u32 size = s_babe & 0xFFFFu;
         s_babe = 0;
@@ -85,7 +102,7 @@ int gc_dsp_write(u32 off, u32 v, int size)
 {
     if (off == 0x500Au || (off == 0x5008u && size == 4)) { /* DSPCSR: AIDINT, ARINT, DSPINT acknowledged; a reset is done at once */
         u32 w = off == 0x5008u ? v & 0xFFFFu : v, old = gc_reg(0x500Au, 2), s;
-        if (w & 1u) s_out_n = 0, s_babe = 0, s_last = 0;             /* a reset empties the mailboxes */
+        if (w & 1u) s_out_n = 0, s_babe = 0, s_last = 0, s_zelda = 0;             /* a reset empties the mailboxes */
         if ((old & 4u) && !(w & 4u)) s_out_n = 0, mail_out(0x8071FEEDu, 0); /* HALT released: the boot ROM greets the CPU */
         gc_reg_set(0x500Au, ((old & ~(w & 0xA8u)) & 0xA8u) | (w & ~0xA9u & 0xFFFFu), 2);
         s = gc_reg(0x500Au, 2);
@@ -312,6 +329,7 @@ void gc_dsp_report(void)
 {
     port_log("dsp: %u mails to the DSP, %u MusyX frames mixed, %u ARAM DMAs (%u bytes)\n", s_mails, s_lists, s_ar_dmas, s_ar_bytes);
     if (gc_dsp_ax) ax_report();
+    if (gc_dsp_zelda) gc_dsp_zelda_report();
     gc_musyx_dsp_report();
     gc_ai_report();
 }

@@ -58,11 +58,16 @@ int sat_gpu_warp_v1_back(u8 *fb)
     if (SUCCEEDED(ID3D11Device_CreateTexture2D(g_gfx.dev, &t, NULL, &st))) {
         ID3D11DeviceContext_CopyResource(g_gfx.ctx, (ID3D11Resource *)st, res);
         if (SUCCEEDED(ID3D11DeviceContext_Map(g_gfx.ctx, (ID3D11Resource *)st, 0, D3D11_MAP_READ, 0, &m))) {
-            for (u32 y = 0; y < t.Height && y < 256u; y++)
-                for (u32 x = 0; x < t.Width && x < 512u; x++) {
-                    u16 c = ((const u16 *)((const u8 *)m.pData + y * m.RowPitch))[x];
-                    fb[(y * 512u + x) * 2u] = (u8)(c >> 8), fb[(y * 512u + x) * 2u + 1u] = (u8)c;
+            const u32 interlace = (u32)sat_replay_v1_interlace(), bytes = (u32)sat_replay_v1_bytes();
+            const u32 parity = interlace ? (u32)sat_replay_v1_parity() : 0u;
+            for (u32 y = 0; y < 256u; y++) {
+                const u16 *row = (const u16 *)((const u8 *)m.pData + ((y << interlace) + parity) * m.RowPitch);
+                for (u32 x = 0; x < t.Width; x++) {
+                    u8 *dot = fb + y * 1024u + x * (2u - bytes);
+                    if (bytes) dot[0] = (u8)row[x];
+                    else dot[0] = (u8)(row[x] >> 8), dot[1] = (u8)row[x];
                 }
+            }
             ID3D11DeviceContext_Unmap(g_gfx.ctx, (ID3D11Resource *)st, 0);
             ok = 1;
         }

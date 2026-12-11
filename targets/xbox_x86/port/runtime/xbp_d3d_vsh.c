@@ -215,21 +215,22 @@ static u32 pack(const f32x *f)
     }
     return v;
 }
-static void place(f32x out[13][4], XbpHv *o, u32 stage, int programmed, int viewport)
+static void place(f32x out[13][4], XbpHv *o, int programmed, int viewport)
 {
     f32x *p = out[0], w = p[3];
     if (programmed && viewport) {
         if (w == 0) w = 1.0f;
         o->p[0] = p[0] * w, o->p[1] = p[1] * w, o->p[2] = p[2] * w, o->p[3] = w;
     } else if (programmed) {
-        f32x bw = (f32x)(g_xd.bb_w ? g_xd.bb_w : 640u), bh = (f32x)(g_xd.bb_h ? g_xd.bb_h : 480u);
+        u32 bw, bh;
+        xbp_target_size(&bw, &bh);
         if (w == 0) w = 1.0f;
-        o->p[0] = (p[0] / bw * 2.0f - 1.0f) * w, o->p[1] = (1.0f - p[1] / bh * 2.0f) * w;
+        o->p[0] = (p[0] / (f32x)bw * 2.0f - 1.0f) * w, o->p[1] = (1.0f - p[1] / (f32x)bh * 2.0f) * w;
         o->p[2] = p[2] / 16777215.0f * w, o->p[3] = w;
     } else memcpy(o->p, p, sizeof o->p);
-    const f32x *uv = out[9u + stage];
+    const f32x *uv = out[9];
     o->c = pack(out[3]), o->uv[0] = uv[0], o->uv[1] = uv[1];
-    o->tex1_q = out[10][3];
+    for (u32 s = 0; s < 4u; s++) o->tex_z[s] = out[9u + s][2], o->tex_q[s] = out[9u + s][3];
     for (u32 s = 1; s < 4u; s++) memcpy(o->uv_extra[s - 1u], out[9u + s], sizeof o->uv_extra[0]);
     o->specular = pack(out[4]);
     o->fog = out[5][0];
@@ -237,7 +238,6 @@ static void place(f32x out[13][4], XbpHv *o, u32 stage, int programmed, int view
 void xbp_vsh_push_vertex(const XbpVsh *program, f32x v[16][4], const f32x *matrix, int composite, XbpHv *out)
 {
     f32x outputs[13][4] = {{0}};
-    u32 stage = xbp_ps_composite_stage(g_xd.pshader);
     outputs[3][0] = outputs[3][1] = outputs[3][2] = outputs[3][3] = 1.0f;
     outputs[10][3] = 1.0f;
     if (program) run(program, v, outputs, 0);
@@ -254,10 +254,9 @@ void xbp_vsh_push_vertex(const XbpVsh *program, f32x v[16][4], const f32x *matri
         for (u32 s = 0; s < 4u; s++) memcpy(outputs[9u + s], v[9u + s], sizeof outputs[9]);
         outputs[5][0] = xbp_fog_coordinate(v[0], v[4][3], v[5][0]);
     }
-    place(outputs, out, stage, program || composite, 0);
+    place(outputs, out, program || composite, 0);
 }
 
-/* XBP_TRACE_DRAWS=n: the first n program draws in the log (debugging runs) */
 static void trace(const XbpVsh *s, u32 prim, u32 n, u32 count)
 {
     static int left = -1;
@@ -284,7 +283,7 @@ void xbp_vsh_draw(u32 prim, u32 first, u32 n, const u8 *up, u32 up_stride, const
     const XbpVsh *s = find(g_xd.vshader);
     const u8 *base[16] = {0};
     u32 stride[16] = {0};
-    u32 stage, vertices;
+    u32 vertices;
     int viewport;
     f32x v[16][4], out[13][4], wvp[16];
     if (!s || !n) return;
@@ -315,7 +314,6 @@ void xbp_vsh_draw(u32 prim, u32 first, u32 n, const u8 *up, u32 up_stride, const
     }
     viewport = s->std && !(g_xd.constant_mode & 0x10u);
     if (!s->n) xbp_d3d_wvp(wvp);
-    stage = xbp_ps_composite_stage(g_xd.pshader);
     for (u32 i = 0; i < vertices; i++) {
         u32 vertex = idx ? s_input_vertex[i] : i;
         memset(out, 0, sizeof out);
@@ -332,13 +330,12 @@ void xbp_vsh_draw(u32 prim, u32 first, u32 n, const u8 *up, u32 up_stride, const
             for (u32 tex = 0; tex < 4u; tex++) memcpy(out[9u + tex], v[9u + tex], sizeof out[9]);
             out[5][0] = xbp_fog_coordinate(v[0], v[4][3], v[5][0]);
         }
-        place(out, &s_out[i], stage, s->n != 0, viewport);
+        place(out, &s_out[i], s->n != 0, viewport);
     }
     trace(s, prim, vertices, count);
     xbp_d3d_submit(prim, s_out, vertices, idx ? s_draw_indices : NULL, count, s->n && !viewport);
 }
 
-/* reg: the constant's slot 0..191 (the API's register + 96, which the title's inline wrappers add) */
 static void set_consts(s32 reg, u32 src, u32 n)
 {
     static u32 told;

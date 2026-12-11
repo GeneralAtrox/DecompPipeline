@@ -11,7 +11,7 @@ SDK_MODULES = {
     "sy_heap": (("`syMallocInit`, `syMalloc`, `syFree`, `syMallocFinish`; the guest C library's `malloc`, `free` "
                  "(Shinobi's, on the same allocator) as `sy_guest_malloc`, `sy_guest_free`"),
                 "only those names"),
-    "sy_sys": ("Shinobi system services: cable (VGA), config, RTC (host time), TMU timer. Added without a hand step "
+    "sy_sys": ("Shinobi system services: cable (VGA), config, RTC (host time), TMU timer, general timer (`syTmrGen*`). Added without a hand step "
                "when the registry names one and game.json has `console` (`port/tools/sdk_auto.py`)",
                "none (its own cable value and date record); game.json `console`"),
     "sy_g2": (("Shinobi's G2 bus FIFO checks (`syG2FifoIsEmpty`, `syG2AicaFifoIsEmpty`) and the waits on them: the "
@@ -19,8 +19,9 @@ SDK_MODULES = {
                "(`port/tools/sdk_auto.py`)"),
               "none"),
     "sy_chain": (("Shinobi's interrupt chain (`syChainAddHandler`, `syChainDeleteHandler`): the vertical blank "
-                  "event runs; the others are kept, logged, never run"),
-                 "`SYCHAIN`, `SyChainFunc`"),
+                  "event runs its handlers, host functions or translated guest ones; the others are kept, logged, "
+                  "never run"),
+                 "only those names (its own plain types)"),
     "gdfs": (("gdFs over the disc image, synchronous; CD-DA status only. Added without a hand step when the "
               "registry names one and `gdFsInit` (`port/tools/sdk_auto.py`)"),
              "none (`GDFS`, `GDFS_DIRREC`, `GDD_DRVSTAT_*`, `GDD_SEEK_*`, `SdkProc` from the game's headers, else "

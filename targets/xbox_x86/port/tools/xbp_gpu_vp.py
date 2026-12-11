@@ -110,9 +110,10 @@ def run(code, v, consts, viewport=False):
             put(r[:, 1 if mo else _f(w, 3, 20, 4)], lres, _f(w, 3, 16, 4))
         om, at = _f(w, 3, 12, 4), _f(w, 3, 3, 8)
         if om and _f(w, 3, 11, 1) and at < 13:
-            put(out[:, at], lres if _f(w, 3, 2, 1) else m, om)
+            value = lres if _f(w, 3, 2, 1) else m
+            put(out[:, at], value, om)
             if at == 0:
-                r[:, 12] = out[:, 0]  # oPos and r12 are one register
+                put(r[:, 12], value, om)
         if _f(w, 3, 0, 1):
             break
     return out

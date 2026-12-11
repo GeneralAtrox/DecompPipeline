@@ -57,7 +57,7 @@ static void fault(const char *kind, u32 addr)
 
 static int check(u32 addr, u32 size, int write)
 {
-    if (!write && g_area5 && tcrt_area5(addr, size)) return 0; /* reads 0, no fault (the caller returns 0) */
+    if (!write && ((g_area5 && tcrt_area5(addr, size)) || tcrt_p4_oca(addr, size))) return 0; /* reads 0, no fault */
     if (addr < TCRT_MEM_LO || addr > 0x8d000000u - size) {
         fault(write ? "write" : "read", addr);
         return 0;

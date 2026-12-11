@@ -88,7 +88,7 @@ static u32 timed_out(void)
 
 #define USER_APC 0xC0u /* STATUS_USER_APC: an alertable wait ran the thread's queued APCs (xbp_kernel_apc.c) */
 
-static u32 wait_one(XbCpu *c, u32 b, u32 timeout, int alertable)
+static u32 wait_body(XbCpu *c, u32 b, u32 timeout, int alertable)
 {
     u64 dl = deadline(timeout);
     s_waits++;
@@ -100,6 +100,14 @@ static u32 wait_one(XbCpu *c, u32 b, u32 timeout, int alertable)
         if (dl && xbp_now_ms() >= dl) return timed_out();
         if (!xbp_d3d_wait_vblank(c, b, dl)) xbp_thread_yield(XBP_Y_WAIT, dl, b);
     }
+}
+
+static u32 wait_one(XbCpu *c, u32 body, u32 timeout, int alertable)
+{
+    xbp_thread_ref(body, 1);
+    u32 result = wait_body(c, body, timeout, alertable);
+    xbp_thread_ref(body, 0);
+    return result;
 }
 
 /* Alertable user-mode waits run the thread's APCs: KeWaitForSingleObject(obj, reason, mode, alertable, timeout),
@@ -241,6 +249,7 @@ static u32 k_ref_object(XbCpu *c)
     u32 b = body_of(KARG(0));
     if (!b) return 0xC0000008u;
     wr32(KARG(2), b);
+    xbp_thread_ref(b, 1);
     return 0;
 }
 
@@ -278,6 +287,8 @@ static u32 k_sync_exec(XbCpu *c)
 static u32 k_raise_dpc(XbCpu *c) { u32 o = s_irql; (void)c; s_irql = 2; wr8(XBP_KBLK + 0x24u, 2); return o; }
 static u32 k_raise(XbCpu *c) { u32 o = s_irql; s_irql = c->ecx & 0xFFu; wr8(XBP_KBLK + 0x24u, (u8)s_irql); return o; }
 static u32 k_lower(XbCpu *c) { s_irql = c->ecx & 0xFFu; wr8(XBP_KBLK + 0x24u, (u8)s_irql); return 0; }
+static u32 k_ref_body(XbCpu *c) { xbp_thread_ref(c->ecx, 1); return 0; }
+static u32 k_deref_body(XbCpu *c) { xbp_thread_ref(c->ecx, 0); return 0; }
 static u32 k_zero(XbCpu *c) { (void)c; return 0; }
 static u32 k_true(XbCpu *c) { (void)c; return 1; }
 static u32 k_delay(XbCpu *c) /* KeDelayExecutionThread(mode, alertable, interval) */
@@ -309,7 +320,7 @@ void xbp_ksync_register(void)
         {142, k_zero}, {143, k_set_prio}, {144, k_zero}, {145, k_ke_set_event}, {149, k_zero}, {153, k_sync_exec},
         {159, k_ke_wait}, {160, k_raise}, {161, k_lower}, {186, k_nt_clear_event}, {187, k_close}, {189, k_create_event}, {192, k_create_mutant},
         {221, k_release_mutant}, {224, k_resume}, {225, k_nt_set_event}, {231, k_suspend}, {233, k_nt_wait},
-        {234, k_nt_wait_ex}, {235, k_nt_wait_multi}, {238, k_yield}, {246, k_ref_object}, {250, k_zero},
+        {234, k_nt_wait_ex}, {235, k_nt_wait_multi}, {238, k_yield}, {246, k_ref_object}, {250, k_deref_body}, {251, k_ref_body},
         {255, k_create_thread}, {258, k_terminate_thread}};
     for (u32 i = 0; i < sizeof k / sizeof k[0]; i++) xbp_k_set(k[i].o, k[i].h);
     xbp_apc_register();

@@ -131,6 +131,10 @@ def place(dol, rels, windows, start=None, end=RAM[1]):
     addr, runs = {}, {"text": [], "data": []}
     for kind, want in (("text", lambda s: s[3]), ("data", lambda s: not s[3] and not s[4]), ("bss", lambda s: s[4])):
         cur.jumped = True  # each kind starts a run of its own
+        # Ghidra's DOL loader rounds a section's end up by a further 32 bytes when it is already aligned and refuses
+        # sections closer than that, so a new run starts 32 bytes past the last one's aligned end.
+        if kind != "text":
+            cur.at = align_up(cur.at, 32) + 32
         for r in rels:
             for s in r.sections:
                 if not want(s):

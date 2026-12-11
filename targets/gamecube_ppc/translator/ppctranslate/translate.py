@@ -31,7 +31,7 @@ from . import expr as X
 from .decode import Insn, disasm
 from .expr import Call, Const, Var, ZERO, FZERO, u, s, load
 from .ir import Assign, Block, CallS, Comment, Goto, If, Ret, Store, Switch
-from .frames import HAS_LAST2, attach_exit_regs, exit_f1, exit_f2, generic_ret, recursive_state
+from .frames import HAS_LAST2, attach_exit_regs, exit_f1, exit_f2, generic_ret, reads_r12_on_entry, recursive_state
 from .regs import CA, CR, CRB, F, OV, P, R, RA0, SO, U64, crname, vtype  # noqa: F401
 from .flow import FlowAnalysis, gpr_writes, gpr_writes_any  # noqa: F401
 from .instructions import InstructionOps, TranslateError, bitsf, fbits, mask32, rotmask, single  # noqa: F401
@@ -237,6 +237,8 @@ class FunctionTranslator(FlowAnalysis, InstructionOps):
                     k = int(rg[1:])
                     args.append(("r", k - 3, R(k)) if rg[0] == "r" else ("f", k - 1, F(k)) if rg[0] == "f" else
                                 ("s", k, load("rd32", X.add(R(1), u(8 + 4 * k)))))
+        if isinstance(target, Const) and reads_r12_on_entry(self.dol, target.v & 0xFFFFFFFF):
+            args.append(("r12", 0, R(12)))  # TcArgs.r12: the callee reads it on entry (MWCC's __ptmf_scall)
         out = [CallS(target, args, addr, auto=auto)]
         out.append(Clobber("r0", ZERO))
         out.append(Clobber("r4", Call("tc_lastr4", [], "u32")))  # r3:r4, a 64-bit result's low word
@@ -652,7 +654,7 @@ def fill_auto_args(ft, blocks):
     for s in all_stmts(blocks):
         if isinstance(s, CallS) and s.auto:
             s.args = [("r", int(r[1:]) - 3, R(int(r[1:]))) if r[0] == "r" else ("f", int(r[1:]) - 1, F(int(r[1:])))
-                      for r in regs]
+                      for r in regs] + [x for x in s.args if x[0] == "r12"]
 
 
 def var_types(ft, blocks):
@@ -764,6 +766,8 @@ def translate_function(dol, entry, sig, facts, body, comments=False, structured=
                   if n not in params and n not in ft.temps and n not in ("g_", "sp_")}
     if walk is not None:
         frame_entry(entry_vals)
+    if "r12" in entry_vals and reads_r12_on_entry(dol, entry):
+        entry_vals["r12"] = Call("tc_inr", [u(12)], "u32")
     if ft.recursive:
         entry_vals = {n: v for n, v in entry_vals.items() if n not in ft.rec_regs}
     if optimise:

@@ -22,7 +22,7 @@ typedef float f32;
 /* Guest memory. A store to the P4 operand-cache address array (0xf4000000..0xf4ffffff, e.g. a cache
  * invalidate loop) or to QACR0/1 (0xff000038/0xff00003c, the store queues' area) is no RAM write: write it with
  * wr8/wr16/wr32 like any store; it is logged and compared.
- * A load from it is a fault, in the original's test run too (it returns cache state, not the bytes stored). */
+ * A load from the address array reads 0 (an empty cache's tags), in the original's test run too; read it with rd32. */
 u8 rd8(u32 addr);
 u16 rd16(u32 addr);
 u32 rd32(u32 addr);

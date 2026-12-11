@@ -51,6 +51,18 @@ static unsigned px_chan(const unsigned char *p, size_t k, unsigned c, int half)
     return half ? half_byte(((const unsigned short *)p)[k * 4 + c]) : p[k * 4 + c];
 }
 
+#ifdef XB_GPU_REPLAY
+/* A whole texture as RGBA8 (xb_replay_pixels): RGBA16F channels as bytes the way the screen shows them (px_chan), packed in place */
+static unsigned char *tex_read_rgba8(ID3D11Texture2D *tex, unsigned *w, unsigned *h)
+{
+    int half;
+    size_t k;
+    unsigned char *p = tex_read(tex, 1, w, h, &half, NULL);
+    for (k = 0; p && half && k < (size_t)*w * *h * 4; k++) p[k] = (unsigned char)px_chan(p, k / 4, (unsigned)(k % 4), 1);
+    return p;
+}
+#endif
+
 static void region_before(void)
 {
     unsigned w, h;

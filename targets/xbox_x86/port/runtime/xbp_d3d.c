@@ -174,6 +174,27 @@ static int h_create_ps(XbCpu *c, u32 *r)
     return *r = 0, 1;
 }
 
+static int h_ps_constants(XbCpu *c, u32 *r)
+{
+    static const u32 shifts[] = {16, 8, 0, 24};
+    u32 first = D3A(0), count = D3A(2);
+    const u8 *p = first < 8u && count <= 8u - first ? xbp_ram(D3A(1), count * 16u) : NULL;
+    if (!p) return *r = 0x8876086Cu, 1;
+    for (u32 i = 0; i < count; i++) {
+        u32 rgba = 0;
+        for (u32 k = 0; k < 4u; k++) {
+            f32x v;
+            memcpy(&v, p + i * 16u + k * 4u, 4u);
+            rgba |= (v >= 1.0f ? 255u : v > 0.0f ? (u32)(v * 255.0f + 0.5f) : 0u) << shifts[k];
+        }
+        g_xd.ps_const[first + i] = rgba;
+        XBP_MARK(g_xd.ps_const[first + i]);
+        g_xd.ps_written |= 1u << (first + i);
+    }
+    XBP_MARK(g_xd.ps_written);
+    return *r = 0, 1;
+}
+
 static int h_set_ps(XbCpu *c, u32 *r)
 {
     u32 handle = D3A(0);
@@ -198,7 +219,7 @@ static const D3dEnt DEVICE[] = {
     {"D3DDevice_GetRenderTarget", h_rendertarget}, {"D3DDevice_GetDepthStencilSurface", h_depth},
     {"D3DDevice_GetPersistedSurface2", h_persisted2}, {"D3DDevice_GetDirect3D", h_direct3d},
     {"D3DDevice_GetDisplayMode", h_display_mode}, {"D3DDevice_Clear", h_clear},
-    {"D3DDevice_CreatePixelShader", h_create_ps}, {"D3DDevice_SetPixelShader", h_set_ps},
+    {"D3DDevice_CreatePixelShader", h_create_ps}, {"D3DDevice_SetPixelShaderConstant", h_ps_constants}, {"D3DDevice_SetPixelShader", h_set_ps},
     {"D3D_AllocContiguousMemory", h_alloc_contig}, {NULL, NULL}};
 
 typedef int (*D3dTable)(const char *name, XbCpu *c, u32 *ret);

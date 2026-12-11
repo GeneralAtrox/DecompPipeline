@@ -27,6 +27,8 @@ typedef struct DrawConstants {
     u32 misc[4];
     f32 tf[4], fog_color[4], fog_params[4], blend_alpha[4];
     u32 stages[4][8];
+    u32 ps_words[XBP_PS_DEF_WORDS], bump[4][4];
+    f32 ps_scale[4][4];
 } DrawConstants;
 static DrawConstants s_constants;
 static int s_constants_valid;
@@ -44,13 +46,7 @@ static ID3D11BlendState *s_bs[NCACHE];
 static ID3D11DepthStencilState *s_dss[NCACHE];
 static ID3D11RasterizerState *s_rs[NCACHE];
 
-#include "xbp_d3d_shader.h"
-
-static const char k_blit[] =
-    "Texture2D t0 : register(t0); SamplerState s0 : register(s0);\n"
-    "struct P { float4 p : SV_Position; float2 uv : TEXCOORD0; };\n"
-    "P vs_main(uint id : SV_VertexID) { P o; o.uv = float2((id << 1) & 2, id & 2); o.p = float4(o.uv * float2(2, -2) + float2(-1, 1), 0, 1); return o; }\n"
-    "float4 ps_main(P i) : SV_Target { return float4(t0.Sample(s0, i.uv).rgb, 1); }\n";
+#include "xbp_d3d_pipeline.h"
 
 static int make_buffers(void)
 {
@@ -95,14 +91,16 @@ static ID3D11SamplerState *sampler(u32 u, u32 v)
 static int make_targets(u32 w, u32 h)
 {
     D3D11_TEXTURE2D_DESC t = {0};
+    D3D11_DEPTH_STENCIL_VIEW_DESC depth = {0};
     t.Width = w, t.Height = h, t.MipLevels = 1, t.ArraySize = 1, t.Format = DXGI_FORMAT_R8G8B8A8_UNORM, t.SampleDesc.Count = 1;
     t.Usage = D3D11_USAGE_DEFAULT, t.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
     if (FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &t, NULL, &s_rt))) return 0;
     if (FAILED(ID3D11Device_CreateRenderTargetView(g_gfx.dev, (ID3D11Resource *)s_rt, NULL, &s_rtv))) return 0;
     if (FAILED(ID3D11Device_CreateShaderResourceView(g_gfx.dev, (ID3D11Resource *)s_rt, NULL, &s_rt_srv))) return 0;
-    t.Format = DXGI_FORMAT_D24_UNORM_S8_UINT, t.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    t.Format = DXGI_FORMAT_R24G8_TYPELESS, t.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    depth.Format = DXGI_FORMAT_D24_UNORM_S8_UINT, depth.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
     if (FAILED(ID3D11Device_CreateTexture2D(g_gfx.dev, &t, NULL, &s_ds))) return 0;
-    if (FAILED(ID3D11Device_CreateDepthStencilView(g_gfx.dev, (ID3D11Resource *)s_ds, NULL, &s_dsv))) return 0;
+    if (FAILED(ID3D11Device_CreateDepthStencilView(g_gfx.dev, (ID3D11Resource *)s_ds, &depth, &s_dsv))) return 0;
     return sampler(3u, 3u) != NULL;
 }
 
@@ -207,22 +205,34 @@ static void *map(ID3D11Buffer *b, u32 *pos, u32 n, u32 cap)
     return m.pData;
 }
 
-static int update_constants(u32 mode, u32 textures)
+static int update_constants(const u32 *program, u32 textures, XbpTexInfo tex[4])
 {
     D3D11_MAPPED_SUBRESOURCE m;
     u32 tf = g_xd.tfactor, fog = g_xd.fog.color;
     DrawConstants vals = {
-        {mode, (g_xd.simple[0] & 1u) ? g_xd.simple[0xF] & 7u : 7u, g_xd.simple[0x10] & 255u, textures},
+        {program != NULL, (g_xd.simple[0] & 1u) ? g_xd.simple[0xF] & 7u : 7u, g_xd.simple[0x10] & 255u, textures},
         {((tf >> 16) & 255u) / 255.0f, ((tf >> 8) & 255u) / 255.0f, (tf & 255u) / 255.0f, (tf >> 24) / 255.0f},
         {(fog & 255u) / 255.0f, ((fog >> 8) & 255u) / 255.0f, ((fog >> 16) & 255u) / 255.0f, 0},
         {g_xd.fog.params[0], g_xd.fog.params[1], (f32)g_xd.fog.mode, (f32)g_xd.fog.enable},
         {(g_xd.simple[BLEND_COLOR] >> 24u) / 255.0f},
-        {{0}}
+        {{0}}, {0}, {{0}}, {{0}}
     };
+    if (program) {
+        memcpy(vals.ps_words, program, sizeof vals.ps_words);
+        for (u32 i = 0; i < 18u; i++) {
+            u32 word = i < 16u ? 10u + i : 43u + (i - 16u);
+            u32 mapping = program[57u + i / 8u] >> (4u * (i % 8u)) & 15u;
+            if (mapping < 8u && (g_xd.ps_written & (1u << mapping))) vals.ps_words[word] = g_xd.ps_const[mapping];
+        }
+    }
     for (u32 stage = 0; stage < 4u; stage++) {
         const u32 *st = g_xd.tss[stage];
         u32 words[] = {st[12], st[14], st[15], st[13], st[16], st[18], st[19], (st[17] & 255u) | ((st[20] & 15u) << 8)};
         memcpy(vals.stages[stage], words, sizeof words);
+        memcpy(vals.bump[stage], st + 22u, sizeof vals.bump[stage]);
+        vals.ps_scale[stage][0] = tex[stage].w ? 1.0f / (f32)tex[stage].w : 1.0f;
+        vals.ps_scale[stage][1] = tex[stage].h ? 1.0f / (f32)tex[stage].h : 1.0f;
+        memcpy(vals.ps_scale[stage] + 2u, st + 26u, 2u * sizeof(u32));
     }
     if (s_constants_valid && !memcmp(&vals, &s_constants, sizeof vals)) return 1;
     if (FAILED(ID3D11DeviceContext_Map(g_gfx.ctx, (ID3D11Resource *)s_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return 0;
@@ -238,30 +248,40 @@ void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int 
     static const D3D11_PRIMITIVE_TOPOLOGY tp[3] = {D3D11_PRIMITIVE_TOPOLOGY_POINTLIST, D3D11_PRIMITIVE_TOPOLOGY_LINELIST,
                                                    D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST};
     ID3D11DeviceContext *c = g_gfx.ctx;
-    u32 stage, mode, textures = 0, slots = 1;
+    const u32 *program = xbp_ps_definition(g_xd.pshader);
+    u32 textures = 0, slots = program ? 4u : 1u, depth_sample = 0;
+    ID3D11PixelShader *ps;
     ID3D11ShaderResourceView *srv[4] = {NULL}, *none[4] = {NULL};
     ID3D11RenderTargetView *rtv;
     ID3D11DepthStencilView *dsv;
     D3D11_VIEWPORT vp;
-    XbpTexInfo ti;
+    XbpTexInfo ti[4] = {{0}};
     u8 *pv, *pi;
     u32 vbase, ibase;
     float factor[4];
     ID3D11SamplerState *samp[4] = {NULL};
     if (!s_ok || !ni || nv > RING_V || ni > RING_I) return;
-    stage = xbp_ps_composite_stage(g_xd.pshader);
-    mode = stage ? 2u : xbp_ps_premultiplied(g_xd.pshader) ? 1u : 0u;
-    if (!mode) {
-        while (slots < 4u && g_xd.tss[slots][12] > 1u) slots++;
-    }
+    ps = draw_shader(program);
+    if (!ps) return;
+    while (!program && slots < 4u && g_xd.tss[slots][12] > 1u) slots++;
     for (u32 i = 0; i < slots; i++) {
-        u32 at = i + stage;
-        srv[i] = offscreen_srv(g_xd.tex[at]);
-        if (!srv[i]) srv[i] = (ID3D11ShaderResourceView *)xbp_tex_srv(g_xd.tex[at], at);
+        u32 mode = program ? (program[54] >> (5u * i)) & 31u : 1u;
+        if (mode != 1u && mode != 6u && mode != 7u && mode != 9u) continue;
+        srv[i] = offscreen_srv(g_xd.tex[i]);
+        if (!srv[i] && (srv[i] = depth_srv(g_xd.tex[i])) != NULL) depth_sample = 1;
+        if (!srv[i]) srv[i] = (ID3D11ShaderResourceView *)xbp_tex_srv(g_xd.tex[i], i);
         if (srv[i]) textures |= 1u << i;
+        if (!srv[i] || !xbp_tex_info(g_xd.tex[i], &ti[i]) || ti[i].swizzled || ti[i].dxt) ti[i].w = ti[i].h = 0;
     }
     if ((g_fcap_on || g_xbp_max_draw != ~0u) && !xbp_fcap_draw(topo, v, nv, ni, pre, srv[0])) return;
     gfx_lock();
+    if (depth_sample) {
+        ID3D11DeviceContext_PSSetShaderResources(c, 0, 4, none);
+        ID3D11DeviceContext_OMSetRenderTargets(c, 0, NULL, NULL);
+        memset(s_bound_srv, 0, sizeof s_bound_srv);
+        s_bound_rtv = NULL, s_bound_dsv = NULL;
+        ID3D11DeviceContext_CopyResource(c, (ID3D11Resource *)s_depth_sample, (ID3D11Resource *)s_ds);
+    }
     if (!(rtv = render_target())) {
         ++g_xd.skipped_rt;
         gfx_unlock();
@@ -274,14 +294,13 @@ void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int 
     vbase = s_vpos;
     memcpy(pv + (size_t)vbase * sizeof(XbpHv), v, (size_t)nv * sizeof(XbpHv));
     for (u32 i = 0; i < slots; i++) {
-        u32 at = i + stage;
-        samp[i] = sampler(g_xd.tss[at][0], g_xd.tss[at][1]);
-        if (!srv[i] || !xbp_tex_info(g_xd.tex[at], &ti) || ti.swizzled || ti.dxt) continue;
+        samp[i] = sampler(g_xd.tss[i][0], g_xd.tss[i][1]);
+        if (program || !ti[i].w) continue;
         XbpHv *o = (XbpHv *)pv + vbase;
         for (u32 k = 0; k < nv; k++) {
             f32x *uv = i ? o[k].uv_extra[i - 1u] : o[k].uv;
-            uv[0] /= (f32x)ti.w;
-            uv[1] /= (f32x)ti.h;
+            uv[0] /= (f32x)ti[i].w;
+            uv[1] /= (f32x)ti[i].h;
         }
     }
     ID3D11DeviceContext_Unmap(c, (ID3D11Resource *)s_vb, 0);
@@ -293,13 +312,13 @@ void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int 
     for (u32 k = 0; k < ni; k++) ((u32 *)pi)[ibase + k] = idx[k] + vbase;
     ID3D11DeviceContext_Unmap(c, (ID3D11Resource *)s_ib, 0);
     s_vpos += nv, s_ipos += ni;
-    if (!update_constants(mode, textures)) {
+    if (!update_constants(program, textures, ti)) {
         gfx_unlock();
         return;
     }
     if (pre) {
-        u32 w = s_w, h = s_h;
-        if (g_xd.rt != g_xd.backbuffer && xbp_tex_info(g_xd.rt, &ti)) w = ti.w, h = ti.h;
+        u32 w, h;
+        xbp_target_size(&w, &h);
         vp.TopLeftX = 0, vp.TopLeftY = 0, vp.Width = (f32)w, vp.Height = (f32)h, vp.MinDepth = 0, vp.MaxDepth = 1;
     }
     else vp.TopLeftX = g_xd.vp[0], vp.TopLeftY = g_xd.vp[1], vp.Width = g_xd.vp[2], vp.Height = g_xd.vp[3], vp.MinDepth = g_xd.vp[4], vp.MaxDepth = g_xd.vp[5];
@@ -321,11 +340,11 @@ void xbp_gpu_draw(int topo, const XbpHv *v, u32 nv, const u32 *idx, u32 ni, int 
         ID3D11DeviceContext_IASetIndexBuffer(c, s_ib, DXGI_FORMAT_R32_UINT, 0);
         ID3D11DeviceContext_VSSetShader(c, s_vs, NULL, 0);
         ID3D11DeviceContext_VSSetShaderResources(c, 1, 1, &s_vb_srv);
-        ID3D11DeviceContext_PSSetShader(c, s_ps, NULL, 0);
         ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 1, &s_cb);
         ID3D11DeviceContext_VSSetConstantBuffers(c, 0, 1, &s_cb);
         s_draw_pipeline_bound = 1;
     }
+    ID3D11DeviceContext_PSSetShader(c, ps, NULL, 0);
     if (memcmp(srv, s_bound_srv, sizeof srv)) {
         ID3D11DeviceContext_PSSetShaderResources(c, 0, 4, srv);
         memcpy(s_bound_srv, srv, sizeof srv);
