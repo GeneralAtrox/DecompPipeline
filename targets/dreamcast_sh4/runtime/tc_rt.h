@@ -134,6 +134,8 @@ u32 sh4_r(int index);                                 /* read r8..r14 */
 void sh4_set_r(int index, u32 value);                 /* write r8..r14 */
 u32 sh4_t(void);                                      /* T as a callee left it (context.md: meta t_out), and */
 void sh4_set_t(u32 value);                            /* T handed back to the caller (meta t_export) */
+u32 sh4_fpul(void);                                   /* FPUL as the caller or a callee left it, and */
+void sh4_set_fpul(u32 value);                         /* FPUL handed over at a call or exit (translate.fpul_use) */
 /* SR, for the original's `stc sr,Rn` and `ldc Rm,sr` (context.md lists them: masking interrupts around an update).
  * The test run starts each vector with MD=1 and the vector's interrupt mask (SR bits 4..7), and compares the mask
  * at exit: read SR where the original does with sh4_stc_sr, write it where it does with sh4_ldc_sr. */
@@ -159,6 +161,8 @@ void tc_hw_write16(u32 reg, u16 value);               /* mov.w Rm,@Rn to a liste
 void sh4_ocbi(u32 addr);                              /* ocbi @Rn */
 void sh4_ocbp(u32 addr);                              /* ocbp @Rn */
 void sh4_ocbwb(u32 addr);                             /* ocbwb @Rn */
+void sh4_pref(u32 addr);                              /* pref @Rn with no queue model (TcSq): nothing here, the */
+                                                      /* window is RAM; the port sends the store queue (sh4_rt.c) */
 void sh4_trapa(u32 imm, u32 addr);                    /* trapa #imm at addr: goes on after it (no vector reaches it) */
 
 #endif

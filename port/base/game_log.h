@@ -5,7 +5,7 @@
  *   --game-log-save N        the session recording is saved to autosave.ptrec beside the log every N vertical blanks
  *                            (default 3600; 0: never), so even a run killed from outside leaves one
  * Each line: [wall clock +seconds since start vVERTICAL_BLANK] text. The lines:
- *   P1 press A, P2 stick left   the game pads (all four), keyboard: press Z (P1 A)   the keys that act as a pad
+ *   P1 press A, P2 stick left (-128,0)   the game pads, keyboard: press Z (P1 A)   the keys that act as a pad
  *   menu: Display > Full screen  window: lost the focus   the host's menu and window
  *   game_mode: DEMO (1) -> BATTLE (2)   a field of the game's scene map (scene_dump.json, "log": true) changed;
  *                                a field that changes too fast is summarised instead of listed
@@ -39,7 +39,11 @@ void game_log_end(const char *how, int code, int save);
 #ifndef __cplusplus
 #include "base.h"
 #include "console.h"
-void game_log_pads(const HostPad *pad, unsigned connected); /* gfx_input.c, each pad read: the changes, per player */
+void game_log_pads(const HostPad *pad, unsigned connected); /* input.c, each pad read: the changes, per player */
+typedef struct GameLogStick { int x, y; } GameLogStick;
+#define GAME_LOG_PAD_DEADZONE 40
+/* Returns the new direction on a significant change and advances the last reported sample. Range is 128 for HostPad. */
+const char *game_log_stick_change(GameLogStick *last, int x, int y, int deadzone, int range);
 #define GAME_LOG_TRIGGER_L 0x40000000u /* gfx_input.c's keyboard and script trigger bits: not HOST_PAD_* bits */
 #define GAME_LOG_TRIGGER_R 0x80000000u
 void game_log_key(unsigned slot, int down, const char *name, unsigned bit); /* gfx_input.c, each keyboard read: key changes */

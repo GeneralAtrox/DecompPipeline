@@ -17,9 +17,14 @@ no ASan error):
     its `run runner_<game>:` line; a nonzero exit or any ASan error fails the gate; --no-runner skips it);
   - writes the result lines to <work>/asan_builds/results.txt and prints the console lines from asan_landing.trailer.
 The table holds paths only. Run it on laptop2 (heavy work stays off the main laptop).
+
+One gate run at a time per machine: the folders above are shared, so this, tools/gate_replay.py and tools/landing_gate.py take
+the machine's single-runner claim (<work>/asan_builds/gate.lock). A second run waits (--wait SECONDS, default 2700; 0 refuses
+at once) and, if the first is still running, stops with `refused: busy: ...` naming the holder's pid, purpose and start time.
 """
 import argparse
 import concurrent.futures as cf
+import contextlib
 import glob
 import json
 import os
@@ -35,7 +40,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import asan_landing  # noqa: E402
 sys.path.insert(0, str(ROOT))
-from core import toolcfg  # noqa: E402
+from core import filelock, toolcfg  # noqa: E402
 
 LOW = 0x4000  # BELOW_NORMAL_PRIORITY_CLASS
 _DC = "{I}/DreamCast"  # {I}: config "asan_paths" "integrations" (config.local.json)
@@ -113,6 +118,9 @@ def missing(gm, g):
     return [f"{gm}: missing {m}" for m in out]
 
 
+MIRROR_SRC = {".c", ".h", ".cpp", ".hpp", ".inc", ".py", ".json", ".cmake", ".txt", ".md"}  # what the prune may delete
+
+
 def mirror(kit):
     """Copies this checkout's tracked files into kit where their bytes differ; removes those no longer tracked."""
     kit.mkdir(parents=True, exist_ok=True)
@@ -131,6 +139,14 @@ def mirror(kit):
         d.write_bytes(b)
         changed += 1
     gone = old - set(files)
+    # a file the manifest never knew (mirrored by an older tool, or left by a tree that had it) is stale too: a stale
+    # port/runtime/maple_bus.c once broke a gate. Source files in a folder that holds tracked files, but are not tracked, go.
+    keep = set(files)
+    for d in {str(pathlib.PurePosixPath(f).parent) for f in files}:
+        for p in (kit / d).glob("*") if (kit / d).is_dir() else ():
+            rel = p.relative_to(kit).as_posix()
+            if p.is_file() and p.suffix in MIRROR_SRC and rel not in keep and p.name not in ("config.local.json", ".asan_manifest.json"):
+                gone.add(rel)
     for f in gone:
         (kit / f).unlink(missing_ok=True)
     man.write_text(json.dumps(sorted(files)))
@@ -248,7 +264,33 @@ def runner_step(m, home, kit, env, tag):
             + (f"; {first}" if first else "")), []
 
 
+@contextlib.contextmanager
+def single_runner(home, wait, purpose):
+    """Holds this machine's one gate-run claim for the block (a nested run under landing_gate.py, which sets
+    DP_GATE_LOCK_HELD for its children, takes none). A rival still running after `wait` seconds is refused by name."""
+    if os.environ.get("DP_GATE_LOCK_HELD"):
+        yield
+        return
+    home.mkdir(parents=True, exist_ok=True)
+    try:
+        with filelock.claim(home / "gate.lock", wait=wait, owner={"purpose": purpose, "command": " ".join(sys.argv)[:200]}):
+            yield
+    except filelock.Busy as e:
+        sys.exit(f"refused: {e}. One gate run at a time on this machine; retry after it ends, or pass --wait SECONDS")
+
+
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    wait = 2700.0
+    if "--wait" in argv:
+        i = argv.index("--wait")
+        wait = float(argv[i + 1])
+        del argv[i:i + 2]
+    with single_runner(pathlib.Path(machine(None)[1]["work"]) / "asan_builds", wait, "asan_run"):
+        return run_gate(argv)
+
+
+def run_gate(argv):
     ap = argparse.ArgumentParser(prog="asan_landing.py run", description=__doc__.splitlines()[0])
     ap.add_argument("--machine", help="a row of MACHINES (default: by COMPUTERNAME)")
     ap.add_argument("--games", default="tc,ps2,spawn,robopit")

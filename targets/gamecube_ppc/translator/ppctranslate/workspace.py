@@ -17,8 +17,9 @@ def body_of(ranges, meta):
 
 
 class Workspace:
-    def __init__(self, root, target=TARGET):
+    def __init__(self, root, target=TARGET, *, generic_signatures=False):
         self.root = pathlib.Path(root)
+        self.generic_signatures = generic_signatures
         self.project = json.loads((self.root / "project.json").read_text())
         self.binary = (self.root / self.project["binary"]).resolve()
         self.dol = Dol(self.binary.read_bytes())
@@ -43,7 +44,7 @@ class Workspace:
         return json.loads(p.read_text()) if p.parent.name in self._harnessed else None
 
     def signature(self, addr):
-        m = self.meta(addr)
+        m = None if self.generic_signatures else self.meta(addr)
         return Signature.from_meta(m) if m else Signature.generic_for(addr)
 
     def matched(self):

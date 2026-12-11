@@ -8,6 +8,10 @@
  *
  * Where the hardware's rounding is not IEEE, xemu takes the oracle's documented model, so these are not cross-checked
  * (only the registers and order they use are): fsrra is 1/sqrt in single precision; fsca reads the runtime's table.
+ * A NaN an arithmetic operation makes is the reference's one quiet NaN, without a payload (0x7fc00000; a double
+ * 0x7ff8000000000000), as the translator's f_bits and sh4_double.h's dr_set make it: the host keeps an operand's
+ * payload, and a junk-RAM vector can read such a stored word back as an integer (PenPen 8c131c58 reads it as a
+ * strip index), where the C and the oracle agree and xemu alone would not.
  * fmac is tc_rt.c's sh4_fmac (rounded once, as the manual says); fipr and ftrv are tc_fpu.c's sh4_fipr (one inner
  * product rounded once, as the reference emulator computes it). */
 #include <math.h>
@@ -33,6 +37,13 @@ static u32 U(f32 f)
     return u;
 }
 
+/* An arithmetic result as the reference holds it: a NaN without its payload (the module's note). */
+static u32 QN(f32 f)
+{
+    u32 u = U(f);
+    return (u & 0x7fffffffu) > 0x7f800000u ? 0x7fc00000u : u;
+}
+
 static double D(const Xe *x, u32 n)
 {
     unsigned long long b = (unsigned long long)x->fr[n] << 32 | x->fr[n + 1];
@@ -45,6 +56,7 @@ static void set_d(Xe *x, u32 n, double d)
 {
     unsigned long long b;
     memcpy(&b, &d, 8);
+    if ((b & 0x7fffffffffffffffull) > 0x7ff0000000000000ull) b = 0x7ff8000000000000ull; /* QN's, of a double */
     x->fr[n] = (u32)(b >> 32);
     x->fr[n + 1] = (u32)b;
 }
@@ -126,7 +138,7 @@ static void arith(Xe *x, u16 op, int pr)
     case 4: x->t = a == b; return;
     case 5: x->t = a > b; return;
     }
-    x->fr[n] = U(r);
+    x->fr[n] = QN(r);
 }
 
 static void fipr(Xe *x, u32 vm, u32 vn)
@@ -136,7 +148,7 @@ static void fipr(Xe *x, u32 vm, u32 vn)
         a[i] = F(x->fr[vm + i]);
         b[i] = F(x->fr[vn + i]);
     }
-    x->fr[vn + 3] = U(sh4_fipr(a, b)); /* rounded once (tc_fpu.c) */
+    x->fr[vn + 3] = QN(sh4_fipr(a, b)); /* rounded once (tc_fpu.c) */
 }
 
 static void ftrv(Xe *x, u32 vn)
@@ -147,7 +159,7 @@ static void ftrv(Xe *x, u32 vn)
         f32 m[4] = {F(x->xf[row]), F(x->xf[row + 4]), F(x->xf[row + 8]), F(x->xf[row + 12])};
         out[row] = sh4_fipr(m, v); /* each row one inner product rounded once (tc_fpu.c) */
     }
-    for (int i = 0; i < 4; i++) x->fr[vn + (u32)i] = U(out[i]);
+    for (int i = 0; i < 4; i++) x->fr[vn + (u32)i] = QN(out[i]);
 }
 
 static void group_d(Xe *x, u16 op, int pr)
@@ -176,14 +188,14 @@ static void group_d(Xe *x, u16 op, int pr)
             need(x, !(n & 1), op);
             set_d(x, n, sqrt(D(x, n)));
         } else {
-            x->fr[n] = U(sqrt_rm(F(x->fr[n])));
+            x->fr[n] = QN(sqrt_rm(F(x->fr[n])));
         }
         return;
-    case 7: need(x, !pr, op); x->fr[n] = U(1.0f / sqrtf(F(x->fr[n]))); return; /* fsrra */
+    case 7: need(x, !pr, op); x->fr[n] = QN(1.0f / sqrtf(F(x->fr[n]))); return; /* fsrra */
     case 8: need(x, !pr, op); x->fr[n] = 0; return;
     case 9: need(x, !pr, op); x->fr[n] = 0x3f800000u; return;
     case 10: need(x, pr && !(n & 1), op); set_d(x, n, (double)F(x->fpul)); return; /* fcnvsd */
-    case 11: need(x, pr && !(n & 1), op); x->fpul = U((f32)D(x, n)); return;      /* fcnvds */
+    case 11: need(x, pr && !(n & 1), op); x->fpul = QN((f32)D(x, n)); return;     /* fcnvds */
     case 14: need(x, !pr, op); fipr(x, (n & 3) * 4, (n >> 2) * 4); return;
     case 15:
         if (!(n & 1)) { /* fsca FPUL,DRn */
@@ -230,7 +242,7 @@ void xe_exec_fpu(Xe *x, u16 op)
     case 13: group_d(x, op, pr); return;
     case 14: { /* fmac FR0,FRm,FRn */
         need(x, !pr, op);
-        x->fr[n] = U(sh4_fmac(F(x->fr[0]), F(x->fr[m]), F(x->fr[n]))); /* rounded once (the manual; tc_rt.c) */
+        x->fr[n] = QN(sh4_fmac(F(x->fr[0]), F(x->fr[m]), F(x->fr[n]))); /* rounded once (the manual; tc_rt.c) */
         return;
     }
     }

@@ -1,6 +1,27 @@
 /* xb_d3d.c, the entries that draw, resolve and present (one translation unit with it, for its state; here for the 400-line cap) */
-/* The tile mask of the last SetPredication (82761d90): 3 tile 0, c tile 1, 0 none. The host has no tiles: see Resolve */
-static u32 s_predication;
+/* A BeginVertices of this thread with no EndVertices: its vertices are written now (829fc210) */
+static void begin_flush(void)
+{
+    s_begin_pending = 0;
+    s_draw_decl = s_begin_decl;
+    if (s_begin_index) {   /* the vertices gathered in index order, as DrawIndexedVertices does; an index past the vertices reads the first */
+        static __declspec(thread) u32 gather, room;
+        unsigned i, k, n = s_begin_icount, st = s_begin_stride;
+        if (n * st > room) {   /* at least doubled: each one outgrown stays in xb_alloc's memory for good, so 64 KB steps left a trail of them */
+            u32 want = (n * st + 0xffffu) & ~0xffffu;
+            room = want > 2u * room ? want : 2u * room, gather = xb_alloc(room);
+        }
+        for (i = 0; i < n; i++) {
+            u32 idx = s_begin_iwide ? rd32(s_begin_index + 4u * i) : rd16(s_begin_index + 2u * i);
+            if (idx >= s_begin_n) idx = 0;
+            for (k = 0; k < st; k += 4) wr32(gather + i * st + k, rd32(s_begin_data + idx * st + k));
+        }
+        s_begin_index = 0, s_begin_iwide = 0;
+        draw_vertices(s_begin_prim, n, gather, st);
+    } else
+        draw_vertices(s_begin_prim, s_begin_n, s_begin_data, s_begin_stride);
+    s_draw_decl = 0;
+}
 
 #include "xb_d3d_reset.h"   /* the device reset */
 
@@ -19,7 +40,7 @@ static int entry_draw(u32 target, const TcArgs *a, u64 *r3)
         rgba[1] = ((c >> 8) & 255) / 255.0f;
         rgba[2] = (c & 255) / 255.0f;
         rgba[3] = (c >> 24) / 255.0f;
-        if (fl & 0xF) host |= 0xF0;
+        host |= (fl & 0xF) << 4;   /* render target i: 0x10 << i (xb_gpu_clear) */
         if (fl & 0x10) host |= 0x100;
         if (fl & 0x20) host |= 0x200;
         if ((u32)a->r[2] && n) {   /* count D3DRECTs {x1, y1, x2, y2}: first stop at frame 636, one rectangle */
@@ -75,6 +96,7 @@ static int entry_draw(u32 target, const TcArgs *a, u64 *r3)
         u32 f = (u32)a->r[0];
         D3D_LOG("d3d pixel shader container %08x magic %08x size %x\n", f, rd32(f), rd32(f + 4));
         *r3 = make_res("pixel shader", a, target);
+        made_from_container((u32)*r3, f);   /* read at run time: keyed by its bytes (xb_d3d_th.h) */
         return 1;
     }
     case 0x821cd520: {   /* create a vertex declaration (pVertexElements, again in r3 and r4): first stop, 82093938 (from 820a6610, 82093cf0)
@@ -203,20 +225,25 @@ static int entry_draw(u32 target, const TcArgs *a, u64 *r3)
     case 0x829fcfc0: {   /* Too Human's DrawIndexedVertices(device, primitive type, base vertex, start index, index count), linked after DrawVertices: first stop
                           * 82999c98 on the worker 829a6758 while it records a command buffer, a triangle list. The body reads the index buffer SetIndices bound
                           * (device +0x3094): its data at +0x18, 32-bit indices when the header's top bit is set, and writes DRAW_INDX (0xc0032201). The host
-                          * gathers the indexed vertices of stream 0 into one guest block and draws them as DrawVertices does; no restart index (0xffff) */
+                          * gathers the indexed vertices of stream 0 into one guest block and draws them as DrawVertices does */
         static u32 gather, room, *index, index_room; LONG64 t0;   /* t0: XB_SAMPLE's step times */
-        static unsigned reset_seen, reset_said;   /* an index of all ones: the console's reset index if the game turned it on (not handled yet: logged, to see whether any draw has one) */
         u32 b = s_stream[0].buffer, ib = s_indices, prim = (u32)a->r[1], base = (u32)a->r[2], first = (u32)a->r[3], n = (u32)a->r[4];
         u32 stride = s_stream[0].stride ? s_stream[0].stride : fetch_stride(), vb, vsize, data, wide, i, k;
+        int calculated_fetches = 0;
+#ifdef XB_D3D_HEADERS_2417
+        const XbShader *vs = xb_shader_find(s_vs_container);
+        calculated_fetches = vs && vs->fetch_divisor;
+#endif
         if (!b || !ib) xb_stop("d3d_draw", "an indexed draw with no vertex or index buffer", ib);
         if (!stride && !made_shaders_converted()) { *r3 = 0; return 1; }   /* a made shader with no converted copy (f15a4638 at frame 634): skipped, as draw_vertices does */
         if (!stride) xb_stop("d3d_draw", "an indexed draw with no stride on its stream or in its shader's fetch", s_vs_container);
-        data = rd32(ib + 0x18) & ~3u, wide = rd32(ib) >> 31;
+        data = rd32(ib + HDR_BUF_DATA) & ~3u, wide = rd32(ib) >> 31;
         if (xb_gpu_draw_nothing()) { *r3 = 0; return 1; }   /* no pixel shader, z off: before its indices and vertices are read */
         vb = stream0_at(b, &vsize, stride);
-        t0 = PART_START(PART_CHECK), k = check_indexed(b, ib, first, n, base, stride, wide, data, vb, vsize), PART_END(PART_CHECK, t0);   if (!k) { *r3 = 0; return 1; }
-        if ((stride & 3) || n * stride > 0x1000000u) xb_stop("d3d_draw", "an indexed draw past 16 MB or with a stride not of words", n << 8 | stride);
-        if (n * stride > room) {   /* at least doubled: each one outgrown stays in xb_alloc's memory for good, so 64 KB steps left a trail of them */
+        t0 = PART_START(PART_CHECK), k = check_indexed(b, ib, first, n, base, calculated_fetches ? 0 : stride, wide, data, vb, vsize, prim), PART_END(PART_CHECK, t0);   if (!k) { *r3 = 0; return 1; }
+        if ((stride & 3) || (!calculated_fetches && n * stride > 0x1000000u))
+            xb_stop("d3d_draw", "an indexed draw past 16 MB or with a stride not of words", n << 8 | stride);
+        if (!calculated_fetches && n * stride > room) {   /* at least doubled: each one outgrown stays in xb_alloc's memory for good, so 64 KB steps left a trail of them */
             u32 want = (n * stride + 0xffffu) & ~0xffffu;
             room = want > 2u * room ? want : 2u * room;
             gather = xb_alloc(room);
@@ -226,25 +253,28 @@ static int entry_draw(u32 target, const TcArgs *a, u64 *r3)
             index = (u32 *)realloc(index, index_room * sizeof *index);
         }
         t0 = PART_START(PART_GATHER);
-        if (xb_draw_fast()) {   /* the indices only; the vertices when they must be converted (xb_d3d_vtx.h s_lazy) */
+        if (calculated_fetches || xb_draw_fast()) {   /* the indices only; the vertices when they must be converted (xb_d3d_vtx.h s_lazy) */
             u32 lo = ~0u, top = 0, isz = wide ? 4u : 2u;
             for (i = 0; i < n; i++) {
-                u32 idx = wide ? rd32(data + (first + i) * 4) : (u32)rd16(data + (first + i) * 2);
+                u32 idx = draw_index_at(data + first * isz, i, wide);
+                if (s_strip.active && idx == s_strip.cut) idx = s_strip.first;
                 index[i] = base + idx;   /* the other streams' vertex (stream_vertex) */
-                if (idx == (wide ? 0xffffffffu : 0xffffu)) reset_seen++;
                 if (idx < lo) lo = idx;
                 if (idx > top) top = idx;
             }
-            if (reset_seen && reset_said < 4) reset_said++, port_log("d3d indexed draw prim %u, %u indices, with %u of all ones (the reset index): drawn as a vertex, %u draws so far\n", prim, n, reset_seen, reset_said), reset_seen = 0;
-            s_vindex = index, s_lazy.vb = vb, s_lazy.stride = stride, s_lazy.n = n, s_lazy.to = gather, s_lazy.hash = 0;
-            s_lazy.base = base, s_lazy.vlo = base + lo, s_lazy.vhi = base + top, s_lazy.vok = !vtx_old() && n && base + top >= base;   /* no index wraps past 2^32 */
-            if (n && top - lo < 4u * n)   /* the new path's vx_span hashes every index byte (vc_span left the first index out of a 3-index draw) */
-                s_lazy.hash = vtx_old() ? vc_mix(vc_mix(vc_span(data + first * isz, n * isz), vc_span(vb + (base + lo) * stride, (top - lo + 1u) * stride)), (unsigned long long)lo << 32 | isz) | 1u
-                                        : vc_mix(vc_mix(vx_span(data + first * isz, n * isz), vx_span(vb + (base + lo) * stride, (top - lo + 1u) * stride)), (unsigned long long)lo << 32 | isz) | 1u;
-            else lazy_gather();
+            s_vindex = index;
+            if (!calculated_fetches) {
+                s_lazy.vb = vb, s_lazy.stride = stride, s_lazy.n = n, s_lazy.to = gather, s_lazy.hash = 0;
+                s_lazy.base = base, s_lazy.vlo = base + lo, s_lazy.vhi = base + top, s_lazy.vok = !vtx_old() && n && base + top >= base;   /* no index wraps past 2^32 */
+                if (n && top - lo < 4u * n)   /* the new path's vx_span hashes every index byte (vc_span left the first index out of a 3-index draw) */
+                    s_lazy.hash = vtx_old() ? vc_mix(vc_mix(vc_span(data + first * isz, n * isz), vc_span(vb + (base + lo) * stride, (top - lo + 1u) * stride)), (unsigned long long)lo << 32 | isz) | 1u
+                                            : vc_mix(vc_mix(vx_span(data + first * isz, n * isz), vx_span(vb + (base + lo) * stride, (top - lo + 1u) * stride)), (unsigned long long)lo << 32 | isz) | 1u;
+                else lazy_gather();
+            }
         } else {
             for (i = 0; i < n; i++) {
-                u32 idx = wide ? rd32(data + (first + i) * 4) : (u32)rd16(data + (first + i) * 2);
+                u32 idx = draw_index_at(data + first * (wide ? 4u : 2u), i, wide);
+                if (s_strip.active && idx == s_strip.cut) idx = s_strip.first;
                 for (k = 0; k < stride; k += 4) wr32(gather + i * stride + k, rd32(vb + (base + idx) * stride + k));
                 index[i] = base + idx;   /* the other streams' vertex (stream_vertex) */
             }
@@ -252,7 +282,7 @@ static int entry_draw(u32 target, const TcArgs *a, u64 *r3)
         }
         PART_END(PART_GATHER, t0);
         draw_vertices(prim, n, gather, stride);
-        s_vindex = 0, s_lazy.n = 0, s_lazy.hash = 0, s_lazy.vok = 0;
+        s_vindex = 0, s_lazy.n = 0, s_lazy.hash = 0, s_lazy.vok = 0, s_strip.active = 0;
         *r3 = 0;
         return 1;
     }
@@ -263,25 +293,23 @@ static int entry_draw(u32 target, const TcArgs *a, u64 *r3)
                           * bits 0x70 as another selection and, with a clear colour block, reloads it as four floats. 0x100 names no
                           * source, so it is the render target 0 and the clear of that target after the copy; any other bit stops */
         u32 fl = (u32)a->r[1], dst = (u32)a->r[3], cc = (u32)a->r[7];
-        float rgba[4] = {0, 0, 0, 0};
-        unsigned i;
+        unsigned alias_half = (fl & 7u) < 4u ? resolve_depth_alias_half(fl & 3u, dst) : 0;
+        int depth_source = (fl & 7u) == 4u || alias_half;
         if (edram_diag()) {   /* XB_DIAG_EDRAM: the copy's source and destination */
             u32 src = (fl & 7) == 4 ? s_depth : s_target[fl & 3];
             edram_diag_n++;
             u32 rc = (u32)a->r[2], pt = (u32)a->r[4];
             port_log("diag edram frame %u resolve flags %x: source %08x -> %08x, memory %08x; source rect %08x (%d %d %d %d), point %08x (%d %d), predication %x; "
                      "called from %08x %08x %08x%s\n", s_frame, fl,
-                     src, dst, dst ? rd32(dst + 0x20u) & 0x1ffff000u : 0, rc, rc ? (int)rd32(rc) : 0, rc ? (int)rd32(rc + 4) : 0, rc ? (int)rd32(rc + 8) : 0,
+                     src, dst, dst ? rd32(dst + HDR_BASE) & 0x1ffff000u : 0, rc, rc ? (int)rd32(rc) : 0, rc ? (int)rd32(rc + 4) : 0, rc ? (int)rd32(rc + 8) : 0,
                      rc ? (int)rd32(rc + 12) : 0, pt, pt ? (int)rd32(pt) : 0, pt ? (int)rd32(pt + 4) : 0, s_predication, lib_up(0), lib_up(1), lib_up(2),
                      t_replay ? " (as recorded)" : "");
             edram_diag_header(src), edram_diag_header(dst);
         }
-        /* Too Human (8275e9e0, first stop 829a5858 under 8296aa98) resolves with flags 0x14, the depth surface into the texture header inside the device
-         * at +0x5fa0, with bit 0x10 of the 0x70 selection. The host has no copy of depth to give: that resolve is logged and skipped, a known gap */
         /* Bits 26..31 are the exponent bias, a signed power of two the copy scales by: Too Human's 8298f2f8 (under 8299d110) resolves render target 0
          * with ec000000, -5, its bright scene brought into range. Unscaled, every colour over 1/32 was white: the title's background overexposed and the
          * game's frames all white (MAGNUS, 2026-11-06). The host targets are 16-bit float (xb_d3d.c host_tex) so the scene keeps its range until here */
-        resolve_sig('R', fl, (fl & 7) == 4 ? s_depth : s_target[fl & 3], dst);
+        resolve_sig('R', fl, depth_source ? s_depth : s_target[fl & 3], dst);
         if (fl >> 26) {
             static int said;
             if (!said++) port_log("d3d Resolve flags %x: exponent bias %d, the copy scaled by 2^%d\n", fl, (int)fl >> 26, (int)fl >> 26);
@@ -300,52 +328,32 @@ static int entry_draw(u32 target, const TcArgs *a, u64 *r3)
         }
         if ((fl & 7) > 4) xb_stop("d3d_resolve", "a resolve source past the depth surface", fl);
         D3D_LOG("d3d Resolve flags %x: target %u -> %08x, clear colour block %08x\n", fl, fl & 7, dst, cc);
-        if (dst && (fl & 7) != 4) s_last_resolved = dst, s_resolved_ring[s_resolved_at++ & 15u] = dst, resolved_note(dst, 0);
-        if ((fl & 7) == 4 && dst && xb_depth_resolve_on() && xb_gpu_depth_now()) {
-            /* XB_DEPTH_RESOLVE=1, off by default (see xb_gpu.c xb_depth_resolve_on): the host's depth into the destination. Too Human's intro, menus and
+        XbHostTex *z = depth_source && dst && xb_depth_resolve_on() ? xb_gpu_depth_scene() : 0;
+        if (z) {
+            /* XB_DEPTH_RESOLVE, on by default (=0 off; see xb_gpu.c xb_depth_resolve_on): the host's depth into the destination. Too Human's intro, menus and
              * game resolve their depth (flags 14, tile mask 3) into a texture its depth-of-field composite (f625a666) and fog (f9fd4dd1, fb4b1c78)
-             * sample in a 24_8_FLOAT fetch; with no copy that slot was left unbound and the whole scene blurred (2026-11-14). Earlier notes: Too Human resolves its depth surface (flags 0x14)
-             * to 016c0000, which its fog pass (pixel shader fab6ceb9, DepthBufferTexture) samples. On MAGNUS (bk3, bk4, 2026-11-08) the copy read all zero
-             * and the black frames stayed, while the logo intro and the scene draws changed colour, which is not explained yet. Under
-             * targets/xbox360_ppc/DESIGN_RESOLVE.md it becomes a named XB_HANDOFF entry, and only after layer 1 (copies keyed by address) is right */
+             * sample in a 24_8_FLOAT fetch. A color alias swaps each tile's halves before the guest samples it. */
             static int said;
-            XbHostTex *z = xb_gpu_depth_now();
-            if (said++ < 4) port_log("d3d Resolve of the depth surface (flags %x) into %08x, memory %08x: the host's depth %ux%u copied (XB_DEPTH_RESOLVE)\n", fl, dst, rd32(dst + 0x20u) & 0x1ffff000u, xb_gpu_tex_w(z), xb_gpu_tex_h(z));
-            xb_gpu_resolve(z, host_tex(dst, 0), 0);
-            resolved_note(dst, 1);
+            if (said++ < 4) port_log("d3d Resolve of the depth surface (flags %x) into %08x, memory %08x: the host's depth %ux%u copied (XB_DEPTH_RESOLVE)\n", fl, dst, rd32(dst + HDR_BASE) & 0x1ffff000u, xb_gpu_tex_w(z), xb_gpu_tex_h(z));
+            if (said <= 4) port_log("d3d depth resolve source: %s, into R32F\n", xb_gpu_depth_zconv(z) ? "holds 1 - the console's depth, flipped" : "holds the console's depth");
+            xb_gpu_resolve_depth(z, host_tex_zf(dst), dst, alias_half);
+            resolved_note(dst, RESOLVED_DEPTH);
             stage_dump("after_resolve", dst, 0);
-        } else if ((fl & 7) == 4) {
+        } else if (depth_source) {
             static int said;
             if (!said++) port_log("d3d Resolve of the depth surface (flags %x) into %08x: not copied, the host keeps no depth to give\n", fl, dst);
         } else if (dst) {   /* Too Human's 8296a8d0 resolves with no texture, flags 0x300: the two clears only */
-            if (!s_target[fl & 3]) {   /* the library reads the source from the device's slot (+0x3098 + 4 * index), which game code may write itself */
-                u32 slot = rd32((u32)a->r[0] + 0x3098 + 4 * (fl & 3));
-                static int said;
-                if (said++ < 8)
-                    port_log("d3d Resolve flags %x into %08x with render target %u unbound in the kit; the device's slot holds %08x, own colour surface %08x\n", fl,
-                             dst, fl & 3, slot, rd32((u32)a->r[0] + 0x39f0));
-                /* Too Human on the fixed clock: the movie player (pixel shader f789b3bb) draws and resolves at frame 2, before the game has bound any
-                 * target or set the device's own surface. Its draws went to no host target, so there is nothing to copy: skipped, the texture keeps
-                 * what it held. A stop here halted the render thread, and a replay waited at frame 2 for good */
-                s_target[fl & 3] = slot;
-                s_target_host[fl & 3] = slot ? host_tex(slot, 0) : 0;
-            }
+            unsigned index = fl & 3u;
+            recover_target((u32)a->r[0], index);
             if (s_target[fl & 3]) xb_edram_sync_host(s_target_host[fl & 3]);   /* XB_EDRAM: the copy reads what the tiles hold now */
-            if (s_target[fl & 3]) xb_gpu_resolve(s_target_host[fl & 3] ? s_target_host[fl & 3] : host_tex(s_target[fl & 3], 0), host_tex(dst, 0), (int)fl >> 26);
+            if (s_target_host[index]) {
+                resolve_colour(s_target_host[index], dst, (int)fl >> 26, XB_RESOLVE_DEFAULT, a);
+            } else {
+                xb_fcap_resolve_skip("no render target bound", dst);
+            }
             if (s_target[fl & 3]) stage_dump("after_resolve_src", s_target[fl & 3], 0), stage_dump("after_resolve", dst, 0);
         }
-        if (fl & 0x100) {
-            if (cc)
-                for (i = 0; i < 4; i++) {
-                    u32 w = rd32(cc + 4 * i);
-                    memcpy(&rgba[i], &w, 4);
-                }
-            edram_clear_value(s_target[fl & 3], rgba);   /* XB_EDRAM: the value as the target's format holds it */
-            xb_gpu_clear(0xF0, rgba, 0, 0);
-        }
-        /* 0x200 clears the depth surface: z in f1, the stencil the caller's stack word at +0x5c (8275e9e0 reads it at 0x1cc past its 0x170 frame), the low half of s[1] */
-        if (fl & 0x200) xb_gpu_clear(0x300, rgba, (float)a->f[0], (u32)a->s[1]);
-        if (fl & 0x300) clear_diag("resolve", fl, s_target[fl & 3], cc, rgba, (float)a->f[0], (u32)a->s[1]);
+        if (fl & 0x300) resolve_clear(a, fl, cc);
         *r3 = 0;
         return 1;
     }
@@ -379,7 +387,7 @@ static int entry_draw(u32 target, const TcArgs *a, u64 *r3)
                           * counters at device +21624/+21628 (it waits when more than six are in flight) and appends packets: it queues the front buffer for scan-out.
                           * XB_DUMP names a folder for one frame in every XB_DUMP_EVERY (60), so a test run shows the picture with no window */
         const char *dir = getenv("XB_DUMP"), *every = getenv("XB_DUMP_EVERY");
-        u32 front = (u32)a->r[1], shown = front, base = rd32(front + 0x20) & ~0xfffu, match = 0;
+        u32 front = (u32)a->r[1], shown = front, base = rd32(front + HDR_BASE) & ~0xfffu, match = 0;
         XbHostTex *t;
         unsigned k;
         /* The console scans out the front buffer texture's memory, and the host keeps a texture per header: the newest Resolve into a header over the
@@ -387,7 +395,7 @@ static int entry_draw(u32 target, const TcArgs *a, u64 *r3)
          * 4047f9e4, then a small pass into 400febc0), so the last Resolve alone showed the wrong one, black */
         for (k = 1; base && k <= 16u && !match; k++) {
             u32 h = s_resolved_ring[(s_resolved_at - k) & 15u];
-            if (h && (rd32(h + 0x20) & ~0xfffu) == base) match = h;
+            if (h && (rd32(h + HDR_BASE) & ~0xfffu) == base) match = h;
         }
         if (match) shown = match;
         else if (front != s_last_resolved && s_last_resolved && !find_res(front))
@@ -397,27 +405,13 @@ static int entry_draw(u32 target, const TcArgs *a, u64 *r3)
             static int said;
             if ((front != was_front || shown != was_shown) && said++ < (getenv("XB_SWAP_LOG_N") ? atoi(getenv("XB_SWAP_LOG_N")) : 16))   /* XB_SWAP_LOG_N: more changes logged */
                 port_log("d3d Swap at frame %u of %08x (base %08x, %s) shows %08x (base %08x, %s); last Resolve %08x (base %08x)\n", s_frame, front, base,
-                         find_res(front) ? "a kit resource" : "not the kit's", shown, rd32(shown + 0x20) & ~0xfffu, match ? "same memory" : "no resolve over it",
-                         s_last_resolved, s_last_resolved ? rd32(s_last_resolved + 0x20) & ~0xfffu : 0u);
+                         find_res(front) ? "a kit resource" : "not the kit's", shown, rd32(shown + HDR_BASE) & ~0xfffu, match ? "same memory" : "no resolve over it",
+                         s_last_resolved, s_last_resolved ? rd32(s_last_resolved + HDR_BASE) & ~0xfffu : 0u);
             was_front = front, was_shown = shown;
         }
         front = shown;
         t = host_tex(front, 0);
-        {   /* The display's gamma ramp (xb_xenos_gamma.h): the console sends a 2_10_10_10 front buffer out through the ramp the game set with
-             * SetGammaRamp (8274ef90, kept by 82754110 at device +0x3a9c). XB_GAMMA_RAMP=0 shows the buffer as it is */
-            u32 dev = (u32)a->r[0], fmt = (u32)a->r[1] ? rd32((u32)a->r[1] + 0x20) & 63u : 0u, pairs[384], any = 0;
-            static u32 said, was_first, was_last;
-            if (xb_gamma_ramp_on() && dev && (fmt == 7u || fmt == 54u))
-                for (k = 0; k < 384u; k++) any |= pairs[k] = rd32(dev + 0x3a9cu + 4u * k);
-            xb_gpu_gamma_ramp(any ? pairs : 0);
-            if (said < 4u && (!said || (any && (pairs[0] != was_first || pairs[383] != was_last)))) {
-                said++;
-                port_log("d3d gamma ramp (XB_GAMMA_RAMP=0 turns it off): front buffer format %u, %s; red 0 %08x, red 127 %08x, blue 127 %08x\n", fmt,
-                         any ? "shown through the ramp" : xb_gamma_ramp_on() ? "no ramp set or not 2_10_10_10, shown as it is" : "off",
-                         any ? pairs[0] : 0u, any ? pairs[127] : 0u, any ? pairs[383] : 0u);
-                if (any) was_first = pairs[0], was_last = pairs[383];
-            }
-        }
+        present_gamma((u32)a->r[0], (u32)a->r[1]);
         xb_gpu_present(t);
         if (getenv("XB_LOG_FROM") && s_frame == (unsigned)atoi(getenv("XB_LOG_FROM"))) s_log_left = getenv("XB_LOG_N") ? atoi(getenv("XB_LOG_N")) : 400;   /* the order of calls at a later frame; XB_LOG_N for more than 400 */
         {   /* XB_DUMP_AT: more frames to dump, comma apart (2885,3100): moments off the XB_DUMP_EVERY grid, compared side by side between runs. A name and an

@@ -3,12 +3,13 @@ comparison with the oracle (the PowerPC counterpart of core/check.run_check, ins
 
 The verdict rules are core/check's (_finish): PASS only when every vector of the requested sets matches.
 """
+import os
 import pathlib
 import re
 import shutil
 
 from core import check as core_check
-from core import paths, ret_reg, strict_judge
+from core import ccdriver, paths, ret_reg, strict_judge
 from core.lint import lint as core_lint
 
 import ppc_compare as cmp
@@ -78,19 +79,24 @@ def build(cfg, meta, work_file, build_dir):
     build_dir.mkdir(parents=True)
     shutil.copyfile(work_file, build_dir / "work.c")
     (build_dir / "thunk.c").write_text(gen_thunk(meta), encoding="utf-8")
-    env = core_check.msvc_env(cfg)
-    env_path = next((v for k, v in env.items() if k.upper() == "PATH"), "")
-    cl = shutil.which("cl.exe", path=env_path)
-    if not cl:
-        raise RuntimeError("cl.exe not found in the Visual Studio environment")
-    # Zero-warning build: every warning at /W4 is an error, in work.c and in the runtime alike. /fp:strict: one
-    # IEEE operation per C operation, as the PowerPC computes (no contraction into a fused multiply-add).
-    cmd = [cl, "/nologo", "/O1", "/fp:strict", "/W4", "/WX", "/TC", f"/I{paths.RUNTIME}", f"/Fo{build_dir}\\",
-           f"/Fe{build_dir / 'runner.exe'}", str(build_dir / "work.c"), str(build_dir / "thunk.c"),
-           *(str(paths.RUNTIME / s) for s in SOURCES)]
+    sources = [str(build_dir / name) for name in ("work.c", "thunk.c")]
+    sources.extend(str(paths.RUNTIME / name) for name in SOURCES)
+    if os.name == "nt":
+        driver = ccdriver.Msvc()
+        env = driver.env(cfg)
+        cl = driver.find(env, cfg)
+        cmd = [cl, *driver.FLAGS, "/TC", f"/I{paths.RUNTIME}", f"/Fo{build_dir}\\",
+               f"/Fe{build_dir / 'runner.exe'}", *sources]
+    else:
+        driver = ccdriver.get(cfg)
+        env = driver.env(cfg)
+        compiler = driver.find(env, cfg)
+        platform_headers = paths.TOOL / "targets" / "dreamcast_sh4" / "runtime"
+        cmd = [compiler, *driver.flags(), "-D_GNU_SOURCE", f"-I{paths.RUNTIME}", f"-I{platform_headers}",
+               "-o", str(build_dir / "runner.exe"), *sources, *driver.LIBM]
     rc, out, reason = paths.run_bounded(cmd, 120, cwd=build_dir, env=env)
     keep = [ln for ln in out.splitlines() if ("error" in ln or "warning" in ln) and ".c" in ln]
-    msgs = [re.sub(r"^.*\\work\.c", "work.c", e) for e in keep][:20]
+    msgs = [re.sub(r"^.*[\\/]work\.c", "work.c", e) for e in keep][:20]
     if rc != 0 or reason:
         return False, msgs or out.splitlines()[-15:]
     return True, msgs

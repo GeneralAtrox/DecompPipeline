@@ -7,9 +7,11 @@ Where the signatures come from, first found:
       that holds no named workspace (MAGNUS, a rented server);
   config.local.json "dreamcast_named_workspaces": a list of workspaces;
   else every dreamcast_sh4 workspace with registry names beside this game, in the console folder (libmatch.py build
-      --scan), this game's own workspace left out;
+      --scan), this game's own workspace left out (with the reference maps), unless the kit's signatures name a game
+      not found here (fewer: a build box holding copies of only some);
   else the kit's own targets/dreamcast_sh4/data/library_signatures.json (KIT_SIGS: libmatch.py build over the user's named
-      games and reference maps, committed by his choice on 2026-12-07), so a lone new game on any machine is named too.
+      games and reference maps, committed by his choice on 2026-12-07), so a lone new game on any machine is named too;
+  else the reference maps alone.
 Reference link maps join them (librefs.py): every map under the console folder's PDBs, and the maps or folders
 config.local.json "dreamcast_library_references" lists; a map with its binary beside it gives code, one without names and
 order only. A signature file (the kit's, or a config one) is used without the source that is this game itself
@@ -52,12 +54,34 @@ def sources(ctx, ws):
     S.import_tools(ctx, "dreamcast_sh4")
     import libmatch
     found = [w for w in libmatch.scan(ctx.project.resolve().parent) if w.resolve() != ws.resolve()]
-    if found or references(ctx):
+    if found and not fewer(found, ctx, ws):
         return "workspaces", found
-    if KIT_SIGS.is_file():  # a lone new game (a first Dreamcast game, any build box): the kit's own signatures
-        return "file", KIT_SIGS
+    if KIT_SIGS.is_file():  # a lone new game, or one beside only some of the named games (a copy, a build box): the
+        return "file", KIT_SIGS  # kit's own signatures, which hold every named game and map (Dynamite Cop's copy beside
+    if references(ctx) or found:  # Power Stone alone named 473 of 561 and hung at 47 vblanks; the kit's name 558)
+        return "workspaces", found
     return None, (f"no Dreamcast workspace with registry names or reference map beside this game ({ctx.project.resolve().parent}) "
                   f"and no kit signatures at {KIT_SIGS}. Make them with: {MAKE_SIGS}")
+
+
+def fewer(found, ctx, ws):
+    """True when the kit's signatures were made from a named workspace (one that gave signatures) not found here (keys are
+    paths under the console folder, as libmatch.build writes them), this game's own left out: the found set is then only
+    part of what the kit names. A found workspace the kit lacks does not outweigh them: laptop2's PenPen beside Crazy
+    Taxi and Power Stone won over the kit's nine, Dynamite Cop kept 117 of its 563 names and faulted at vblank 0
+    (2026-12-09), when this asked for found to be a strict subset of the kit's."""
+    try:
+        kit = {k for k, n in json.loads(KIT_SIGS.read_text(encoding="utf-8"))["sources"].items()
+               if n and not k.startswith("ref:")}
+    except (OSError, ValueError, KeyError, AttributeError):
+        return False
+    top = ctx.project.resolve().parent
+
+    def rel(w):
+        w = pathlib.Path(w).absolute()  # as libmatch.scan joins it: a game folder may be a junction
+        return w.relative_to(top).as_posix() if w.is_relative_to(top) else None
+    have = {rel(w) for w in found}
+    return bool(kit - {rel(ws)} - have)
 
 
 def references(ctx):
@@ -104,7 +128,8 @@ def ensure(ctx):
 class Symbols(S.Built):
     after = ("census",)  # the names go onto the census's catalog functions
     tools = (TOOL, "targets/dreamcast_sh4/tools/liborder.py", "targets/dreamcast_sh4/tools/librefs.py",
-             "targets/dreamcast_sh4/tools/libwrite.py", "core/xmatch.py", "tools/libclass.py", *SHAPE)
+             "targets/dreamcast_sh4/tools/libwrite.py", "core/xmatch.py", "tools/libclass.py", *SHAPE,
+             "tools/AutoOnboard/onboard_dclib.py")  # its choice of signatures too (fewer, 2026-12-09)
 
     def calls(self, ctx):
         return ["signatures: config.local.json dreamcast_library_signatures, else libmatch.py build over "

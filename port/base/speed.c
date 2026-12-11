@@ -18,7 +18,17 @@
  *
  * Nearest existing: clock.c host_fast_begin/host_fast_end (a stretch the player does not see, on the virtual clock) and the
  * Saturn kit's black-screen blanks (sat_sys.c sat_black_frame): both run blanks without waiting, but only where nothing is
- * seen or heard and without the player's say; this is the player's, at a chosen speed, with the picture shown. */
+ * seen or heard and without the player's say; this is the player's, at a chosen speed, with the picture shown.
+ *
+ * Game speed (the user, 2026-12-10: "run the game at X game speed. So if i want to set it to 1% speed or 100%", above 100 a
+ * bonus): Game > Game speed's presets, 1 % to 400 %, or --game-speed N for any whole percent 1..400 ("37" or "37%"). The
+ * game's clock runs at N % of the real one: pace.c's waits take 100/N times as long, and port_speed_clock counts N % of the
+ * real time with the remainder kept, so 1 % never rounds to nothing and a change of speed never turns the clock back. A live
+ * option like fast forward's: never recorded, and 100 in a check, a replay, a fixed-clock or scripted run, online play and
+ * wherever port_speed_allow(0) said no; fast forward, while on, goes at its own speed instead. Away from 100 the sound is
+ * dropped (audio_out.c): a console mixes it per tick, so it would come at N % of the device's rate, a buzz of gaps. The
+ * menu offers it once the console's waits follow it (port_game_speed_paced: pace.c and port_speed_clock); a console that
+ * keeps its own clock (GameCube, the original Xbox) does not, and the entry stays greyed there. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,14 +42,23 @@
 static const u32 k_speeds[PORT_SPEED_CHOICES] = {2u, 3u, 4u, PORT_SPEED_FREE};
 static const char *const k_words[PORT_SPEED_CHOICES] = {"2x", "3x", "4x", "max"};
 static const char *const k_labels[PORT_SPEED_CHOICES] = {"&2x", "&3x", "&4x", "&As fast as it goes"};
+static const u32 k_pcts[] = {1u, 5u, 10u, 25u, 50u, 75u, 100u, 150u, 200u, 300u, 400u};
+#define PCTS 11u
+#define PCT_NORMAL 6u
+static const char *const k_pct_words[PCTS] = {"1", "5", "10", "25", "50", "75", "100", "150", "200", "300", "400"};
+static const char *const k_pct_labels[PCTS] = {"&1%",  "&5%",  "1&0%", "&25%", "50%", "&75%", "100% (&normal)",
+                                               "150%", "200%", "&300%", "&400%"};
 static int offered(void) { return port_speed_offered(); }
+static int game_speed_offered(void);
 static const PortOption k_options[] = {
+    {"game-speed", "Game", "Game &speed (100% is normal)", PORT_MENU_CHOICE, k_pct_labels, k_pct_words, PCTS, PCT_NORMAL,
+     PCT_NORMAL, 0u, game_speed_offered},
     {"fast-forward", "Game", "Fast &forward speed (hold Tab or its button)", PORT_MENU_CHOICE, k_labels, k_words,
      PORT_SPEED_CHOICES, 1u, 1u, 0u, offered},
     {"fast-forward-toggle", "Game", "Fast forward: &toggle (one press on, the next off)", PORT_MENU_CHECK, NULL, NULL, 0u, 0u, 0u,
      0u, offered},
 };
-const PortOptions port_speed_options = {k_options, 2u}; /* the base's own (game_options.c lists them first) */
+const PortOptions port_speed_options = {k_options, 3u}; /* the base's own (game_options.c lists them first) */
 static int g_ix_choice = -1, g_ix_toggle = -1, g_was_toggle, g_allowed;
 static volatile LONG g_key, g_pad, g_latched, g_gen;
 static u32 g_test_from, g_test_n;
@@ -47,6 +66,10 @@ static int g_on;
 static u32 g_on_vb;
 static u64 g_on_us;
 static const char *g_why = "";
+static int g_ix_pct = -1, g_refused, g_paced; /* refused: port_speed_allow(0); paced: the console's waits follow Game speed */
+static u32 g_custom;                          /* --game-speed's percent when it is no preset's, until the menu picks one */
+static unsigned g_custom_picks;
+static volatile LONG g_pct_shown = 100;
 
 static unsigned choice(void)
 {
@@ -76,8 +99,49 @@ int port_speed_option(const char *arg, const char *value)
     return 0;
 }
 
+static int pct_ix(void)
+{
+    if (g_ix_pct < 0) g_ix_pct = port_option_find("game-speed");
+    return g_ix_pct;
+}
+
+/* --game-speed VALUE (game_options.c; the settings' game-speed= too): a preset's index; else -1, a percent no preset has
+ * kept until the menu picks one, or a bad value logged and the speed left as it was. */
+int port_game_speed_arg(const char *value)
+{
+    char *end;
+    unsigned long n = strtoul(value, &end, 10);
+    if (end != value && *end == '%') end++;
+    if (end == value || *end || n < 1u || n > 400u) {
+        port_log("speed: --game-speed %s: not a whole percent from 1 to 400, left as it was\n", value);
+        return -1;
+    }
+    g_custom = 0;
+    for (unsigned i = 0; i < PCTS; i++)
+        if (k_pcts[i] == n) return (int)i;
+    g_custom = (u32)n, g_custom_picks = port_option_picks(pct_ix());
+    return -1;
+}
+
+static u32 chosen(void)
+{
+    int c = port_option_at(pct_ix());
+    if (g_custom && port_option_picks(pct_ix()) == g_custom_picks) return g_custom;
+    return c >= 0 && c < (int)PCTS ? k_pcts[c] : 100u;
+}
+static int speed_live(void) { return !g_refused && !host_fixed_clock() && !session_replaying() && !input_scripted(); }
+static int game_speed_offered(void) { return g_paced && speed_live(); }
+static u32 shown_pct(void) { return speed_live() ? chosen() : 100u; }
+u32 port_game_speed(void) { return g_on ? 100u : shown_pct(); }
+u32 port_game_speed_paced(void)
+{
+    g_paced = 1;
+    return port_game_speed();
+}
+
 void port_speed_allow(int on)
 {
+    g_refused = !on;
     g_allowed = on && (port_console.flags & PORT_CONSOLE_SPEED) && !host_fixed_clock() && !session_replaying();
     port_log("speed: fast forward %s (%s, Tab or %s held%s)\n", g_allowed ? "offered" : "not offered in this run",
              k_words[choice()], port_speed_button(), toggled() ? ", toggled" : "");
@@ -143,11 +207,26 @@ u32 port_speed(void)
     return on ? k_speeds[c] : 1u;
 }
 
-long port_speed_gen(void) { return g_gen; }
+long port_speed_gen(void) /* and logs a change of Game speed (the pump's thread and pace.c's) */
+{
+    u32 p = shown_pct(), was = (u32)InterlockedExchange(&g_pct_shown, (LONG)p);
+    if (p != was) {
+        port_log("speed: game speed %u%% (was %u%%)%s\n", p, was, p != 100u ? ", its sound dropped" : "");
+        game_log_line("speed: game speed %u%%", p);
+        InterlockedIncrement(&g_gen);
+    }
+    return g_gen;
+}
 
 const char *port_speed_label(void)
 {
-    if (!g_on) return "";
+    static char text[32];
+    if (!g_on) {
+        u32 p = shown_pct();
+        if (p == 100u) return "";
+        snprintf(text, sizeof text, "Game speed %u%%", p);
+        return text;
+    }
     switch (choice()) {
     case 0: return "Fast forward 2x";
     case 1: return "Fast forward 3x";
@@ -156,12 +235,23 @@ const char *port_speed_label(void)
     }
 }
 
-/* The machine's time from the real clock's: at speed 1 the real time exactly (ahead stays where it was, 0 in a run that
- * never sped up), at N the time since the last read counted N times; PORT_SPEED_FREE moves at 1x here, and its kit jumps
- * the clock to the time it would have waited for (c->ahead += the wait). */
+/* The machine's time from the real clock's: at speed 1 and Game speed 100 % the real time exactly (ahead stays where it
+ * was, 0 in a run that never changed speed), at N the time since the last read counted N times; at speed 1 and Game speed
+ * P % P hundredths of it, what is under one carried in rem, so a read at 1 % moves nothing but a hundred move one.
+ * PORT_SPEED_FREE moves at 1x here, and its kit jumps the clock to the time it would have waited for (c->ahead += the
+ * wait). Away from 100 % it never goes back: a kit's own step back of ahead (the Saturn's held loading picture, made for
+ * 1x) holds it where it was instead. At 100 % the result is the old one exactly. */
 s64 port_speed_clock(PortSpeedClock *c, s64 now, u32 speed)
 {
-    if (c->last && speed > 1u && speed != PORT_SPEED_FREE && now > c->last) c->ahead += (now - c->last) * (s64)(speed - 1u);
-    c->last = now;
-    return now + c->ahead;
+    u32 pct = speed == 1u ? port_game_speed_paced() : 100u;
+    s64 d = c->last && now > c->last ? now - c->last : 0, m;
+    if (d && speed > 1u && speed != PORT_SPEED_FREE) c->ahead += d * (s64)(speed - 1u);
+    else if (d && pct != 100u) {
+        s64 num = d * (s64)pct + c->rem;
+        c->rem = num % 100, c->ahead += num / 100 - d;
+    }
+    c->last = now, m = now + c->ahead;
+    if (pct != 100u && m < c->shown) c->ahead += c->shown - m, m = c->shown;
+    if (m > c->shown) c->shown = m;
+    return m;
 }

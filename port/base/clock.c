@@ -175,6 +175,20 @@ int host_save_read(const char *name, void *buf, u32 size)
     return got;
 }
 
+/* Creates every missing folder above PATH, from the top down (CreateDirectory makes only the last one). */
+static void make_parents(const char *path)
+{
+    char dir[MAX_PATH];
+    char *p;
+    strcpy_s(dir, sizeof dir, path);
+    for (p = dir; *p; p++) {
+        if ((*p != '\\' && *p != '/') || p == dir || p[-1] == ':') continue;
+        *p = '\0';
+        port_create_directory(dir, NULL);
+        *p = '\\';
+    }
+}
+
 /* Written to NAME.new, then moved over NAME, so a crash mid-write leaves the old file whole. */
 int host_save_write(const char *name, const void *buf, u32 size)
 {
@@ -183,7 +197,7 @@ int host_save_write(const char *name, const void *buf, u32 size)
     DWORD put = 0;
     int ok;
     if (!save_path(name, path, sizeof path)) return -1;
-    port_create_directory(g_save_dir, NULL);
+    make_parents(path);
     sprintf_s(tmp, sizeof tmp, "%s.new", path);
     f = port_create_file(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f == INVALID_HANDLE_VALUE) return 0;

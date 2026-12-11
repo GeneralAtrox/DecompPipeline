@@ -17,11 +17,14 @@ usage: python tools/data_funcs.py --project DIR [--ghidra-project DIR] [--no-ghi
            Then, servers stopped: `decomp.py --project DIR catalog`, tools/assign_systems.py, and prepare the new
            functions.
   --auto   the boot stage's automatic part (tools/AutoOnboard/onboard_dc_entry.auto_entries): the addresses held in
-           data tables of functions (tables()) and the ones a boot run called with no host function (--called, from
+           data tables of functions (tables(), less those that do not decode as a subroutine: core/ptr_tables.is_code),
+           in tables of code pointers whose targets decode as subroutines (core/ptr_tables.scan) and the ones a boot run called with no host function (--called, from
            port.log), less those MEMO (JSON) has checked before, go to TcEntryCheck; each "valid" or "code" one is
            added as --add does; so is a called address inside a body (a run jumped into it: SHC's block move enters its
            unrolled copy through a jump table, Dynamite Cop 8c0ad6de), with the table's other targets in that body
-           (core/data_funcs.table_siblings). Literal-pool candidates stay the coordinator's (too many are data). MEMO keeps every
+           (core/data_funcs.table_siblings). Of the literal-pool candidates only those that start exactly where a body ends
+           (a callback thunk right after the function before it, Dynamite Cop's title 8c055322: loaded and stored by
+           8c05538c, called once Start is pressed) go too; the rest stay the coordinator's (too many are data). MEMO keeps every
            verdict, so a later boot checks only new addresses; nothing new and nothing added but missing from the
            catalog runs no Ghidra.
 """
@@ -97,8 +100,18 @@ def auto(paths, ghidra, cfg, memo, called, gp):
     funcs = {int(f["addr"], 16) for f in paths.read_json(paths.CATALOG)["functions"]}
     rows = data_funcs.bodies(paths.FUNCTION_BODIES)
     pools = mid_entries.pool_words(mid_entries.listings_of(paths.PACKETS))
+    from core import ptr_tables
+    img = cfg["binary_path"].read_bytes()
+    body = ptr_tables.Bodies.read(paths.FUNCTION_BODIES)
+    code_end = int(str(cfg.get("game_end") or f"{lo + len(img):x}"), 16)
     why = {x: "table " + ",".join(at for _, at in u[:2]) for x, u in
-           data_funcs.tables(cfg["binary_path"].read_bytes(), lo, rows, funcs, pools).items() if int(x, 16) not in funcs}
+           data_funcs.tables(img, lo, rows, funcs, pools).items()
+           if int(x, 16) not in funcs and ptr_tables.is_code(img, lo, int(x, 16), funcs, body)}  # strings and models: no
+    why.update({f"{t:08x}": "pointer table " + ",".join(f"{at:08x}" for at in ats[:2]) for t, ats in
+                ptr_tables.scan(img, lo, code_end, funcs, body).items() if f"{t:08x}" not in why})
+    ends = {hi for _, hi in rows}  # a routine held only in a literal pool that starts where a body ends: a callback
+    why.update({x: "pool, at a body's end" for x in data_funcs.candidates(paths.PACKETS, lo, lo + len(img), rows, funcs)
+                if int(x, 16) in ends and x not in why})  # stored or passed, called later (Dynamite Cop 8c055322)
     why.update({x: "called" for x in called if int(x, 16) not in funcs})
     old = json.loads(memo.read_text(encoding="utf-8")) if memo.is_file() else {}
     seen = old.get("checked", {})
@@ -108,6 +121,10 @@ def auto(paths, ghidra, cfg, memo, called, gp):
     for x in new:
         seen[x] = [*got.get(x, ("unchecked", "")), why[x]]
     mid = [x for x in why if why[x] == "called" and seen[x][0] == "inside" and x not in old.get("added", [])]
+    # A run called it and it starts by pushing a register or PR: an entry even when Ghidra's pseudo-disassembly does not
+    # find it terminating (PenPen 8c18ec40, Sofdec's decoder, a tail jmp through a register).
+    ok += [x for x in why if why[x] == "called" and seen[x][0] == "invalid" and "prologue" in seen[x][1]
+           and x not in old.get("added", []) and x not in ok]
     if mid:  # a run jumped into a body: the entry is real; its jump table's other targets in that body come too
         sib = data_funcs.table_siblings(cfg["binary_path"].read_bytes(), rows, mid)
         for x in sorted(sib):

@@ -39,8 +39,9 @@ def _fixups(cfg):
     over = paths.STATE / "catalog_overrides.txt"
     paths.STATE.mkdir(parents=True, exist_ok=True)
     rules = paths.PROJECT.get("catalog_overrides") or {}
-    over.write_text("".join(f"{kind} {paths.norm_addr(a)}\n" for kind, addrs in rules.items()
-                            if kind in ("data", "not_entry", "entry") for a in addrs)
+    runs = in_runs(paths.STATE)
+    over.write_text("".join(f"{'not_entry' if kind == 'entry' and runs(a) else kind} {paths.norm_addr(a)}\n"
+                            for kind, addrs in rules.items() if kind in ("data", "not_entry", "entry") for a in addrs)
                     + "".join(f"table {paths.norm_addr(t['addr'])} {int(t['count'])}\n"
                               for t in rules.get("entry_tables") or []), encoding="utf-8")
     games = ",".join(f"{lo:x}-{hi:x}" for lo, hi in paths.game_ranges(paths.config()))
@@ -56,7 +57,7 @@ def _fixups(cfg):
              ("log", st / "jumpin_functions.tsv", "TcJumpIn.java", [str(st / "jumpin_functions.tsv"), games, str(over)]),
              ("log", st / "pruned_functions.tsv", "TcPrune.java", ["fix", str(st / "pruned_functions.tsv")]),
              ("report", st / "switch_tables.tsv", "TcSwitch.java", ["fix", str(st / "switch_tables.tsv")]),
-             *([("report", st / "branch_sleds.tsv", "TcSled.java", [str(st / "branch_sleds.tsv")])] if entries else []),
+             *([("report", st / "branch_sleds.tsv", "TcSled.java", [str(st / "branch_sleds.tsv"), str(over)])] if entries else []),
              ("report", st / "pr_continuations.tsv", "TcCont.java", [str(st / "pr_continuations.tsv"), games])]
     check = ["-postScript", "TcBodyCheck.java", str(st / BODY_CHECK)] if entries else []
     (st / SETTLED).unlink(missing_ok=True)  # never an earlier run's verdict
@@ -66,6 +67,20 @@ def _fixups(cfg):
     listed.write_text("".join("\t".join([kind, str(out), script, *args]) + "\n" for kind, out, script, args in chain),
                       encoding="utf-8", newline="\n")
     return ["-postScript", "TcCensus.java", str(listed), str(st / SETTLED), str(ROUNDS)] + check
+
+
+def in_runs(state):
+    """A test of an address: inside a run the last census's TcSled recorded in the offset form (branch_sleds.tsv rows
+    ending in 2: a braf into a run with an entry at every 2-byte step, Dynamite Cop 8c0aef20). An "entry" override
+    there is the old translation's mistake (it called into the run, and the boot made the address an entry: 8c0aef2c),
+    so it is passed on as "not_entry" and the run joins its function's body."""
+    f = state / "branch_sleds.tsv"
+    runs = []
+    for ln in f.read_text(encoding="utf-8").splitlines() if f.is_file() else ():
+        p = ln.split("\t")
+        if len(p) >= 6 and p[5] == "2":
+            runs.append((int(p[2], 16), int(p[2], 16) + 2 * int(p[3]) + 2))
+    return lambda a: any(lo <= int(str(a), 16) < hi for lo, hi in runs)
 
 
 def fixups(cfg):

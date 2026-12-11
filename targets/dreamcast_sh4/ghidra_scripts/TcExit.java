@@ -58,6 +58,7 @@ public class TcExit {
         for (int i = 0; i < 7; i++) res.gi[i] = o.reg(emu, "r" + (8 + i));
         for (int i = 0; i < 4; i++) res.ro[i] = o.reg(emu, "r" + (4 + i));  // TcOut
         res.ro[4] = o.reg(emu, "T");  // TcTflag
+        for (int i = 0; i < 3; i++) res.ro[5 + i] = o.reg(emu, "r" + (1 + i));  // TcOut (r1..r3)
         for (int i = 0; i < 16; i++) res.fq[i] = (int) o.reg(emu, "fr" + i);
         res.mode = o.modeWord(emu);
         if (o.sr != null) res.imask = TcSr.exitMask(emu);  // SR.IMASK, compared (TcSr)

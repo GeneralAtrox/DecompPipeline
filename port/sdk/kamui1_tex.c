@@ -7,8 +7,9 @@
  * kmLoadTexture copies the data as stored (the game converts or twiddles it), where Kamui puts it: a 16-bit twiddled
  * mip chain 4 bytes in, a small VQ texture's short codebook at the start and its index bytes 2 KB in.
  *
- * Needs from the game's headers: KMSURFACEDESC (read through kamui1.h's K1Surface) and the function names below as
- * the game's registry has them. */
+ * Needs from the game's headers: none.
+ * Needs game.json: kamui1.
+ * Needs kit modules: kamui1_scene. */
 #include "game.h"
 #include "platform.h"
 #include "port.h"

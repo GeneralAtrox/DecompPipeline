@@ -33,6 +33,7 @@ TOOL = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(TOOL), str(TOOL / "tests")]
 
 from test_fmac import vcvars  # noqa: E402
+from test_gc_exit_hw import BLR, translate  # noqa: E402
 from test_tail import CP, jdk  # noqa: E402
 
 GC = TOOL / "targets" / "gamecube_ppc"
@@ -259,9 +260,8 @@ class Wiring(unittest.TestCase):
             self.assertIn('"' + name + '"', other, name)
         self.assertIn("long ea = ms.getValue(op.getInput(1)) & 0xffffffe0L;", other)  # the 32-byte block
         self.assertIn("ms.setChunk(new byte[32], ram, ea, 32);", other)
-        self.assertIn("ps_rsqrte", (GC / "translator" / "ppctranslate" / "translate.py").read_text(encoding="utf-8"))
-        self.assertIn('Call("ppc_frsqrte", [b], "f64")', (GC / "translator" / "ppctranslate" / "translate.py")
-                      .read_text(encoding="utf-8"))
+        for word in (0xFC201034, 0x10201034):  # frsqrte f1,f2; ps_rsqrte f1,f2
+            self.assertIn("ppc_frsqrte(arg_f2)", translate([word, BLR]))
         self.assertIn('"ppc_fres", "ppc_frsqrte"', (GC / "rtx.py").read_text(encoding="utf-8"))
         self.assertIn("TcEstimate.java", (GC / "target.json").read_text(encoding="utf-8"))
 

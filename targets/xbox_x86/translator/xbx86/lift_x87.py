@@ -27,7 +27,11 @@ def lift(ins):
         return SIMPLE[mn], NONE
     if mn in CONST:
         return "xb_fldc(c, %du);" % CONST[mn], NONE
+    if mn == "ftrans":
+        return "xb_ftrans(c, 0x%xu);" % ops[0], NONE
     o = ops[0]
+    if mn in ("fnsave", "frstor"):
+        return "xb_%s(c, %s, %du);" % (mn, ea(o), o[5]), NONE
     if mn == "fld":
         if o[0] == "st":
             return "xb_fldst(c, %du);" % o[1], NONE

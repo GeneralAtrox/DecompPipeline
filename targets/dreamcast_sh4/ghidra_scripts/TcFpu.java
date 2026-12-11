@@ -301,9 +301,10 @@ public class TcFpu {
                 if (mine != got) set(emu, r, mine);
             }
         }
-        for (String r : dst) {
+        for (String r : dst) {  // results only: loads and moves (not in st.ops) keep their raw bits
             long b = bits(emu, r);
             if (denormal(r, b)) set(emu, r, signOf(r, b));
+            else if (TcRound.isNaN(r, b)) set(emu, r, wide(r) ? 0x7ff8000000000000L : 0x7fc00000L); // xemu, f_bits
         }
         for (Map.Entry<String, Long> e : st.ftrc.entrySet()) set(emu, "FPUL", ftrc(e.getKey(), e.getValue()));
         return null;

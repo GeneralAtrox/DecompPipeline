@@ -8,6 +8,8 @@ laptop as before (gm_srvjob.after_run reads the file).
 
 Small results = what tools/batch_summary.py and GAPS.md read: .work/onboard/*.json, GAPS.md, decomp/project.json, decomp/state/*.json
 and *.tsv, decomp/harness/*/meta.json and the repair pack (.work/repair-pack, tools/repair_pack.py, at most 20 MB); any one file over CAP_MB is left out and named.
+The latest FAIL rows also get fail-repair-packs.zip with complete harnesses, including oracle vectors, up to 20 MiB of inputs.
+Its manifest accounts for each FAIL, including those with missing inputs or beyond the cap.
 
 usage: py -3.12 onboard_s3results.py --project DIR --dest s3://BUCKET/results/BATCH/GAME [--region R] [--tests] -- <press argv...>
 Exit code: the press's own. The upload never changes it.
@@ -21,21 +23,25 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[:2]]
 from onboard_space import RESULT_MAX, RESULT_PARTS, _result, _result_dir  # noqa: E402,F401 - the results-only bring's own set
+from repair_pack import MB, rows  # noqa: E402
 
 CAP_MB = 256
+FAIL_PACK_CAP = 20 * MB
+ORACLE_FILES = {"meta.json", "vectors.txt", "expected.txt"}
 NOWIN = 0x08000000 if os.name == "nt" else 0
 PATTERNS = (".work/onboard/*.json", "GAPS.md", "decomp/project.json", "decomp/state/*.json", "decomp/state/*.tsv", "decomp/harness/*/meta.json", ".work/repair-pack/**/*",
             "decomp-*/project.json", "decomp-*/state/*.json", "decomp-*/state/*.tsv", "decomp-*/harness/*/meta.json")
 
 
 def aws_exe():
-    pf = os.environ.get("ProgramFiles", "C:\\Program Files")
+    pf = os.environ.get("ProgramFiles") or os.path.join(os.environ.get("SystemDrive", "C:") + os.sep, "Program Files")
     extra = [os.path.join(pf, "Amazon", "AWSCLIV2", "aws.exe")] if os.name == "nt" else ["/snap/bin/aws", "/usr/local/bin/aws"]
     return shutil.which("aws") or next((p for p in extra if os.path.isfile(p)), None)
 
@@ -88,6 +94,36 @@ def pack_set(project, out, rels):
     return n, size
 
 
+def pack_fail_harnesses(project, out, cap=FAIL_PACK_CAP):
+    """Pack complete harnesses for current FAIL rows, under a shared raw-byte cap."""
+    workspaces = sorted(ws for ws in project.glob("decomp*") if ws.name == "decomp" or ws.name.startswith("decomp-"))
+    workspaces = [ws for ws in workspaces if (ws / "state" / "wave_game_translate.tsv").is_file()]
+    if not workspaces:
+        return None
+    manifest = {"cap_bytes": cap, "bytes": 0, "packed": [], "omitted": {}}
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for ws in workspaces:
+            for addr, row in sorted(rows(ws).items()):
+                if row[0] != "FAIL" or len(addr) != 8 or any(c not in "0123456789abcdefABCDEF" for c in addr):
+                    continue
+                folder = ws / "harness" / addr
+                rel = folder.relative_to(project).as_posix()
+                files = sorted(f for f in folder.rglob("*") if f.is_file() and not f.is_symlink())
+                if not ORACLE_FILES <= {f.name for f in files if f.parent == folder}:
+                    manifest["omitted"][rel] = "missing harness or oracle inputs"
+                    continue
+                size = sum(f.stat().st_size for f in files)
+                if manifest["bytes"] + size > cap:
+                    manifest["omitted"][rel] = "size cap"
+                    continue
+                for f in files:
+                    z.write(f, f.relative_to(project).as_posix())
+                manifest["bytes"] += size
+                manifest["packed"].append(rel)
+        z.writestr("manifest.json", json.dumps(manifest, indent=1))
+    return manifest
+
+
 def upload(exe, src, url, region):
     r = subprocess.run([exe, "s3", "cp", str(src), url, "--only-show-errors"] + (["--region", region] if region else []),
                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3000, creationflags=NOWIN)
@@ -119,6 +155,18 @@ def send(project, dest, region, tests):
         return {"status": st, "say": say, "error": err[-400:]}
     rec = {"status": "ok", "files": n, "bytes": size, "left_out": skipped[:20],
            "say": "The results (%d files, %.1f MB) are in the bucket at %s/results.zip." % (n, size / 2**20, dest.rstrip("/"))}
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        fp = Path(tmp) / "fail-repair-packs.zip"
+        fails = pack_fail_harnesses(project, fp)
+        if fails is not None:
+            rc, err = upload(exe, fp, dest.rstrip("/") + "/" + fp.name, region)
+            packed, omitted = len(fails["packed"]), len(fails["omitted"])
+            rec["fail_packs"] = {"status": plain(err)[0] if rc else "ok", "packed": packed, "omitted": omitted}
+            if rc:
+                rec["fail_packs"]["error"] = err[-400:]
+                rec["say"] += " The FAIL repair pack upload failed."
+            else:
+                rec["say"] += " FAIL repair packs: %d uploaded, %d omitted (see manifest)." % (packed, omitted)
     if tests:
         tp = work / "tests.zip"
         tn, tsize, _ = pack(project, tp, ("decomp/harness/**/*",), cap=1 << 40)

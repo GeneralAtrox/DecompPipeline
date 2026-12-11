@@ -310,11 +310,10 @@ class Census(S.Built):
         # A Ghidra setup cut off part way (a Spot take-back, 2026-12-04) is rebuilt from the start: Ghidra's analysis keeps no
         # checkpoint, so the census time is redone (about 8 minutes on a small game); the extract and the disc are kept.
         cut = gpr.exists() and not cat_f.exists()
-        # the other programs first: a symbol set matching the boot file seeds its catalog before its first Ghidra run
-        P.ensure_survey(ctx)  # a project whose disc stage ran before the survey existed gets it here
-        plist, sym = P.census_all(ctx, ctx.verdicts["disc"]["paths"]["image"], ws, cfg, self.t0,
-                                  max(600, (getattr(ctx, "seconds", None) or 2900) - 300))
-        P.save(ctx, {"programs": plist, "symbols": sym})
+        # Run main_ws census FIRST so Dreamcast overlays can clone its analyzed Ghidra project (fast overlay census).
+        if ctx.console == "dreamcast":
+            P.ensure_survey(ctx)  # a project whose disc stage ran before the survey existed gets it here
+            P.apply_boot_symbols(ctx, ctx.verdicts["disc"]["paths"]["image"], ws, cfg)
         if not (cat_f.exists() and timing.get("decode_check", {}).get("passes")):
             # A project whose decode check failed is rebuilt (the scripts that made it may have been fixed since): a
             # check alone reads the same listing and fails the same way. Only before any Raw C work exists.
@@ -328,7 +327,13 @@ class Census(S.Built):
                 raise S.StageError(f"game_setup.py exited {rc}: {' | '.join(tail[-3:])}",
                                  ["a Ghidra catalog with a passing decode check"],
                                  f"read {S.log_path(ctx, 'census')} and {ws / 'state'}")
-        progs, warn, pn = P.summary(plist)
+        if ctx.console == "dreamcast":
+            plist, sym = P.census_all(ctx, ctx.verdicts["disc"]["paths"]["image"], ws, cfg, self.t0,
+                                      max(600, (getattr(ctx, "seconds", None) or 2900) - 300))
+            P.save(ctx, {"programs": plist, "symbols": sym})
+        else:
+            plist, sym = [], []
+        progs, warn, pn = P.summary(plist) if plist else ("", [], {})
         sys.path.insert(0, str(ctx.tool))
         from core import catalog_fixups, scope
         funcs = json.loads(cat_f.read_text(encoding="utf-8"))["functions"]

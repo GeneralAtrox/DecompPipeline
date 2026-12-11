@@ -92,7 +92,7 @@ print("GM-REMOTE " + json.dumps({"st": st, "alive": alive, "now": time.time()}))
 LIST = r'''
 import json, os, shutil, subprocess
 P = json.loads(PARAMS)
-PF = os.environ.get("ProgramFiles", "C:\\Program Files")
+PF = os.environ.get("ProgramFiles") or os.path.join(os.environ.get("SystemDrive", "C:") + os.sep, "Program Files")
 AWSX = [os.path.join(PF, "Amazon", "AWSCLIV2", "aws.exe")] if os.name == "nt" else ["/snap/bin/aws", "/usr/local/bin/aws"]
 exe = shutil.which("aws") or next((p for p in AWSX if os.path.isfile(p)), None)
 if not exe:
@@ -145,7 +145,7 @@ def tool(name, extra):
     return shutil.which(name) or next((p for p in extra if os.path.isfile(p)), None)
 
 
-PF = os.environ.get("ProgramFiles", "C:\\Program Files")
+PF = os.environ.get("ProgramFiles") or os.path.join(os.environ.get("SystemDrive", "C:") + os.sep, "Program Files")
 AWS = lambda: tool("aws", [os.path.join(PF, "Amazon", "AWSCLIV2", "aws.exe")] if os.name == "nt" else ["/snap/bin/aws", "/usr/local/bin/aws"])
 exe = AWS()
 if not exe and os.name != "nt":  # no PowerShell install here: the server's set-up (machine_setup.sh) puts aws there

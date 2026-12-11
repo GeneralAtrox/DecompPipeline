@@ -55,7 +55,7 @@ def command(game, machine, remote_project=None, disc=None):
 
 
 def picks(game, disc=None):
-    return gm_jobs.picks(game, 2, gm_onboard.picks(game, None, command) if not gm_jobs.machines(game, 2) else [])
+    return gm_jobs.picks(game, 2, gm_onboard.picks(game, None, command, step=2) if not gm_jobs.machines(game, 2) else [])
 
 
 def verdicts(game, since=0):
@@ -66,6 +66,19 @@ def state_from(stages):
     """failed when the headless boot failed; part when it booted (the main menu is his to confirm); None when it did not run."""
     s = stages[0]["status"] if stages else "none"
     return "failed" if s == "error" else "part" if s in ("ok", "partial") else None
+
+
+def ingame(game):
+    """The Xbox 360 replay gate proves a route past the main menu."""
+    if game.get("console") != "Xbox 360" or not game.get("dir"):
+        return None
+    try:
+        v = json.loads((Path(game["dir"]) / ".work" / "onboard" / "boot.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(v, dict) and v.get("gate") == "full_auto_gauntlet" and v.get("status") in ("ok", "error"):
+        return v
+    return None
 
 
 def edge(game):
@@ -88,6 +101,8 @@ def plain_fail(game):
     v = gm_onboard.read_stages(game, ["boot"], SAYS, 0)[0]
     if v["status"] != "error":
         return None
+    if gate := ingame(game):
+        return "The headless Gauntlet check failed. " + gate["message"], gate["message"], False
     ed = edge(game)
     if ed:
         return ed[0], v["message"], True
@@ -111,6 +126,8 @@ def facts(game):
     if n:
         out += [("Built", "yes" if n.get("built") else "no"), ("Screens drawn (vertical blanks)", n.get("vertical blanks", "not recorded yet")),
                 ("Ended by", n.get("ended by", "not recorded yet"))]
+    if gate := ingame(game):
+        out.append(("Gauntlet race", gate["message"]))
     try:
         d = json.loads((Path(game["dir"]) / ".work" / "onboard" / "prove.json").read_text(encoding="utf-8"))
         out.append(("Proof checks", ", ".join("%s: %s" % (k, "ok" if v.get("ok") else "not ok") for k, v in (d.get("checks") or {}).items()) or "none recorded"))

@@ -98,6 +98,8 @@ static int sat_state_save(SaveStateOut *o)
     if (!save_state_end(o)) return 0;
     if (!save_state_begin(o, "DEV", 1)) return 0;
     dev_visit(&io);
+    if (!save_state_end(o) || !save_state_begin(o, "TIMER0", 1)) return 0;
+    sat_scu_timer0_state(&io);
     return save_state_end(o) && save_state_block(o, "WRAMH", 1, sat_ram_h(), SAT_WRAM_SIZE) &&
            save_state_block(o, "WRAML", 1, sat_ram_l(), SAT_WRAM_SIZE) && save_state_begin(o, "VDP1", 1) &&
            save_state_put(o, sat_v1_vram, sizeof sat_v1_vram) && save_state_put(o, sat_v1_fb, sizeof sat_v1_fb) &&
@@ -117,13 +119,16 @@ static int sat_state_load(const SaveStateIn *in)
         {"VDP2", sizeof sat_v2_vram + sizeof sat_v2_cram + sizeof sat_v2_reg},
         {"SCSP", sizeof sat_sound_ram_bytes + sizeof sat_scsp_regs},
     };
-    const u8 *b[5], *sh2, *dev;
-    u32 len, sh2_len, dev_len, d, pend = measure(pend_visit);
+    const u32 timer0_initial = 0;
+    const u8 *b[5], *sh2, *dev, *timer0;
+    u32 len, sh2_len, dev_len, timer0_len, d, pend = measure(pend_visit);
     u32 fixed = measure(sat_call_state) - ((u32)g_cpu[MASTER].depth + 1u) * SAT_ST_FRAME;
     if (!g_at_point) return 0;
     for (unsigned i = 0; i < 5; i++)
         if (!(b[i] = save_state_find(in, need[i].tag, 1, &len)) || len != need[i].len) return 0;
     if (!(dev = save_state_find(in, "DEV", 1, &dev_len)) || dev_len != measure(dev_visit)) return 0;
+    timer0 = save_state_find(in, "TIMER0", 1, &timer0_len);
+    if (timer0 && timer0_len != sizeof timer0_initial) return 0;
     if (!(sh2 = save_state_find(in, "SH2", 2, &sh2_len)) || sh2_len < pend + 4u) return 0;
     memcpy(&d, sh2 + pend, 4);
     if (d < 1u || d > MAXDEPTH || sh2_len != pend + fixed + (d + 1u) * SAT_ST_FRAME) return 0;
@@ -139,6 +144,10 @@ static int sat_state_load(const SaveStateIn *in)
     {
         SatSt io = {ST_LOAD, NULL, dev, 0, dev_len};
         dev_visit(&io);
+    }
+    {
+        SatSt io = {ST_LOAD, NULL, timer0 ? timer0 : (const u8 *)&timer0_initial, 0, sizeof timer0_initial};
+        sat_scu_timer0_state(&io);
     }
     {
         SatSt io = {ST_LOAD, NULL, sh2, 0, sh2_len};

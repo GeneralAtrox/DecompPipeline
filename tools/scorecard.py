@@ -21,6 +21,7 @@ import scorecard_data as sd  # noqa: E402
 import scorecard_runtime as sr  # noqa: E402
 from scorecard_scale import add, gate_scale  # noqa: E402  (gate 5)
 from scorecard_data import at_least, at_most, check, unmeasured  # noqa: E402,F401  (the checks every gate builds)
+from scorecard_records import gpu_evidence, render_jobs  # noqa: E402
 
 TOOL = sd.TOOL
 SPEC = TOOL / "tools" / "scorecard" / "spec.json"
@@ -33,9 +34,15 @@ def gate_status(checks):
 
 
 def probe(src, item, fmt):
-    """("pass"|"partial"|"fail", where or what is missing) for a spec probe ("all"/"any" globs, "json_key")."""
+    """("pass"|"partial"|"fail", where or what is missing) for a spec probe."""
+    paths = item.get("all") or item.get("any") or []
+    if "console_files" in item:
+        files = item["console_files"].get(fmt["target"])
+        if not files:
+            return "fail", f"no GPU oracle adapter and replay declared for {fmt['target']}"
+        paths = paths + files
     # a "{kit}" pattern is the console's own port kit folder (spec "kit"); a console with none has no such pattern
-    pats = [p.format(**fmt) for p in item.get("all") or item.get("any") or [] if "{kit}" not in p or fmt.get("kit")]
+    pats = [p.format(**fmt) for p in paths if "{kit}" not in p or fmt.get("kit")]
     wheres = [src.where(p) for p in pats]
     if item.get("json_key"):
         rel, key = item["json_key"][0].format(**fmt), item["json_key"][1]
@@ -125,8 +132,9 @@ def div_check(name, divs, scenarios):
 
 
 def gate_handsoff(games, th):
+    gpu = check("gpu_verified", target="PASS", **gpu_evidence(games[0] if games else None))
     if not games:
-        return [check("reference game", "fail", missing="no DP workspace for this console")]
+        return [check("reference game", "fail", missing="no DP workspace for this console"), gpu]
     g = games[0]
     raw = at_least("raw verified (matched / functions in scope)", g["pct"], th["verified_pct"],
                    f"state/ledger.json: {g['matched']}/{g['scope']}"
@@ -152,6 +160,7 @@ def gate_handsoff(games, th):
     out.append(unmeasured("port builds", "port/game.json exists, but no build result is recorded", "builds")
                if g["port"] else check("port builds", "fail", missing="no port/game.json for the game"))
     out.append(div_check("zero divergence", g["divergence"], g["scenarios"]))
+    out.append(gpu)
     n = sd.operator_steps(g["oplogs"]) if g["oplogs"] else None
     whole = n is not None and sd.whole_run(g["oplog_whole"])
     if n is None:
@@ -352,21 +361,6 @@ def render(card):
                 if c["missing"]:
                     lines.append(f"                    {'missing source' if c['status'] == 'unmeasured' else 'open'}: "
                                  f"{c['missing']}")
-    return "\n".join(lines)
-
-
-def render_jobs(days, folder):
-    """The job registry's per-day waste (tools/jobreg.py; CLAUDE.md "No redundant work")."""
-    lines = ["", f"== Job registry {folder}: heavy jobs per day (CLAUDE.md 'No redundant work')"]
-    if not days:
-        return "\n".join(lines + ["   no records (no heavy job has gone through tools/jobreg.py or its hook yet)"])
-    lines.append("   day          run  hours  reused  saved h  refused  saved h  cross-checks  outside  duplicates")
-    for day, d in days.items():
-        lines.append(f"   {day:10} {d['run']:5} {d['run_h']:6.2f} {d['reused']:7} {d['saved_h']:8.2f} "
-                     f"{d['refused']:8} {d['refused_h']:8.2f} {d['cross_checks']:13} {d['outside']:8} "
-                     f"{d['duplicates']:11}")
-    lines.append("   reused/refused saved h: the run time of the earlier job each pointed to; outside: heavy jobs the "
-                 "hook saw start outside the wrapper; duplicates: past the guard (a command started again)")
     return "\n".join(lines)
 
 

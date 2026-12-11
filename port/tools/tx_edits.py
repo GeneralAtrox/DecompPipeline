@@ -39,8 +39,9 @@ def native_config(raw, err):
     """game.json native: the nativiser's transforms the build takes (port/tools/nativiser.py), [] when off."""
     if raw is None:
         return []
-    if not isinstance(raw, list) or any(t not in nativiser.TRANSFORMS for t in raw) or len(set(raw)) != len(raw):
-        raise err(f"game.json native: a list of the nativiser's transforms ({', '.join(nativiser.TRANSFORMS)})")
+    known = nativiser.TRANSFORMS + ("wait_loops",)  # wait_loops: a build pass below (nativiser_wait_flow), not a judged copy
+    if not isinstance(raw, list) or any(t not in known for t in raw) or len(set(raw)) != len(raw):
+        raise err(f"game.json native: a list of the nativiser's transforms ({', '.join(known)})")
     return sorted(raw)
 
 
@@ -130,6 +131,13 @@ def passes(cfg, tx_texts, out, write_if_changed, sq_fast=False):
             print(f"{tx_sqfast.HUGE_ENV}: {tx_sqfast.HUGE_FLAG} on {', '.join(huge) or 'none'}")
     if cfg.get("tx_edits"):  # before move_tables: an edit is written with the original addresses
         print("tx_edits: %d translated functions, %d edits" % apply(tx_texts, out, write_if_changed, cfg["tx_edits"]))
+    if "wait_loops" in (cfg.get("native") or ()):  # before move_tables: a constant address is read as the game wrote it
+        import nativiser_wait_flow
+        nfn, taken, cands = nativiser_wait_flow.tx_apply(tx_texts, out, write_if_changed)
+        print(f"wait_loops: {taken} of {cands} candidate loops taken, in {nfn} translated functions (tx_wait)")
+    import tx_spin_poll  # every build: a tight wait on one RAM word waits for the vertical blank (tx_spin.c)
+    nfn, n = tx_spin_poll.apply(tx_texts, out, write_if_changed)
+    print(f"spin_poll: {n} tight waits on a RAM word, in {nfn} translated functions (tx_spin)")
     if cfg.get("move_tables"):  # after sq_fast: a wrapper may already include its rewritten copy
         n, ends = move_tables.apply(tx_texts, out, write_if_changed, cfg["move_tables"],
                                     gen_gate.keep(out, "move_tables", cfg["move_tables"]))

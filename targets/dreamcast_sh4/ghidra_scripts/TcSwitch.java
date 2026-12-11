@@ -19,7 +19,7 @@
 // "fix" makes every free case target part of the dispatching function: the target is disassembled, gets a
 // COMPUTED_JUMP reference from the dispatch, and the body is recomputed from its flow
 // (CreateFunctionCmd.fixupFunctionBody); a case already in the body only gets its missing reference. A function entry
-// stays a tail call (a callee). A case inside another function's body is not taken (bodies would overlap): it is
+// stays a tail call (a callee), unless it is one of the function's own cases the census split off (TcSwitchFn). A case inside another function's body is not taken (bodies would overlap): it is
 // reported, and the oracle's guard (TcOracle) refuses the function if a vector runs it. Repeats until stable (a case
 // may hold another switch), then analyzes the changes (call references of the new code).
 //@category DecompPipeline
@@ -298,8 +298,8 @@ public class TcSwitch extends GhidraScript {
         for (Function f : fm.getFunctions(true)) {
             if (monitor.isCancelled()) break;
             for (Instruction in : listing.getInstructions(f.getBody(), true)) {
-                FlowType ft = in.getFlowType();
-                if (!ft.isJump() || !ft.isComputed() || ft.isCall()) continue;
+                FlowType ft = in.getFlowType();  // a dispatch Ghidra overrode as a call-return is one too (TcSwitchFn)
+                if ((!ft.isJump() || !ft.isComputed() || ft.isCall()) && in.getFlowOverride() != FlowOverride.CALL_RETURN) continue;
                 Table t = table(f, in);
                 if (t != null) out.add(t);
             }
@@ -309,6 +309,8 @@ public class TcSwitch extends GhidraScript {
 
     /** Takes the free cases of t into its function. Returns the number of targets taken. */
     int absorb(Table t) throws Exception {
+        if (fm.getFunctionAt(t.fn.getEntryPoint()) == null) return 0;  // a piece another table's join removed
+        int joined = TcSwitchFn.join(this, t);  // case functions that are this function's code (TcSwitchFn)
         ReferenceManager rm = currentProgram.getReferenceManager();
         Set<Address> have = new HashSet<>();
         for (Reference r : t.jump.getReferencesFrom()) have.add(r.getToAddress());
@@ -331,7 +333,7 @@ public class TcSwitch extends GhidraScript {
             }
             if (w.equals("free")) taken++;
         }
-        if (taken > 0 && !CreateFunctionCmd.fixupFunctionBody(currentProgram, t.fn, monitor)) {
+        if (taken + joined > 0 && !CreateFunctionCmd.fixupFunctionBody(currentProgram, t.fn, monitor)) {
             println("TcSwitch: body fixup failed for " + t.fn.getEntryPoint());
         }
         return taken;

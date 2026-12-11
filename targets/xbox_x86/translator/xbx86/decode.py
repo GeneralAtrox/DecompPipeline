@@ -144,8 +144,8 @@ def decode(buf, pos, addr):
         raise Undecodable("%08x: runs past 15 bytes or the image" % addr)
     ins.stop = (not two and op in opnames.STOPS) or (two and op == 0x0B)
     ins.rep, ins.table, ins.fx = rep, None, None
-    if lock or a16 or seg == "gs":
-        ins.why = "gs: segment override" if seg == "gs" else "lock prefix" if lock else "16-bit addressing"
+    if a16 or seg == "gs":  # lock changes nothing: guest threads are fibers switched only at kernel calls
+        ins.why = "gs: segment override" if seg == "gs" else "16-bit addressing"
         return ins
     if not rep:
         _meaning(ins, two, op, reg, rm, imm, opsize)

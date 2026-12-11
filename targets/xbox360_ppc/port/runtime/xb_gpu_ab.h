@@ -118,7 +118,7 @@ static LONG64 ab_compare(AbSlot *s, ID3D11Texture2D *a, unsigned *fx, unsigned *
 static int dump_tex(ID3D11Texture2D *tex, const char *path);
 
 /* The chosen draw, both ways (see the top). sf: draw_bind(0, ...)'s answer, the play path's states already bound */
-static void ab_issue(int sf, HostShader *vs, HostShader *ps, const XbShader *psd, ID3D11Buffer *vb, unsigned stride, unsigned prim, ID3D11Buffer *ixb, unsigned nverts)
+static void ab_issue(int sf, HostShader *vs, HostShader *ps, const XbShader *psd, GeometrySpan vb, unsigned stride, unsigned prim, GeometrySpan ib, unsigned nverts)
 {
     static unsigned said_frame = ~0u, said_bad;
     static int dumped;
@@ -140,14 +140,14 @@ static void ab_issue(int sf, HostShader *vs, HostShader *ps, const XbShader *psd
     if (ok && n) {
         for (i = 0; i < 5; i++)
             if (res[i]) ID3D11DeviceContext_CopyResource(s_ctx, (ID3D11Resource *)s_ab[i].keep, (ID3D11Resource *)res[i]);
-        draw_issue(sf, 0, ixb, nverts);   /* the play path */
+        draw_issue(sf, 0, ib, nverts);   /* the play path */
         for (i = 0; i < 5; i++)
             if (res[i]) {
                 ID3D11DeviceContext_CopyResource(s_ctx, (ID3D11Resource *)s_ab[i].made, (ID3D11Resource *)res[i]);
                 ID3D11DeviceContext_CopyResource(s_ctx, (ID3D11Resource *)res[i], (ID3D11Resource *)s_ab[i].keep);
             }
         draw_bind(1, vs, ps, psd, vb, stride, prim);   /* the old path, from the same targets */
-        draw_issue(0, 1, ixb, nverts);
+        draw_issue(0, 1, ib, nverts);
         for (i = 0; i < 5; i++) {
             LONG64 b;
             if (!res[i]) continue;
@@ -158,7 +158,7 @@ static void ab_issue(int sf, HostShader *vs, HostShader *ps, const XbShader *psd
             if (said_bad++ < 12)
                 port_log("draw ab (XB_DRAW_AB): frame %u draw %u: %s %u (%ux%u format %u) differs at %lld pixels, the first %u,%u; vs %08x ps %08x prim %u verts %u%s\n",
                          xb_frame_number(), s_draws, i < 4 ? "target" : "depth/stencil", i < 4 ? i : 0, s_ab[i].d.Width, s_ab[i].d.Height, (unsigned)s_ab[i].d.Format,
-                         b, fx, fy, s_vs_addr, s_ps_addr, prim, nverts, ixb ? " indexed" : "");
+                         b, fx, fy, s_vs_addr, s_ps_addr, prim, nverts, ib.buffer ? " indexed" : "");
             if (!dumped && i < 4 && getenv("XB_DRAW_AB_DIR")) {
                 char p[600];
                 dumped = 1;
@@ -170,7 +170,7 @@ static void ab_issue(int sf, HostShader *vs, HostShader *ps, const XbShader *psd
         s_ab_draws++, s_ab_bad += bad_draw;
     } else {
         s_ab_fail += n != 0;
-        draw_issue(sf, 0, ixb, nverts);
+        draw_issue(sf, 0, ib, nverts);
     }
     for (i = 0; i < 5; i++)
         if (res[i]) ID3D11Texture2D_Release(res[i]);

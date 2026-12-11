@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import re
 
-from .structure import GOTO, GOTO_ANY, IFGOTO, LABEL, LABEL_ANY, neg, paren, top_ops
+from .structure import GOTO, GOTO_ANY, IFGOTO, LABEL, LABEL_ANY, constant_join, neg, paren, top_ops
 
 IFOPEN = re.compile(r"^if \((.+)\) \{$")
 CASE = re.compile(r"^case (0x[0-9a-f]+u): goto (L_\w+);$")
@@ -798,7 +798,7 @@ def tidy(seq):
                 s.c, s.a, s.b = neg(s.c), s.b, []
                 seq[k + 1:k + 1] = rest
             inner = [v for v in s.a if not is_comment(v)]
-            if not s.b and len(inner) == 1 and inner[0].k == "if" and not inner[0].b:
+            if not s.b and len(inner) == 1 and inner[0].k == "if" and not inner[0].b and not constant_join(s.c, "&&", inner[0].c):
                 v = inner[0]
                 s.c = f"{paren(s.c)} && {paren(v.c)}"
                 s.a = [w for w in s.a if is_comment(w)] + v.a
@@ -944,16 +944,16 @@ def merge_conditions(nodes, succ):
                 other = succ[u][1 - side]
                 C, D = succ[v]
                 if side == 1 and C == other:
-                    c, t, f = join(c1, "||", c2), other, D
+                    (o, r), t, f = ("||", c2), other, D
                 elif side == 1 and D == other:
-                    c, t, f = join(c1, "||", neg(c2)), other, C
+                    (o, r), t, f = ("||", neg(c2)), other, C
                 elif side == 0 and D == other:
-                    c, t, f = join(c1, "&&", c2), C, other
+                    (o, r), t, f = ("&&", c2), C, other
                 elif side == 0 and C == other:
-                    c, t, f = join(c1, "&&", neg(c2)), D, other
+                    (o, r), t, f = ("&&", neg(c2)), D, other
                 else:
                     continue
-                if len(c) > MERGED_COND_MAX:
+                if len(c := join(c1, o, r)) > MERGED_COND_MAX or constant_join(c1, o, r):  # constant: kept apart
                     continue
                 nu.stmts = nu.stmts + nv.stmts
                 nu.term = ("cond", c, None, None)

@@ -33,6 +33,13 @@ def stamp_scope(cfg, addr, scope):
     return x360_scope.in_scope(cfg, addr, scope)
 
 
+def xemu_check(args):
+    """tools/xemu_check.py on this target: the Xenon xemu (x360_xemu.py, targets/xbox360_ppc/xemu), the second emulator
+    run on a function's stamped vectors, compared with expected.txt byte for byte; a function it cannot run falls back."""
+    import x360_xemu
+    return x360_xemu.main(args)
+
+
 def readable_check_raw(cfg, addr, work_file, build_dir, sets=("dev", "hidden"), harness_dir=None):
     """Raw C through the readable runtime (core/readable_check.check_raw): the Xbox 360 readable runtime's own test."""
     return x360_readable.check_raw(cfg, addr, work_file, build_dir, sets=sets, harness_dir=harness_dir)

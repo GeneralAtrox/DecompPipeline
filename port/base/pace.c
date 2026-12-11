@@ -4,11 +4,18 @@
  * Sleep(1) wakes on the system timer's tick (15.6 ms unless something raised its resolution), so a vertical blank would
  * come 0 to 16 ms late. A game that times its step from a timer then moves unevenly from tick to tick (a judder that
  * in-between frames show). A high-resolution waitable timer wakes within about half a millisecond, and the rest spins.
- * With in-between frames it naps 1 ms at most, so they are still tried through the wait. */
+ * With in-between frames it naps 1 ms at most, so they are still tried through the wait.
+ *
+ * Game speed (speed.c port_game_speed): both waits are on the game's clock, in microseconds at N % of the real one's pace
+ * (port_speed_clock keeps the remainder). At 100 %, never moved off it, that clock is host_ticks itself and a wait is the
+ * old one exactly. Away from it a wait goes in slices of SLICE_US at most, each turned into real time at the speed of the
+ * moment, with the window's events taken between them (gfx_pump_mine, at most twice a slice): at 1 % a blank lasts 1.67 s,
+ * and the window, its menu, Esc and closing must not wait for it, and a new speed (back to 100 %) applies within a slice. */
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
 #include "base.h"
+#include "host.h"
 #include "pace.h"
 #include "perf.h"
 
@@ -46,6 +53,41 @@ void pace_nap_until(u64 deadline_us, int extra)
     pace_sleep_us(until - now - SPIN_US);
 }
 
+#define SLICE_US 10000u
+static PortSpeedClock g_game;
+static u64 g_pumped;
+
+static int normal(void)
+{
+    if (port_game_speed_paced() != 100u || g_game.ahead || g_game.rem) return 0;
+    g_game.last = 0; /* a speed's count starts at its first read */
+    return 1;
+}
+static u64 game_ticks(u32 hz)
+{
+    if (normal()) return host_ticks(hz);
+    return (u64)port_speed_clock(&g_game, (s64)host_ticks(1000000u), 1u) * hz / 1000000u;
+}
+/* The real time (host_ticks at 1 MHz) to nap toward while the game's clock is short of due (microseconds): due itself at
+ * the normal speed (*sliced 0); else what is left of it at the speed now, a slice at most. */
+static u64 real_due(u64 due, int *sliced)
+{
+    u64 real, game, left;
+    u32 pct;
+    *sliced = !normal();
+    if (!*sliced) return due;
+    real = host_ticks(1000000u), game = (u64)port_speed_clock(&g_game, (s64)real, 1u), pct = port_game_speed();
+    left = game >= due ? 0u : (due - game) * 100u / (pct ? pct : 100u);
+    return real + (left < SLICE_US ? left : SLICE_US);
+}
+static void pump(int sliced)
+{
+    u64 now;
+    if (!sliced || (now = host_ticks(1000000u)) - g_pumped < SLICE_US / 2u) return;
+    g_pumped = now;
+    gfx_pump_mine();
+}
+
 /* A tick that overruns must not cost a whole slot: waiting for the boundary after "now" turned a 17 ms tick into 33 ms,
  * so the guest clock lost time for good and ran at 36-49 blanks a second in a fight whose ticks averaged under 16.7 ms
  * (and starved the audio mixed per blank). --catch-up off: the old wait, for comparison. */
@@ -79,15 +121,20 @@ void pace_next_tick(u32 hz, PaceIdle idle)
     static int drop_old = -1;   /* PACE_DROP_NOW=0: a dropped blank waits for the boundary after now, as before 2026-11-14 (pace.h) */
     u64 next, due_us, stalled_at = 0, late = 0;
     u32 ms = 0;
+    int sliced;
+    port_speed_gen(); /* logs a new Game speed in a run without a window too */
     if (drop_old < 0) { const char *e = getenv("PACE_DROP_NOW"); drop_old = e && e[0] == '0'; stall_read(); }
     if (g_stall_every && ++g_stall_ticks % g_stall_every == 0) {
         ms = g_stall_ms + (++g_stall_k * 7u) % 17u;
         pace_wait_us((u64)ms * 1000u);
-        stalled_at = host_ticks(1000000u), late = host_ticks(hz) - g_due;
+        stalled_at = host_ticks(1000000u), late = game_ticks(hz) - g_due;
     }
-    next = pace_next(&g_due, host_ticks(hz), g_catch_up && drop_old ? 2 : g_catch_up), due_us = next * 1000000u / hz;
-    while (host_ticks(hz) < next)
-        if (!idle || !idle(due_us)) pace_nap_until(due_us, idle != NULL);
+    next = pace_next(&g_due, game_ticks(hz), g_catch_up && drop_old ? 2 : g_catch_up), due_us = next * 1000000u / hz;
+    while (game_ticks(hz) < next) {
+        u64 at = real_due(due_us, &sliced);
+        if (!idle || !idle(at)) pace_nap_until(at, idle != NULL);
+        pump(sliced);
+    }
     if (stalled_at)
         port_log("pace: stall %u: %u ms, %llu blanks late, rule %s: the next tick went %.3f ms after it\n", g_stall_k, ms, late,
                  drop_old ? "old" : "now", (double)(host_ticks(1000000u) - stalled_at) / 1000.0);
@@ -96,6 +143,10 @@ void pace_next_tick(u32 hz, PaceIdle idle)
 
 void pace_wait_us(u64 us)
 {
-    u64 due = host_ticks(1000000u) + us;
-    while (host_ticks(1000000u) < due) pace_nap_until(due, 0);
+    u64 due = game_ticks(1000000u) + us;
+    int sliced;
+    while (game_ticks(1000000u) < due) {
+        pace_nap_until(real_due(due, &sliced), 0);
+        pump(sliced);
+    }
 }

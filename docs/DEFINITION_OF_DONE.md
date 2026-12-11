@@ -54,7 +54,7 @@ workspaces of one binary (same `binary_sha256`) count each function once.
 
 ## Gate 1: full toolset
 
-Every stage exists in DP and runs without a person. Number: stages present, out of 9. Source: files in the DP
+Every stage exists in DP and runs without a person. Number: stages present, out of 10. Source: files in the DP
 checkout (`targets/<target>/…`, `core/`, `port/`), probed as listed in the spec.
 
 | Stage | Present when (the contract a new stage must meet) |
@@ -68,6 +68,7 @@ checkout (`targets/<target>/…`, `core/`, `port/`), probed as listed in the spe
 | readable C (the tool, kept available for on-demand use) | `targets/<target>/runtime_rd/rd_runner.c` |
 | port build | `port/runtime/<cpu>_rt.c` or `targets/<target>/port/` |
 | lockstep divergence finder | `port/tools/lockstep.py` and the automated finder `port/tools/divergence.py`, on top of a port |
+| GPU oracle (`gpu_oracle`) | the port stage, `port/tools/gpu_oracle.py`, and the console's adapter and replay files listed in the spec |
 
 ## Gate 2: disc to working game, hands-off
 
@@ -80,6 +81,7 @@ A reference game (the console's furthest-along game) goes from disc to a running
 | final audit | PASS | the newest `state/final_audit-*.txt` (`tools/final_audit.py`) |
 | port builds | yes | the game's `port/game.json` |
 | zero divergence | 0 diverged, 0 float-close, 0 errors, at least 1 clean scenario | `state/divergence.json` |
+| GPU verified (`gpu_verified`) | PASS on all recorded reports | `state/gpu_oracle.json` in the reference game's workspaces and `port/state/gpu_oracle.json` in the game folder. Save the shared oracle's JSON output or the Saturn adapter's `oracle.json` under this name in UTF-8. A failed replay or reported error fails the check. Missing, unreadable, or incomplete evidence is unmeasured unless a report records a failure. |
 | manual operator steps | 0 | `state/operator_steps.jsonl` of the game's workspaces and of its port folder (`port/state/`), written by DP's drivers (core/oplog): every hand start after the first, every stop that waits for a person, every act of a person on a running driver (the monitor page's buttons, Ctrl+C, `wave.py stop`/`release`). Counted since the log began; to measure one end-to-end run, start it with those logs moved aside. Unmeasured while no log holds a record, and at 0 steps unless one run id has records in every workspace of the game and its port folder |
 
 ## Gate 3: no waste

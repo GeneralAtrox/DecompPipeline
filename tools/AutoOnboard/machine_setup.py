@@ -49,6 +49,7 @@ TIMES = []  # (what, seconds) of each ssh call this run: printed as one TIMING l
 # tool: (what it is, GB on disk, minutes to install): the plain-English estimate
 TOOLS = {"python": ("Python 3.12", 0.1, 2), "python-packages": ("Python packages", 0.4, 3), "git": ("Git", 0.4, 2),
          "7-zip": ("7-Zip", 0.01, 1), "jdk": ("Java 21", 0.5, 3), "ghidra": ("Ghidra", 1.5, 5), "ghidra-ppc": ("Ghidra PowerPC language (Xbox 360, GameCube)", 0, 0), "ghidra-x86": ("Ghidra x86 language (original Xbox, second key)", 0, 0), "libcrypto": ("OpenSSL libcrypto (opens Xbox 360 programs)", 0.01, 1),
+         "ghidra-gamecube": ("Ghidra GameCubeLoader (DOL loader and Gekko language)", 0.01, 1),
          "msvc": ("Visual Studio C++ build tools", 3.5, 25), "windows-sdk": ("Windows SDK", 2.0, 10),
          "vcpkg": ("vcpkg", 1.5, 10), "build-tools": ("ninja and cmake", 0.1, 2), "config": ("the kit's settings", 0, 0), "aws-cli": ("AWS command line (discs from a bucket)", 0.2, 2)}
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))  # Game Monitor runs this with -I: no script folder on the path

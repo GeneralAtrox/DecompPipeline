@@ -271,7 +271,8 @@ int pvr_tex_option(const char *arg, const char *value); /* --tex-recheck on|off 
 
 /* pvr_states.c: D3D11 state objects, created once per distinct state */
 ID3D11BlendState *pvr_blend_state(u32 list, u32 tsp);
-ID3D11DepthStencilState *pvr_depth_state(u32 list, u32 isp);
+u32 pvr_depth_mode(u32 list, u32 isp, int autosort);
+ID3D11DepthStencilState *pvr_depth_state(u32 list, u32 isp, u32 mode);
 ID3D11SamplerState *pvr_sampler_state(u32 tsp, u32 uv_out, u32 pack); /* PvrBatch.uv_out, pvr_tex_pack_mode */
 ID3D11RasterizerState *pvr_raster_state(void);
 void pvr_states_release(void);

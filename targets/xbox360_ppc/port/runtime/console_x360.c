@@ -4,11 +4,13 @@
  * Nearest existing: saturn/console_sat.c (the same interface for a console with a CPU frame; this one draws into g_gfx's frame
  * target itself). */
 #include <windows.h>
+#include <xinput.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "xb.h"
 #include "console.h"
+#include "game_log.h"
 #include "host.h"
 #include "scene_json.h"
 #include "scene_dump.h"
@@ -128,9 +130,8 @@ const PortAction *console_actions(unsigned *count)
     return k_actions;
 }
 
-static struct { HostPad pad; u32 held; } s_pads[HOST_PADS];
+static struct { HostPad pad; u32 held; s8 rx, ry; } s_pads[HOST_PADS];   /* rx, ry: the analog right stick (host_pad_right_stick) */
 static u32 s_pads_there = 1u;
-int xb_padlog_on(void);   /* xb_call.c */
 
 void xb_pads_poll(void)
 {
@@ -160,37 +161,101 @@ void xb_pads_poll(void)
          * and ly (401) and as left-stick keys (408) */
         HostPad b = pad[p];
         s_pads[p].pad = pad[p];
+        host_pad_right_stick(p, &s_pads[p].rx, &s_pads[p].ry);   /* taken here, with the pad: the game's threads read the sample */
         b.x = b.y = 0;
         s_pads[p].held = host_actions(&b);
     }
     s_pads_there = there;
 }
 
-static s16 stick_of(s8 v) { return (s16)(v < 0 ? v * 256 : v * 258 - (v == 127)); }
+/* A host stick axis (-128..127, as HostPad) as XInput's (-32768..32767): -128 is -32768 and 127 is 32767, as a pad's full throw reads. up turns
+ * the base's y (negative up) into XInput's (positive up): the negation is clamped, since -(-32768) does not fit an s16 and wrapped back to
+ * -32768, so full up reached the game as full down (the left stick's down key, 5821, while up was held: the player ran the wrong way) */
+static s16 stick_of(int v, int up)
+{
+    int s = v < 0 ? v * 256 : (v * 32767 + 63) / 127;
+    if (up) s = -s;
+    return (s16)(s > 32767 ? 32767 : s < -32768 ? -32768 : s);
+}
+
+/* One right-stick axis: the analog stick, or at rest the digital RS actions (a key or button the player assigned them to) all the way */
+static s16 rstick_of(int analog, int up, u32 held, unsigned neg, unsigned pos)
+{
+    if (analog) return stick_of(analog, up);
+    return (s16)((held >> pos & 1u ? 32767 : 0) - (held >> neg & 1u ? 32767 : 0));
+}
 
 int xb_pad_state(u32 user, XbPadState *out)
 {
     u32 held;
     const HostPad *pad;
-    if (user == 0 && xb_flow_auto_set() && !(s_pads_there & 1u)) {   /* XB_AUTO_A (the front-end check): a pad that only presses A */
+    if (user == 0 && xb_flow_auto_set() && !(s_pads_there & 1u)) {   /* XB_AUTO_A (the front-end check): a pad that only presses A (or XB_AUTO_BUTTONS) */
         memset(out, 0, sizeof *out);
-        out->buttons = xb_flow_auto_a() ? 0x1000u : 0u;
+        out->buttons = (u16)xb_flow_auto_a();
         return 1;
     }
     if (user >= HOST_PADS || !(s_pads_there >> user & 1u)) return 0;
     pad = &s_pads[user].pad;
     held = s_pads[user].held;
+    out->host_x = pad->x;
+    out->host_y = pad->y;
+    out->host_rx = s_pads[user].rx;
+    out->host_ry = s_pads[user].ry;
+    out->host_lt = pad->l;
+    out->host_rt = pad->r;
     out->buttons = 0;
     for (unsigned i = 0; i < ACT_BUTTONS; i++)
         if (held >> i & 1u) out->buttons |= k_xinput[i];
-    out->lt = held >> ACT_LT & 1u ? (pad->l ? pad->l : 255u) : 0u; /* the analog value when the host trigger is what is held */
-    out->rt = held >> ACT_RT & 1u ? (pad->r ? pad->r : 255u) : 0u;
-    out->lx = stick_of(pad->x);
-    out->ly = (s16)-stick_of(pad->y); /* HostPad: negative is up; XInput: positive is up */
-    out->rx = (s16)((held >> ACT_RSRIGHT & 1u ? 32767 : 0) - (held >> ACT_RSLEFT & 1u ? 32767 : 0));
-    out->ry = (s16)((held >> ACT_RSUP & 1u ? 32767 : 0) - (held >> ACT_RSDOWN & 1u ? 32767 : 0));
-    if (user == 0 && xb_flow_auto_a()) out->buttons |= 0x1000u;
+    out->lt = held >> ACT_LT & 1u ? (out->host_lt ? out->host_lt : 255u) : 0u; /* analog when the host trigger is held */
+    out->rt = held >> ACT_RT & 1u ? (out->host_rt ? out->host_rt : 255u) : 0u;
+    out->lx = stick_of(out->host_x, 0);
+    out->ly = stick_of(out->host_y, 1); /* HostPad: negative is up; XInput: positive is up */
+    out->rx = rstick_of(out->host_rx, 0, held, ACT_RSLEFT, ACT_RSRIGHT);
+    out->ry = rstick_of(out->host_ry, 1, held, ACT_RSDOWN, ACT_RSUP);
+    if (user == 0) out->buttons |= (u16)xb_flow_auto_a();
     return 1;
+}
+
+static int trigger_change(u8 *last, u8 value)
+{
+    int before = *last;
+    if (value == before) return 0;
+    if ((value > XINPUT_GAMEPAD_TRIGGER_THRESHOLD) == (before > XINPUT_GAMEPAD_TRIGGER_THRESHOLD) &&
+        value != 0 && value != 255 && abs(value - before) < 64) return 0;
+    *last = value;
+    return 1;
+}
+
+void xb_pad_log(u32 user, const XbPadState *pad)
+{
+    static SRWLOCK lock = SRWLOCK_INIT;   /* import 401 can run on different guest threads */
+    static u32 buttons = ~0u;
+    static struct {
+        GameLogStick host_left, host_right, left, right;
+        u8 host_lt, host_rt, lt, rt;
+    } last[HOST_PADS];
+    int trace = xb_padlog_on();
+    if (!trace && !game_log_on()) return;
+    AcquireSRWLockExclusive(&lock);
+    if (trace && user == 0 && pad->buttons != buttons) {
+        buttons = pad->buttons;
+        port_log("padlog: 401 wButtons %04x (vertical blank %u)\n", buttons, xb_frame_number());
+    }
+    /* Update each baseline even when another axis already triggered a line. Report the inputs used by 401 together. */
+    int changed = game_log_stick_change(&last[user].host_left, pad->host_x, pad->host_y, GAME_LOG_PAD_DEADZONE, 128) != NULL;
+    changed |= game_log_stick_change(&last[user].host_right, pad->host_rx, pad->host_ry, GAME_LOG_PAD_DEADZONE, 128) != NULL;
+    changed |= game_log_stick_change(&last[user].left, pad->lx, pad->ly, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE, 32768) != NULL;
+    changed |= game_log_stick_change(&last[user].right, pad->rx, pad->ry, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE, 32768) != NULL;
+    changed |= trigger_change(&last[user].host_lt, pad->host_lt);
+    changed |= trigger_change(&last[user].host_rt, pad->host_rt);
+    changed |= trigger_change(&last[user].lt, pad->lt);
+    changed |= trigger_change(&last[user].rt, pad->rt);
+    if (changed)
+        port_log("padlog: 401 P%u host left=(%d,%d) right=(%d,%d) triggers=(%u,%u) -> "
+                 "XInput left=(%d,%d) right=(%d,%d) triggers=(%u,%u) (vertical blank %u)\n",
+                 user + 1, pad->host_x, pad->host_y, pad->host_rx, pad->host_ry, pad->host_lt, pad->host_rt,
+                 pad->lx, pad->ly, pad->rx, pad->ry, pad->lt, pad->rt, xb_frame_number());
+    ReleaseSRWLockExclusive(&lock);
 }
 
 /* ---- the launcher contract: not reached yet. The game comes as an extracted package and a code image, and base/install.c

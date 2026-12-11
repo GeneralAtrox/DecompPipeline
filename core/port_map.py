@@ -192,22 +192,32 @@ def raw_state(ws, addr):
     return True, "", flags
 
 
-def readable_state(ws, addr):
-    """(readable C passes on record with real names, why not, flags)."""
+def readable_pass(ws, addr):
+    """(readable C passes on record, why not), independent of naming quality."""
     row = ws.readable.get(addr)
     path = ws.readable_file(addr)
     if not row:
-        return False, "a readable file with no ledger row" if path.is_file() else "no readable C", []
+        return False, "a readable file with no ledger row" if path.is_file() else "no readable C"
     if row.get("status") != "readable":
-        return False, f"readable status {row.get('status')}" + (f": {row['note'][:100]}" if row.get("note") else ""), []
+        return False, f"readable status {row.get('status')}" + (f": {row['note'][:100]}" if row.get("note") else "")
     if not path.is_file():
-        return False, "the row says readable, but readable/src/ADDR.c is missing", []
+        return False, "the row says readable, but readable/src/ADDR.c is missing"
     attempts = row.get("attempts") or []
     if not (row.get("verified") or any(a.get("verdict") == "PASS" for a in attempts)):
-        return False, "the row says readable with no PASS attempt and no verify time", []
+        return False, "the row says readable with no PASS attempt and no verify time"
     stamps = [t for t in (_local(row.get("verified")), _local(row.get("finished"))) if t is not None]
     if stamps and path.stat().st_mtime > max(stamps) + CHANGED_GRACE_S:
-        return False, "readable/src/ADDR.c changed after the judge last saw it", []
+        return False, "readable/src/ADDR.c changed after the judge last saw it"
+    return True, ""
+
+
+def readable_state(ws, addr):
+    """(readable C passes on record with real names, why not, flags)."""
+    ok, why = readable_pass(ws, addr)
+    if not ok:
+        return ok, why, []
+    row, path = ws.readable[addr], ws.readable_file(addr)
+    attempts = row.get("attempts") or []
     name = ws.names.get(addr)
     if not name:
         return False, "machine names: no registry name", []

@@ -5,10 +5,8 @@
  * resolve). The base numbers the records, keeps them in memory while the frame runs and writes them at the frame's end with the final
  * picture (console_capture_bmp) and summary.json; port/tools/frame_capture_view.py prints what drew, what was skipped and why.
  * Off (the normal case) a record costs the test of g_fcap_on. The folder is <dump>_frame beside the dump's .json, which names it.
- * Only a console with PORT_CONSOLE_FCAP in port_console.flags has it (the Xbox 360 kit): for any other, fcap_arm does nothing, so
- * nothing is allocated or written and scene_dump_poll pays one test of g_fcap_on a frame.
- * The final picture is the console's own capture (console_capture_bmp, as the dump's .bmp); the PNG writer is the stored-block
- * kind the Saturn kit's sat_shot.c writes, kept here because the base cannot call a kit's.
+ * PORT_CONSOLE_FCAP enables capture, including --fcap-pack DIR:FRAME when the kit wires the option and pre-draw poll.
+ * The final picture is the console's BMP capture plus an RGBA PNG when the kit submits its final readback.
  *
  * Nearest existing: the console kits' frame dumps (--dump-frames, XB_DUMP, XB_DUMP_STAGES) - pictures only, every N frames, no draw records. */
 #ifndef FRAME_CAPTURE_H
@@ -16,10 +14,17 @@
 
 #include "base.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 extern int g_fcap_on;   /* 1 while a frame is recorded */
 
 void fcap_arm(const char *dir);   /* scene_dump.c: record the frame after this one into dir (made by the caller) */
 void fcap_frame_end(u32 frame);   /* scene_dump_poll, once a frame: ends a recorded frame and writes it */
+int fcap_option(const char *arg, const char *value); /* --fcap-pack DIR:FRAME; 2 when accepted, 0 otherwise */
+void fcap_poll_frame(u32 frame); /* before the first draw, using the same frame number as fcap_frame_end */
+int fcap_final_rgba(unsigned w, unsigned h, const u8 *rgba, unsigned pitch); /* final readback, before end or inside BMP capture */
 /* One record: fmt gives the object's members without braces ("\"k\":\"draw\",\"prim\":%u"); the base adds the sequence number "n" */
 void fcap_rec(const char *fmt, ...);
 /* A picture for the record that follows, w x h RGBA bytes rows pitch bytes apart, written now as dir\name.png. Returns 1 if written */
@@ -31,4 +36,7 @@ int fcap_blob(const char *name, const void *data, size_t n);
 /* A PNG of w x h RGBA rows (stored, not compressed) into path; 1 if written. For tests and any kit */
 int fcap_write_png(const char *path, unsigned w, unsigned h, const u8 *rgba, unsigned pitch);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

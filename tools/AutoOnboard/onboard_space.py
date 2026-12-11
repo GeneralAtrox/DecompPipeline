@@ -48,7 +48,8 @@ RESULT_PARTS = ("decomp", ".work/onboard", ".work/repair-pack")
 RESULT_FILES = ("decomp/project.json", "decomp/state/*.json", "decomp/state/*.jsonl", "decomp/state/*.tsv", "decomp/state/*.txt", "decomp/state/*.log",
                 "decomp/state/wave_game_logs/*", "decomp/harness/*/meta.json", ".work/onboard/*", ".work/repair-pack/**",
                 "decomp-*/project.json", "decomp-*/state/*.json", "decomp-*/state/*.jsonl", "decomp-*/state/*.tsv", "decomp-*/state/*.txt",
-                "decomp-*/harness/*/meta.json")  # decomp-NAME: a Dreamcast game's other programs (onboard_dc_multi)
+                "decomp-*/harness/*/meta.json",  # decomp-NAME: a Dreamcast game's other programs (onboard_dc_multi)
+                "decomp/disc/*", "decomp-*/disc/*")  # the boot file and disc.json (a few MB): a boot on these needs no disc read again
 RESULT_MAX = 64 << 20  # a bigger single file (a runaway log) stays behind
 _HAVE = {}  # {rel: [size, mtime_ns]}: results this laptop already holds (onboard_bring.seed, from gm_srvhome's copy); a pack leaves them out
 _KEPT = []  # rels actually matched & skipped from _HAVE during this pack (returned to onboard_bring.fill so stale seed files never leak)

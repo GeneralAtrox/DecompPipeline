@@ -232,6 +232,10 @@ def ghidra_project(ws, cfg):
                          [f"\"ghidra_dir\" in {ws / 'project.json'}: a folder whose names hold only letters, digits, space . _ ~ -"],
                          "set ghidra_dir (core/paths) to such a folder, or rename the game folder, then run again "
                          "(8.3 short names do not help: they keep ' and are off on laptop2's D:)")
+    if os.name != "nt" and not cfg.get("ghidra_dir") and safename.ghidra_refused(ws):
+        import hashlib, re
+        safe = "%s-%s" % (re.sub(r"[^A-Za-z0-9_-]", "_", cfg["ghidra_name"]), hashlib.sha1(str(ws.resolve()).encode("utf-8")).hexdigest()[:8])
+        gdir = pathlib.Path.home() / "dp_ghidra_projects" / safe
     return gdir / "ghidra" / f"{cfg['ghidra_name']}.gpr"
 
 

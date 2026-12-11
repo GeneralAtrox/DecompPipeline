@@ -32,7 +32,7 @@ static int clip_box(Rec *r, u32 pmod, int x0, int y0, int x1, int y1)
 {
     int b[4] = {imax(x0, 0), imax(y0, 0), imin(x1, (int)sat_gpu_map.vw - 1), imin(y1, (int)sat_gpu_map.vh - 1)};
     b[2] = imin(b[2], sat_gpu_lox(r->sysx + 1) - 1), b[3] = imin(b[3], sat_gpu_loy(r->sysy + 1) - 1);
-    if (((pmod >> 9) & 3u) == 1u) { /* inside the user clip only */
+    if (((pmod >> 9) & 3u) == 2u) { /* inside the user clip only: bit 10 on, bit 9 clear */
         b[0] = imax(b[0], sat_gpu_lox(r->ux0)), b[1] = imax(b[1], sat_gpu_loy(r->uy0));
         b[2] = imin(b[2], sat_gpu_lox(r->ux1 + 1) - 1), b[3] = imin(b[3], sat_gpu_loy(r->uy1 + 1) - 1);
     }

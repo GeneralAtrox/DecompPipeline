@@ -2,6 +2,8 @@
 #ifndef XB_GAME_H
 #define XB_GAME_H
 #define XB_GAME_NAME "Too Human"
+void xb_th_move_trace_start(void);
+#define XB_GAME_DIAGNOSTICS xb_th_move_trace_start
 /* The game's own XMA driver (829fdbc0 reads register 0x1800, 82a06940 register 0x1818) starts under 82773778. For bring-up only, its registers are
  * plain memory, so the driver runs and decodes nothing: no sound. The play path needs a cut above this driver, as Mega Man 10 has above XACT */
 #define XB_XMA_WINDOW 1
@@ -24,6 +26,7 @@
 /* The device's vertical blank callback, which 829a4aa0 stores inline (SetVerticalBlankCallback) and the library's handler 8274f528 calls: 829a4a88,
  * which sets the event Too Human's main thread waits on in 8296b5e0 when a frame was quicker than a 60th of a second */
 #define XB_VBLANK_CALLBACK 0x40a0u
+#define XB_DEV_RT_SLOTS 0x3098u   /* SetRenderTarget 8274e890 and SetDepthStencilSurface 8274ebf0 store the surfaces at +0x3098 + 4 * index and +0x30a8 (xb_d3d.c lib_entry) */
 /* The device's depth-control word (the hardware's RB_DEPTHCONTROL: bit 1 z enable, bit 2 z write, bits 4-6 the comparison), the library's copy of
  * render state 40 and its dirty word's bit for them, as its setters 8274c8c8 (40), 8274c938 (44) and 8274c908 (48) keep them. Too Human also writes
  * the word inline (8299a670, its depth-only pre-pass; 8299a790 per material; 829a10c8), where no state call is made (xb_state.c, xb_gpu_draw.h) */

@@ -18,7 +18,7 @@
 
 
 const PortConsole port_console = {
-    "dreamcast", "Dreamcast", PORT_GAME_NAME, port_version, 640u, 480u, PORT_VBLANK_HZ, PORT_CONSOLE_FPSCAP | PORT_CONSOLE_STATE_REPLAY,
+    "dreamcast", "Dreamcast", PORT_GAME_NAME, port_version, 640u, 480u, PORT_VBLANK_HZ, PORT_CONSOLE_FPSCAP | PORT_CONSOLE_STATE_REPLAY | PORT_CONSOLE_FCAP,
 };
 
 /* ---- the scene dump ---- */

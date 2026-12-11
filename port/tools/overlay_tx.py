@@ -2,20 +2,28 @@
 judged functions a unit compiles, their files, and the tc_call glue the loaded unit answers with (overlay.h
 overlay_glue), and the stub that sends a "native" function to the game's own C. Runs inside the worker's process,
 after gen_port.load_core."""
+import json
+import pathlib
 import re
 
 import gen_port
 import overlay_slots
 import tx_port
+import tx_unproven
 
 
 def pick(reg, readable, paths, tx_dir, tx_mode, files, inr, prefix, rebase=(), rebase_dir=None):
     """(files, txs, texts, why): tx_port.pick's readable files and translated functions in the unit's ranges (inr),
     the translated texts with the unit's prefix, and why each judged function in range is not used. As
-    gen_port.translator_c for main: the host C runtime's names stay the host's. rebase: the slot units' canonical
-    ranges (tx_port.inbound)."""
+    gen_port.translator_c for main: the host C runtime's names stay the host's, and game.json translator_c
+    "unproven" also takes the C the judge could not test (unproven_key). rebase: the slot units' canonical ranges
+    (tx_port.inbound)."""
     from core import lookalike, readable_abi  # noqa: E402
     ok, why = tx_port.judged(tx_dir)
+    if unproven_key(rebase_dir):
+        ok.update(unproven := tx_unproven.choose(tx_dir, why))
+        for x in unproven:
+            why.pop(x, None)
     ok = {x: f for x, f in ok.items() if inr(x)}
     why = {x: w for x, w in why.items() if inr(x)}
     crt = {x for x, e in reg.functions.items() if readable.parse_proto(e["proto"])[1] in gen_port.CRT}
@@ -27,7 +35,21 @@ def pick(reg, readable, paths, tx_dir, tx_mode, files, inr, prefix, rebase=(), r
     return files, txs, texts, why
 
 
-def write(d, reg, prefix, txs, texts, protos, metas, names, why, readable=()):
+def unproven_key(out):
+    """game.json translator_c "unproven" of the game whose build writes out (the worker's <--out>/<prefix>/txsrc, in
+    <game>/build/...), as gen_port.translator_c reads it for main; False if no folder above out holds a game.json.
+    Without it an overlay's could-not-test function stayed a logging stub while main's were taken (Sonic Adventure 2,
+    2026-12-10: a stage overlay's copy into a scratch list was a STUB line; its caller then read a huge count from the
+    unfilled list, and a main-binary loop wrote over main's code, the vertical-blank handler's thunk included, so the
+    next vertical blank ran SH-4 bytes as x86)."""
+    for d in pathlib.Path(out).resolve().parents if out else ():
+        if (d / "game.json").is_file():
+            tc = json.loads((d / "game.json").read_text(encoding="utf-8")).get("translator_c") or {}
+            return bool(isinstance(tc, dict) and tc.get("unproven"))
+    return False
+
+
+def write(d, reg, prefix, txs, texts, protos, metas, names, why, readable=(), wrapped=()):
     """Writes <d>/tx/ and <d>/txglue.c; returns (the tx files, the addresses with glue). readable: the unit's readable
     files, which translator C calls too: by argument words a helper's r0..r3 or a float would arrive wrong. A function
     whose glue cannot be made goes into why (tc_call's word call takes it, as for main)."""
@@ -37,7 +59,8 @@ def write(d, reg, prefix, txs, texts, protos, metas, names, why, readable=()):
     for x in sorted({*txs, *readable}):
         kept = x in texts and x in txs and tx_port.KEPT in texts[x].split("\n", 1)[0]
         try:
-            glue.append((x, tx_port.outbound_glue(reg, readable_abi, x, protos[x], metas[x], names[x], None, kept),
+            scratch = x in txs and x not in wrapped and tx_port.SCRATCH_STATE in texts[x].split("\n", 1)[0]
+            glue.append((x, tx_port.outbound_glue(reg, readable_abi, x, protos[x], metas[x], names[x], None, kept, scratch),
                          names[x]))
         except Exception as e:  # noqa: BLE001
             why[x] = f"tc_call glue: {str(e)[:160]}"

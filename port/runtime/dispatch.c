@@ -256,6 +256,7 @@ static LONG CALLBACK handler(EXCEPTION_POINTERS *ep)
         port_log("CALL %08x: not guest code (r8..r14 as the caller saved them: %08x %08x %08x %08x %08x %08x %08x)\n", target, sh4_r(8), sh4_r(9), sh4_r(10), sh4_r(11), sh4_r(12), sh4_r(13), sh4_r(14));
         fatal(ep);
     }
+    if (guest_vram_fault(ep)) return EXCEPTION_CONTINUE_EXECUTION;
     if (rom_read(ep)) return EXCEPTION_CONTINUE_EXECUTION;
     switch (code) {
     case EXCEPTION_ACCESS_VIOLATION:

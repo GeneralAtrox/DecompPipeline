@@ -11,6 +11,9 @@ is at its size allowance, so the row's layout moved here with the new field).
 """
 import re
 
+import shader_extra
+from shader_decode import old_fetch_grid, old_fetch_semantics
+
 READ = re.compile(r"\bc\[(\d+)\]")
 ANY = re.compile(r"\bc\[")
 ALL = (1 << 64) - 1
@@ -31,8 +34,20 @@ def groups(text):
     return mask
 
 
+def vertex_texture_slots(c, sh):
+    if c["kind"] != "vs" or not sh.samplers or sh.uses_mx:
+        return 0
+    # Bit zero keeps the existing mapping from guest slot 16 to host vertex slot 0.
+    return sum(2 << slot for slot in sh.samplers) if sh.vs_fetch else 1
+
+
 def row(c, sh, text_ref, gs, fetch, places, text):
-    """One converted shader's row of xb_shader_table: runtime/xb.h XbShader, with cgrp and cgrp_ok last."""
+    """One converted shader's row of xb_shader_table, as declared in runtime/xb.h."""
     co, cl, go, gl = places
-    return "    {0x%08xu, %d, %d, %d, %s, %s, {%s}, 0, %du, %du, %du, %du, 0x%016xull, 1}," % (
-        c["addr"], c["kind"] == "ps", len(sh.vfetch), sh.n_interp_in, text_ref, gs, fetch, co, cl, go, gl, groups(text))
+    semantics = old_fetch_semantics(c, sh.fetch_at)
+    sem = ", ".join("0x%xu" % (usage + 1) for usage in semantics) if semantics else "0"
+    width, quotient = old_fetch_grid(c, sh.steps, sh.lit) if semantics else (0, 0)
+    return "    {0x%08xu, %d, %d, %d, %s, %s, {%s}, 0, %du, %du, %du, %du, 0x%016xull, 1, %d, {%s}, %du, 0x%xu, 0x%08xu, %d, %d}," % (
+        c["addr"], c["kind"] == "ps", len(sh.vfetch), sh.n_interp_in, text_ref, gs, fetch, co, cl, go, gl, groups(text),
+        vertex_texture_slots(c, sh), sem, width, quotient, shader_extra.ucode_hash(c), sh.uses_mx,
+        c["kind"] == "ps" and 16 in sh.samplers)

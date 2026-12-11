@@ -2,7 +2,7 @@
 
 The Xbox 360 development kit installers (16 of them, 2005 to 2011) carried a help library, two CPU manuals and some readmes. The installers were thrown away after this note was written, so this note and the extracted files are the only record. It is for anyone porting an Xbox 360 game or recognising library code in one.
 
-**Where the manuals are.** `C:\Projects\Phangrade\Tools\Xbox360\XDK-tools\<version>\docs\` on each machine that holds the kit folder. They are not in git (Microsoft documents). Paths below are relative to that `docs` folder. `Tools\Xbox360\XDK-tools\LOCATIONS.md` lists every kit's include, lib, symbols and docs folders.
+**Where the manuals are.** `<Phangrade>\Tools\Xbox360\XDK-tools\<version>\docs\` (the Phangrade folder; LOCATIONS.md gives it per machine) on each machine that holds the kit folder. They are not in git (Microsoft documents). Paths below are relative to that `docs` folder. `Tools\Xbox360\XDK-tools\LOCATIONS.md` lists every kit's include, lib, symbols and docs folders.
 
 **What this note is.** Facts read from the manuals, in our words. Names of functions, constants and structure fields are quoted because they are facts; no manual text is copied. Where a point was not checked in the manuals, it says so. Section 4 lists what could not be read.
 

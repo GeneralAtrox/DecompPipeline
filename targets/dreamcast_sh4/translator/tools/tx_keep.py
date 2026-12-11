@@ -6,7 +6,8 @@ The translation key (TxKeep.key) holds everything the translator path reads, rea
 - the five options (dp_judge opts: discover, simplify, nocomments, sp_input, compact): two change the C, not the folder;
 - core/verdict_memo.judge_stamp(): core/*.py (paths, ret_reg), target.json (TargetFacts), the config (project.json's
   spin_waits, written_code, fpscr_sz_from_caller; binary_path), state/fr0_results.txt (ret_reg.listed);
-- state/function_bodies.txt (tx_setup's entries and ranges) and the binary's bytes (Image): neither is in the stamp;
+- state/function_bodies.txt (tx_setup's entries and ranges), state/branch_sleds.tsv (its sleds) and the binary's bytes
+  (Image): none is in the stamp;
 - the function's harness/ADDR/meta.json (blocks, signature, fr0 as the judge reads it);
 - env SH4_FMAC_TWO_ROUNDINGS (sh4translate/translate.py:136) and SH4_CFG_CHECK (cfgstruct.py:1223, 1234), and the
   Python version.
@@ -43,8 +44,13 @@ def tx_setup(dp, opts):
         sys.path.insert(0, str(dp))
     from core import paths, ret_reg
     from sh4translate.jumptab import sleds_of
+    import sh4translate.translate  # noqa: F401  (fold_p0.ce below)
     from sh4translate.translate import Image, TargetFacts, spin_ranges, sz_from_caller, written_code
     cfg = paths.config()
+    # a Windows CE program's window form of its addresses (project.json ce_user_window), as the contract's
+    # targets/dreamcast_sh4/translate.py sets it: without it the judge's C differed from what the port compiles (Rune
+    # Jade's 0x000xxxxx jump tables and calls)
+    sys.modules["sh4translate.translate"].fold_p0.ce = bool(cfg.get("ce_user_window"))
     tj = json.loads((paths.TARGET / "target.json").read_text(encoding="utf-8"))
     facts = TargetFacts.from_target_json(tj)
     entries, ranges = set(), {}
@@ -158,7 +164,7 @@ class TxKeep:
                                                     key=lambda q: q.relative_to(tr).as_posix()))
         verdict_memo._files(h, "glue", [HERE, pathlib.Path(judge_py).resolve()])
         h.update(f"opts {json.dumps(opts, sort_keys=True)}\njudge {verdict_memo.judge_stamp()}\n".encode())
-        verdict_memo._files(h, "state", [paths.STATE / "function_bodies.txt"])
+        verdict_memo._files(h, "state", [paths.STATE / "function_bodies.txt", paths.STATE / "branch_sleds.tsv"])
         h.update(f"binary {_sha(pathlib.Path(paths.config()['binary_path']))}\n".encode())
         h.update(("env " + json.dumps({k: os.environ.get(k) for k in TX_ENV}, sort_keys=True) + "\n").encode())
         self.base = h.hexdigest()

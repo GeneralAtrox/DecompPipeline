@@ -151,6 +151,7 @@ int port_options_pick(int tag, int index); /* session_events.c, each pad read's 
 int port_option(const char *id);       /* this run's value (a check 0/1, a choice its index); -1 if no such option */
 int port_option_find(const char *id);  /* its index for port_option_at, or -1 */
 int port_option_at(int index);
+unsigned port_option_picks(int index); /* the menu's picks of it so far (speed.c: a --game-speed percent holds until one) */
 int port_options_option(const char *arg, const char *value); /* --ID WORD (input_option passes it on) */
 void port_options_start(int play_run); /* the kit at start: the noted options' values (else at the first port_option) */
 const PortMenuItem *port_options_menu(unsigned *count); /* their menu entries (host_menu_extra.cpp) */

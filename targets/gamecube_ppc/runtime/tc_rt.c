@@ -4,6 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "tc_rt_internal.h"
+#ifndef _WIN32
+#include "tc_plat.h"
+#endif
 
 #define MAX_WRITES (1u << 22)
 #define MAX_CALLS 4096 /* TcOracle.CALL_LIMIT: the oracle rejects vectors making more calls */
@@ -43,6 +46,9 @@ static u32 g_hw[16];
 static int g_hw_set;
 static u32 g_hw_next;
 #include "tc_reset.h" /* the reset by list (judge_list_reset), switched */
+#ifndef _WIN32
+#include "tc_plat_posix.h"
+#endif
 
 static int bit_get(const u8 *bits, u32 off) { return (bits[off >> 3] >> (off & 7)) & 1; }
 static void bit_set(u8 *bits, u32 off) { bits[off >> 3] |= (u8)(1u << (off & 7)); }
@@ -255,6 +261,9 @@ f64 tc_lastf(void)
     memcpy(&d, &b, 8);
     return d;
 }
+
+/* The judge keeps a mocked call's f2 at 0, as the translator did before f2 had a channel (tc_lastf2). */
+f64 tc_lastf2(void) { return 0.0; }
 
 static FILE *open_file(const char *path, const char *mode)
 {

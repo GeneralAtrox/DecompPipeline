@@ -3,6 +3,7 @@
  * from the Xenia export tables (data/export_names.json, data/NOTICE-xenia.txt) and each case was first identified from what the
  * callers pass, whose evidence stays in its comment. */
 #include <windows.h>
+#include <bcrypt.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -201,6 +202,8 @@ static u32 new_processor_block(u32 id)
     u32 pcr = xb_alloc(0x10000u);
     wr32(pcr + 0x100u, pcr + 0x1000u);
     wr32(pcr + 0x1000u + 0x14cu, id);
+    wr32(pcr + 0x1000u + 0x84u, XB_KPROCESS);   /* its process, the title's one (xb_mem.c) */
+    wr8(pcr + 0x1000u, 6);   /* the thread block's dispatcher header (thread_object): type 6, a thread, so kevent_of refuses a wait on it */
     xb_tls_new(pcr);
     return pcr;
 }
@@ -227,6 +230,34 @@ static u32 thread_pcr(u32 handle)
     return 0;
 }
 
+/* What ObReferenceObjectByHandle hands back for a thread is its thread block (processor block +0x100), the guest memory the console's kernel gives: XAPI's GetExitCodeThread
+ * (Full Auto's 82337780, polled each frame by 82176800 until its loader thread 82176728 ends) reads the signal state at +4 and the exit status at +0x140.
+ * Until 2026-12-08 the object was the handle's token, which no memory backs. The imports that take a thread object turn it back into its handle */
+static u32 thread_object(u32 handle)
+{
+    u32 pcr = thread_pcr(handle);
+    return pcr ? rd32(pcr + 0x100u) : handle;
+}
+
+static u32 object_handle(u32 obj)
+{
+    unsigned i;
+    for (i = 0; i < s_thread_pcr_n; i++)
+        if (s_thread_pcr[i].pcr + 0x1000u == obj) return s_thread_pcr[i].handle;
+    if (tc_r13 && rd32(tc_r13 + 0x100u) == obj) return 0xFFFFFFFEu;
+    return obj;   /* a token 272 gave for a handle that is no thread */
+}
+
+/* A thread's end, returned or ExTerminateThread: the exit status, then the signal state a wait or GetExitCodeThread reads */
+static void thread_ended(u32 pcr, u32 status)
+{
+    u32 kt = pcr ? rd32(pcr + 0x100u) : 0;
+    if (!kt) return;
+    wr32(kt + 0x140u, status);
+    MemoryBarrier();
+    wr32(kt + 4u, 1);
+}
+
 /* A guest thread: a host thread, its own guest stack, and its own processor block. */
 typedef struct { u32 entry, r3, r4, sp, pcr, start; } XbThread;   /* start: ExCreateThread's own start routine (XB_WAIT_STATS names) */
 
@@ -242,7 +273,7 @@ static DWORD WINAPI guest_thread(LPVOID p)
     a.r[0] = t.r3;
     a.r[1] = t.r4;
     a.sp[0] = t.sp;
-    (void)tc_call(t.entry, &a);
+    thread_ended(t.pcr, (u32)tc_call(t.entry, &a));
     return 0;
 }
 
@@ -350,11 +381,12 @@ static int no_effect(const XbImp *imp, u64 *r3)
 #include "xb_format.h"
 #include "xb_imports_krnl2.h"
 #include "xb_imports_xam.h"
+#include "xb_imports_more.h"
 
 int xb_import_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
 {
     (void)f1;
     if (KRNL(imp) && xb_file_import(imp->ord, a, r3)) return 1;
     if (!KRNL(imp) && xb_content_import(imp->ord, a, r3)) return 1;
-    return KRNL(imp) ? krnl_call(imp, a, r3, f1) || krnl2_call(imp, a, r3) : xam_call(imp, a, r3, f1);
+    return KRNL(imp) ? krnl_call(imp, a, r3, f1) || krnl2_call(imp, a, r3) || krnl3_call(imp, a, r3) : xam_call(imp, a, r3, f1) || xam2_call(imp, a, r3);
 }

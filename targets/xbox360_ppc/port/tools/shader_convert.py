@@ -16,27 +16,29 @@ copy of the first interpolator to colour 0).
 Nearest existing: targets/xbox360_ppc/port/tools/boundary.py - it reads the same image but looks for library functions; this
 reads shader data.
 
-  python shader_convert.py --image image.bin --base 0x82000000 --list
-  python shader_convert.py --image image.bin --base 0x82000000 --out DIR      # one .hlsl per shader and shaders.json
 """
+import os
+import sys
 import argparse
 import json
 import pathlib
 import struct
 
 import shader_cuse
+import shader_extra
+from shader_bytecode import Bytecode, coff_obj  # noqa: F401  (gen_xbox.py reads them here)
 from shader_decode import CF, CUBE_ALU_FN, CUBE_DIR_FN, EXEC_END, EXEC_OPS, FETCH, MADE, PRED_SCA, PRED_VEC, SCA, pred_vec, SWZ, Unsupported, VEC, VEC_SRCS, alu_fields, bits, container_at, ctab, decode_cf, disasm, fetch_fields, find_containers, pack_blobs, split_cf, swz_str, walk_program  # noqa: F401
 
 COMP = "xyzw"
 VEC_EXPR = {
     0: "{a} + {b}", 1: "xm({a}, {b})", 2: "max({a}, {b})", 3: "min({a}, {b})", 4: "(float4)({a} == {b})",
     5: "(float4)({a} > {b})", 6: "(float4)({a} >= {b})", 7: "(float4)({a} != {b})", 8: "frac({a})", 9: "trunc({a})",
-    10: "floor({a})", 11: "xm({a}, {b}) + {c}", 19: "(float4)max(max({a}.x, {a}.y), max({a}.z, {a}.w))",
+    10: "floor({a})", 11: "xb_mad({a}, {b}, {c})", 19: "(float4)max(max({a}.x, {a}.y), max({a}.z, {a}.w))",
     12: "float4(({a}.x == 0.0) ? {b}.x : {c}.x, ({a}.y == 0.0) ? {b}.y : {c}.y, ({a}.z == 0.0) ? {b}.z : {c}.z, ({a}.w == 0.0) ? {b}.w : {c}.w)",
     13: "float4(({a}.x >= 0.0) ? {b}.x : {c}.x, ({a}.y >= 0.0) ? {b}.y : {c}.y, ({a}.z >= 0.0) ? {b}.z : {c}.z, ({a}.w >= 0.0) ? {b}.w : {c}.w)",
     14: "float4(({a}.x > 0.0) ? {b}.x : {c}.x, ({a}.y > 0.0) ? {b}.y : {c}.y, ({a}.z > 0.0) ? {b}.z : {c}.z, ({a}.w > 0.0) ? {b}.w : {c}.w)",
-    15: "(float4)xdot(xm({a}, {b}))", 16: "(float4)xdot(float4(xm({a}, {b}).xyz, 0))",
-    17: "(float4)(xdot(float4(xm({a}, {b}).xy, 0, 0)) + {c}.x)", 18: "xb_cube({a})",
+    15: "(float4)xb_dot({a}, {b}, 0)", 16: "(float4)xb_dot(float4({a}.xyz, 0), float4({b}.xyz, 0), 0)",
+    17: "(float4)xb_dot(float4({a}.xy, 0, 0), float4({b}.xy, 0, 0), {c}.x)", 18: "xb_cube({a})",
 }
 # scalar operations written so far: (operands used, expression); a and b are two components of the third source: a its last
 # swizzle slot, b its first; ps the previous scalar result. The constant forms (42..47) read a from the third source, a
@@ -50,8 +52,8 @@ SCA_EXPR = {
     44: (2, "{a} + {b}"), 45: (2, "{a} + {b}"), 46: (2, "{a} - {b}"), 47: (2, "{a} - {b}"), 50: (0, None),
     7: (1, "({a} == 0.0) ? 1.0 : 0.0"), 8: (1, "({a} > 0.0) ? 1.0 : 0.0"), 9: (1, "({a} >= 0.0) ? 1.0 : 0.0"),
     10: (1, "({a} != 0.0) ? 1.0 : 0.0"), 14: (1, "exp2({a})"), 15: (1, "max(log2({a}), -3.402823466e+38)"), 16: (1, "log2({a})"),
-    17: (1, "clamp(1.0 / {a}, -3.402823466e+38, 3.402823466e+38)"), 20: (1, "clamp(rsqrt({a}), -3.402823466e+38, 3.402823466e+38)"),
-    22: (1, "rsqrt({a})"), 48: (1, "sin({a})"), 49: (1, "cos({a})"),
+    17: (1, "clamp(1.0 / {a}, -3.402823466e+38, 3.402823466e+38)"), 20: (1, "xb_rsqc({a})"),
+    22: (1, "rsqrt({a})"), 48: (1, "xb_sin({a})"), 49: (1, "xb_cos({a})"),
     # MOVAs and MOVA_FLOORs load the address register a0 from a, rounded to nearest or floored and clamped to -256..255, and give that
     # value as the scalar result (Xenia ucode.h kMovas/kMovasFloor). The load happens after this instruction's sources are read, so a
     # relative constant in the same instruction still sees the old a0. Too Human's foliage vertex shaders fb836ea3 and f6e52b02 (leaf
@@ -119,29 +121,39 @@ class Shader:
         self.steps, self.nslots = walk_program(c["ucode"], self.slots)
         self.nlit = len(c["prefix"]) // 16
         self.lit = [struct.unpack(">4f", c["prefix"][16 * k:16 * k + 16]) for k in range(self.nlit)]
+        self.literal_regs = shader_extra.literal_registers(c, self.lit)
         self.ctab = ctab(c["container"])
+        self.loops = shader_extra.loop_constants(c["container"])   # the loop constants the compiler baked in
 
     def const(self, n, rel=False):
         if rel:   # c[a0 + n]: the cbuffer only; out of range reads 0 as the console's constant file does not wrap
-            if n >= 256 - self.nlit:
-                raise Unsupported("relative address into the embedded constants")
             self.uses_a0 = True
             return "xb_crel(xb_a0 + %d)" % n
-        if n >= 256 - self.nlit:
-            v = self.lit[n - (256 - self.nlit)]
-            return "float4(%s)" % ", ".join(repr(float(x)) for x in v)
+        if n in self.literal_regs:
+            return shader_extra.float4(self.literal_regs[n])
         return "c[%d]" % n
-
     def convert(self):
         kind = self.kind
         body, regs = [], set()
         written = set()
         vfetch, samplers, outs, self.fetch_at = [], [], set(), []
         max_read_ps = -1
-        self.uses_p0 = self.uses_end = self.uses_a0 = False
+        self.uses_p0 = self.uses_end = self.uses_a0 = self.uses_mx = self.vs_fetch = False
+        self.vertex_misc = 0
+        alu_steps = (alu_fields(words) for step, words, _ in self.steps if step == "alu")
+        memory_export = kind == "vs" and any(a["export"] and 32 <= a["vdest"] <= 37 for a in alu_steps)
+        loops, mx_pending = [], False   # open loops (shader_extra.loop_lines); memory-export writes not yet flushed
         self.tex_kind = {}   # fetch constant: "2d" or "cube", as the fetches sample it
         blk = [None, None, False]   # the exec whose instructions are being written, the registers written before its guard opened, a conditional end seen
         jumps = []   # forward COND_JMPs: (target control-flow index, the bool that says it was taken)
+
+        def flow_guard(d):
+            return (["!xb_end"] if blk[2] else []) + ["!" + v for target, v in jumps if d["idx"] < target]
+
+        def flow_condition(d, predicated):
+            self.uses_p0 |= predicated
+            term = "p0" if predicated else "xb_bool(%du)" % d["bool_addr"]
+            return term if d["cond"] else "!" + term
 
         def close_block():
             if blk[1] is not None:
@@ -168,42 +180,47 @@ class Shader:
 
         for si, (kind_s, x, d) in enumerate(self.steps):
             if kind_s == "cf" and d["op"] == 11:
-                # COND_JMP: forward only, on the predicate or always, as Xenia's shader translators; the execs it passes over are guarded
-                # by the bool it sets (its own test skipped when an earlier jump passes over it). A bool-constant condition needs the
-                # bool constants, which the kit does not pass
                 if d["back"] or d["target"] <= d["idx"]:
                     raise Unsupported("control flow COND_JMP backward")
-                if not d["uncond"] and not d["pred"]:
-                    raise Unsupported("control flow COND_JMP on a bool constant")
                 close_block()
-                test = (["!xb_end"] if blk[2] else []) + ["!" + v for t, v in jumps if d["idx"] < t] + (
-                    [] if d["uncond"] else ["p0" if d["cond"] else "!p0"])
-                self.uses_p0 |= not d["uncond"]
+                test = flow_guard(d)
+                if not d["uncond"]:
+                    test.append(flow_condition(d, bool(d["pred"])))
                 jumps.append((d["target"], "xb_j%d" % len(jumps)))
                 body.append("    bool %s = %s;" % (jumps[-1][1], " && ".join(test) or "true"))
                 continue
-            if kind_s == "cf":
-                if x != "ALLOC" and d["op"] not in EXEC_OPS:   # an exec's own step marks where its instructions end
+            if kind_s == "cf" and d["op"] in (7, 8):   # LOOP_START, LOOP_END: a for loop on the container's loop constant
+                close_block()
+                if any(d["idx"] < t for t, _ in jumps):
+                    raise Unsupported("a jump across a loop")
+                body.extend(shader_extra.loop_lines(self, d, loops, written))
+                continue
+            if kind_s == "cf" and d["op"] not in EXEC_OPS:
+                if x != "ALLOC":
                     raise Unsupported("control flow %s" % x)
+                if mx_pending:   # an allocation ends a memory-export block: its eM writes go to memory now
+                    close_block()
+                    body.append(shader_extra.MX_FLUSH)
+                    mx_pending = False
                 continue
             if d is not blk[0]:
                 close_block()
-                if d["op"] not in (1, 2, 5, 6):
-                    raise Unsupported("conditional exec %s" % d["name"])
-                guard = (["!xb_end"] if blk[2] else []) + ["!" + v for t, v in jumps if d["idx"] < t] + (
-                    [("p0" if d["cond"] else "!p0")] if d["op"] in (5, 6) else [])
+                guard = flow_guard(d)
+                if d["op"] not in (1, 2):
+                    guard.append(flow_condition(d, d["op"] in (5, 6)))
                 blk[0] = d
                 if guard:
-                    self.uses_p0 |= d["op"] in (5, 6)
                     body.append("    if (%s) {" % " && ".join(guard))
                     blk[1] = set(written)
+            if kind_s == "cf":
+                continue
             start, snap = len(body), set(written)
             if kind_s == "fetch":
                 f = fetch_fields(x)
                 if f["op"] == 0:
                     k = len(vfetch)
                     vfetch.append((f["dst"], f["dst_swz"]))
-                    self.fetch_at.append(len(self.c["prefix"]) + 12 * self.slots[si])   # its place in the microcode block
+                    self.fetch_at.append(self.c["ucode_addr"] - self.c["addr"] - self.c["size"] + 12 * self.slots[si])
                     regs.add(f["dst"])
                     body.append("    // VFETCH #%d into r%d (swizzle %03x)" % (k, f["dst"], f["dst_swz"]))
                     for i in range(4):
@@ -211,22 +228,37 @@ class Shader:
                         if sw == 7:
                             continue
                         val = {0: "v.a%d.x" % k, 1: "v.a%d.y" % k, 2: "v.a%d.z" % k, 3: "v.a%d.w" % k, 4: "0.0", 5: "1.0"}.get(sw)
-                        if self.c["addr"] >= MADE:   # a made shader: the game patches the selects when it binds a declaration, so the draw applies them (xb_d3d.c)
+                        if self.c["addr"] >= MADE and self.c["container"][:3] != b"\x10\x2a\x0e":   # later XDK: the draw applies the patched selects
                             val = "v.a%d.%s" % (k, COMP[i])
+                        elif sw < 4 and f["exp_adjust"]:
+                            val += " * %r" % (2.0 ** f["exp_adjust"])
                         if val is None:
                             raise Unsupported("vertex fetch destination swizzle %d" % sw)
                         body.append("    r%d.%s = %s;" % (f["dst"], COMP[i], val))
                         written.add((f["dst"], i))
+                elif (f["op"] == 1 and kind == "vs" and (memory_export or f["const"] < 16)
+                      and self.c["container"][:3] != b"\x10\x2a\x0e"):
+                    expr, cs = shader_extra.vs_fetch(self, f, COMP)
+                    note_read(f["src"], cs)
+                    regs.add(f["dst"])
+                    if f["const"] not in samplers:
+                        samplers.append(f["const"])
+                    if not memory_export:
+                        expr = "xb_tg(%s, %du)" % (expr, f["const"])
+                    body.append("    { float4 t = %s; %s }" % (expr, shader_extra.dst_parts(f, written, COMP)))
                 elif f["op"] == 1:
+                    if kind == "vs" and (f["const"] != 16 or f["dim"] != 1 or f["denorm"] or bits(x[1], 28, 2)):
+                        raise Unsupported("vertex texture fetch")
                     cx, cy, cz = f["src_swz"] & 3, (f["src_swz"] >> 2) & 3, (f["src_swz"] >> 4) & 3      # two bits per coordinate, absolute
-                    cube = f["dim"] == 3
+                    cube, vol = f["dim"] == 3, f["dim"] == 2   # dimension 2: a 3D texture (runtime xb_d3d_tex3d.h), sampled with x, y and z
                     if cube and (f["off"][0] or f["off"][1]):
                         raise Unsupported("cube fetch with a texel offset")
                     if cube and f["denorm"]:
                         raise Unsupported("cube fetch with unnormalised coordinates")
-                    if self.tex_kind.setdefault(f["const"], "cube" if cube else "2d") != ("cube" if cube else "2d"):
+                    tk = "cube" if cube else "3d" if vol else "2d"
+                    if self.tex_kind.setdefault(f["const"], tk) != tk:
                         raise Unsupported("one fetch constant sampled as 2D and as a cube")
-                    note_read(f["src"], (cx, cy, cz) if cube else (cx, cy))
+                    note_read(f["src"], (cx, cy, cz) if cube or vol else (cx, cy))
                     if f["const"] not in samplers:
                         samplers.append(f["const"])
                     regs.add(f["dst"])
@@ -240,15 +272,88 @@ class Shader:
                             raise Unsupported("texture fetch destination swizzle %d" % sw)
                         parts.append("r%d.%s = %s;" % (f["dst"], COMP[i], val))
                     coord = "r%d.%s%s" % (f["src"], COMP[cx], COMP[cy])
+                    # A 2D fetch's texel offset, in signed halves of a texel.
+                    if vol:
+                        coord = "r%d.%s%s%s" % (f["src"], COMP[cx], COMP[cy], COMP[cz])
+                        if any(f["off"]) and os.environ.get("XB_CONV_TEXOFF", "1") != "0":
+                            coord = "(%s + float3(%r, %r, %r) / xb_tsz3(tex%d))" % (coord, f["off"][0] * 0.5, f["off"][1] * 0.5, f["off"][2] * 0.5, f["const"])
+                    elif not cube and (f["off"][0] or f["off"][1]) and os.environ.get("XB_CONV_TEXOFF", "1") != "0":
+                        coord = "(%s + float2(%r, %r) / xb_tsz(tex%d))" % (coord, f["off"][0] * 0.5, f["off"][1] * 0.5, f["const"])
                     if cube:
                         coord = "xb_cube_dir(float3(r%d.%s, r%d.%s, r%d.%s%s))" % (f["src"], COMP[cx], f["src"], COMP[cy], f["src"], COMP[cz],
                                                                                  " + %.1f" % (f["off"][2] * 0.5) if f["off"][2] else "")
-                    # xb_tg: the fetch constant's gamma channels (sign 3) through the console's piecewise-linear curve to linear, as the texture unit
-                    # gives them; the runtime passes each slot's channels in xb_gam (XB_TEX_GAMMA, runtime/xb_xenos_gamma.h xenos_gamma_mask)
-                    body.append("    { float4 t = xb_tg(tex%d.Sample(smp%d, %s), %du); %s }" % (f["const"], f["const"], coord, f["const"], " ".join(parts)))
+                    # Explicit LOD uses the register plus the fetch's signed bias.
+                    if kind == "vs":   # no computed or register LOD: sample level zero
+                        smp = "SampleLevel(smp16, %s, 0.0)" % coord
+                    elif f["const"] == 16:
+                        if tk != "2d" or f["denorm"]:
+                            raise Unsupported("texture 16 requires a normalised 2D fetch")
+                        smp = "xb_sample16(%s)" % coord
+                    else:
+                        lod = "xb_lod" if self._setlod and f["register_lod"] else ""
+                        if f["lod_bias"]:
+                            lod = (lod + " + " if lod else "") + repr(f["lod_bias"])
+                        if not f["computed_lod"]:
+                            smp = "SampleLevel(smp%d, %s, %s)" % (f["const"], coord, lod or "0.0")
+                        elif lod:
+                            smp = "SampleBias(smp%d, %s, %s)" % (f["const"], coord, lod)
+                        else:
+                            smp = "Sample(smp%d, %s)" % (f["const"], coord)
+                    sample = smp if smp.startswith("xb_sample16(") else "tex%d.%s" % (f["const"], smp)
+                    body.append("    { float4 t = xb_tg(%s, %du); %s }" % (sample, f["const"], " ".join(parts)))
                     for i in range(4):
                         if (f["dst_swz"] >> (3 * i)) & 7 != 7:
                             written.add((f["dst"], i))
+                elif f["op"] == 17 and self.c["kind"] == "ps" and f["dim"] != 3 and f["const"] < 16 and os.environ.get("XB_CONV_COMPLOD", "1") != "0":
+                    # getCompTexLOD (fetch 17): the level of detail a fetch at these coordinates would take, into x (Xenia's translator gives the
+                    # unclamped LOD the same way). Too Human's f8b7f8b3 uses it; refused before, so its draws were skipped. XB_CONV_COMPLOD=0 refuses it again
+                    cx, cy = f["src_swz"] & 3, (f["src_swz"] >> 2) & 3
+                    if self.tex_kind.setdefault(f["const"], "2d") != "2d":
+                        raise Unsupported("one fetch constant sampled as 2D and as a cube")
+                    note_read(f["src"], (cx, cy))
+                    if f["const"] not in samplers:
+                        samplers.append(f["const"])
+                    regs.add(f["dst"])
+                    parts = []
+                    for i in range(4):
+                        sw = (f["dst_swz"] >> (3 * i)) & 7
+                        if sw == 7:
+                            continue
+                        parts.append("r%d.%s = %s;" % (f["dst"], COMP[i], {0: "t.x", 1: "t.y", 2: "t.z", 3: "t.w", 4: "0.0", 5: "1.0"}.get(sw, "0.0")))
+                        written.add((f["dst"], i))
+                    body.append("    { float4 t = float4(tex%d.CalculateLevelOfDetailUnclamped(smp%d, r%d.%s%s), 0.0, 0.0, 0.0); %s }" % (
+                        f["const"], f["const"], f["src"], COMP[cx], COMP[cy], " ".join(parts)))
+                elif f["op"] == 19 and self.c["kind"] == "ps" and f["dim"] != 3 and os.environ.get("XB_CONV_WEIGHTS", "1") != "0":
+                    # getTextureWeights (fetch 19): the bilinear weights a linear fetch at these coordinates takes, x and y the fractions of the
+                    # coordinates in texels less a half (with the fetch's offset), z the fraction of the level, w 0; a point filter in the
+                    # instruction (mag and min 0) gives 0 (Xenia: GetTextureWeights). XB_CONV_WEIGHTS=0 refuses it again
+                    cx, cy = f["src_swz"] & 3, (f["src_swz"] >> 2) & 3
+                    if self.tex_kind.setdefault(f["const"], "2d") != "2d":
+                        raise Unsupported("one fetch constant sampled as 2D and as a cube")
+                    note_read(f["src"], (cx, cy))
+                    if f["const"] not in samplers:
+                        samplers.append(f["const"])
+                    regs.add(f["dst"])
+                    uv = "r%d.%s%s" % (f["src"], COMP[cx], COMP[cy])
+                    px = "%s - 0.5" % uv if f["denorm"] else "%s * xb_tsz(tex%d) - 0.5" % (uv, f["const"])
+                    px += " + float2(%r, %r)" % (f["off"][0] * 0.5, f["off"][1] * 0.5) if f["off"][0] or f["off"][1] else ""
+                    lod = "xb_lod" if getattr(self, "_setlod", False) and bits(x[1], 29, 1) else                         "tex%d.CalculateLevelOfDetailUnclamped(smp%d, %s)" % (f["const"], f["const"], uv)
+                    point = bits(x[1], 12, 2) == 0 and bits(x[1], 14, 2) == 0
+                    parts = []
+                    for i in range(4):
+                        sw = (f["dst_swz"] >> (3 * i)) & 7
+                        if sw == 7:
+                            continue
+                        parts.append("r%d.%s = %s;" % (f["dst"], COMP[i], {0: "t.x", 1: "t.y", 2: "t.z", 3: "t.w", 4: "0.0", 5: "1.0"}.get(sw, "0.0")))
+                        written.add((f["dst"], i))
+                    body.append("    { float4 t = %s; %s }" % ("float4(0, 0, 0, 0)" if point else "float4(frac(%s), frac(%s), 0.0)" % (px, lod), " ".join(parts)))
+                elif f["op"] == 24 and self.c["kind"] == "ps" and os.environ.get("XB_CONV_SETLOD", "1") != "0":
+                    # setTextureLOD (fetch 24): the source's x into the level-of-detail register that later fetches with use_register_lod read
+                    # (Xenia: SetTextureLod). Too Human's f8b7f8b3 uses it; refused before, so its draws were skipped. XB_CONV_SETLOD=0 refuses it again
+                    cx = f["src_swz"] & 3
+                    note_read(f["src"], (cx,))
+                    self._setlod = True
+                    body.append("    xb_lod = r%d.%s;" % (f["src"], COMP[cx]))
                 else:
                     raise Unsupported("fetch %s" % FETCH.get(f["op"], f["op"]))
                 guarded(start, snap, f["predicated"], f["pred_cond"])
@@ -289,7 +394,12 @@ class Shader:
                 if kind == "ps":
                     lines.append("if (xb_gam.z != 0u && vr.x != 0.0) discard;")
             elif a["vmask"]:
-                expr = VEC_EXPR[a["vop"]].format(a=sw_text(ops[0]), b=sw_text(ops[1]), c=sw_text(ops[2]))
+                src = sw_text(ops[0])
+                if a["vop"] == 18:
+                    # Keep CUBE's operands live across its branches even when fxc coalesces a repeated source swizzle.
+                    lines.append("precise float4 xb_cube_src = %s;" % src)
+                    src = "xb_cube_src"
+                expr = VEC_EXPR[a["vop"]].format(a=src, b=sw_text(ops[1]), c=sw_text(ops[2]), mask=a["vmask"])
                 if a["vclamp"]:
                     expr = "saturate(%s)" % expr
                 lines.append("float4 vr = %s;" % expr)
@@ -329,6 +439,15 @@ class Shader:
                         if idx == 62:
                             outs.add("pos")
                             return "o.pos"
+                        if idx == 63:
+                            mask = a["vmask"] | (a["smask"] if a["sop"] != 50 else 0)
+                            if mask & ~5:
+                                raise Unsupported("vertex edge-flag export")
+                            self.vertex_misc |= mask
+                            return "xb_misc"
+                        if 32 <= idx <= 37:   # memory export: the address eA, then the data eM0..eM4 (shader_extra.MX_FN)
+                            self.uses_mx = True
+                            return "xb_eA" if idx == 32 else "xb_eM%d" % (idx - 33)
                         if 0 <= idx <= 15:
                             outs.add(idx)
                             return "o.i%d" % idx
@@ -364,49 +483,81 @@ class Shader:
                     k = "1.0" if a["sdest_rel"] else "0.0"
                     lines.append("%s.%s = float4(%s, %s, %s, %s).%s;" % (target(a["vdest"]), lanes, k, k, k, k, lanes))
                 lines.append("ps = s;")
+            if a["export"] and kind == "vs" and 33 <= a["vdest"] <= 37 and (vmask or smask or both):
+                lines.append("xb_mxw |= %du;" % (1 << (a["vdest"] - 33)))
+                mx_pending = True
             if tail:
                 self.uses_p0 = True
             body.append("    { %s }" % " ".join(lines + tail))
             guarded(start, snap, a["predicated"], a["pred_cond"])
         close_block()
+        if loops:
+            raise Unsupported("a loop start with no end")
+        if mx_pending:
+            body.append(shader_extra.MX_FLUSH)
+        if self.vs_fetch and not self.uses_mx and 16 in samplers:
+            raise Unsupported("mixed vertex fetches with the fixed vertex texture stage")
+        if kind == "ps" and any(slot > 16 for slot in samplers):
+            raise Unsupported("pixel texture fetch outside the bound slots")
         self.vfetch, self.samplers, self.outs = vfetch, samplers, outs
-        # The GPU has 16 interpolators, so only r0..r15 arrive from the vertex stage; a higher register is a temporary (starts at 0). Without the cap a
-        # Too Human pixel shader reading r35 declared 36 inputs, past ps_5_0's 32, and did not compile (frame 635)
+        # Only r0..r15 arrive from the vertex stage. Higher registers start at zero.
         self.n_interp_in = min(max_read_ps + 1, 16) if kind == "ps" else 0
         return body, sorted(regs)
 
     def hlsl(self):
+        self._setlod = False
         body, regs = self.convert()
         c = self.c
         out = ["// generated by shader_convert.py from the %s shader container at %08x; do not edit" % (
             "pixel" if self.kind == "ps" else "vertex", c["addr"])]
         for name, rset, idx, cnt in self.ctab:
             out.append("//   constant %s: register set %d, c%d, %d register(s)" % (name, rset, idx, cnt))
-        if self.nlit:
-            out.append("//   embedded constants c%d..c255" % (256 - self.nlit))
         out.append("cbuffer Constants : register(b%d) { float4 c[256]; };" % (0 if self.kind == "vs" else 1))
-        out.append("cbuffer Kit : register(b2) { float4 xb_vte; float4 xb_at; uint4 xb_gam; };   // runtime/xb_gpu.c: viewport off, alpha test, colour exponent bias, gamma textures (.x .y), kills on (.z)")
+        text = NL.join(body)
+        extra = "xb_sample16(" in text
+        bools = "xb_bool(" in text
+        texture = "xb_tg(" in text
+        kit = (" uint4 xb_b[2];" if bools or extra or texture else "") + (" uint4 xb_sampler16;" if extra or texture else "") + (" uint4 xb_bias;" if texture else "")
+        out.append("cbuffer Kit : register(b2) { float4 xb_vte; float4 xb_at; uint4 xb_gam;%s };   // runtime/xb_gpu.c: viewport off, alpha test, colour exponent bias, gamma textures (.x .y), kills on (.z)" % kit)
+        if bools:
+            out.append("bool xb_bool(uint n) { return (xb_b[n >> 7][(n >> 5) & 3u] & (1u << (n & 31u))) != 0u; }")
         # The console's multiplies (MUL, MULADD, the dot products, the scalar MULs) follow Direct3D 9: 0 times anything is 0. Too Human's
         # post passes draw quads with corners at +-infinity through a matrix with zeros: on the host that was NaN, nothing drew, and every
         # frame after the scene was black (MAGNUS, 2026-11-06)
         out.append("float4 xm(float4 a, float4 b) { return (a == 0 || b == 0) ? 0 : a * b; }")
         out.append("float xs(float a, float b) { return (a == 0 || b == 0) ? 0 : a * b; }")
-        out.append("float xdot(float4 p) { return p.x + p.y + p.z + p.w; }")
+        out.extend(shader_extra.alu_helpers(text))
+        if "xb_sin(" in text:
+            # sin(x) rounds to x here. WARP's sincos flushes some tiny normal inputs to zero.
+            out.append("float xb_sin(float a) { return abs(a) < 0.000244140625 ? a : sin(a); }")
+        if "xb_rsqc(" in text:
+            # FXC elides a float clamp around rsqrt. Signed zeros and denormals select signed FLT_MAX. Other inputs use rsqrt.
+            out.append("float xb_rsqc(float a) { uint bits = asuint(a); "
+                       "return (bits & 0x7fffffffu) < 0x00800000u ? "
+                       "asfloat((bits & 0x80000000u) | 0x7f7fffffu) : rsqrt(a); }")
         if self.kind == "ps":
             # What render target 0's format holds of the colour, after the exponent bias (xb_at.w, runtime/xb_gpu.c target_clamp_mode): the
             # fixed-point formats 0..1, the 7e3 float 0..31.875 with a two-bit alpha, the 16-bit fixed -32..32; 0 keeps it (a float target)
             out.append("float4 xb_rt(float4 v) { return xb_at.w == 1 ? saturate(v) : xb_at.w == 2 ? float4(clamp(v.rgb, 0, 31.875), round(saturate(v.a) * 3) / 3) : "
                        "xb_at.w == 3 ? clamp(v, -32, 32) : v; }")
-        text = NL.join(body)
-        if "xb_tg(" in text:
-            out.append(GAMMA_FN)
+        if texture:
+            mask = GAMMA_PS_MASK if self.kind == "ps" or self.vs_fetch else "xb_gam.w & 15u"
+            out.append(GAMMA_FN % ("s == 16u ? xb_gam.w & 15u : " + mask if extra else mask))
         if "xb_crel(" in text:
-            out.append("float4 xb_crel(int n) { return (n >= 0 && n < 256) ? c[n] : float4(0, 0, 0, 0); }")
+            out.append(shader_extra.relative_const(self.literal_regs))
+        if "xb_tsz(" in text:
+            out.append("float2 xb_tsz(Texture2D t) { uint w, h; t.GetDimensions(w, h); return float2(w, h); }")
+        if "xb_tsz3(" in text and self.kind == "ps":   # a vertex shader gets it from shader_extra.vs_decls (twice was a redefinition)
+            out.append("float3 xb_tsz3(Texture3D t) { uint w, h, d; t.GetDimensions(w, h, d); return float3(w, h, d); }")
         if "xb_cube(" in text:
             out.append(CUBE_ALU_FN)
         if "xb_cube_dir(" in text:
             out.append(CUBE_DIR_FN)
+        mrt = max([i for i in (1, 2, 3) if i in self.outs], default=0) if self.kind == "ps" else 0   # colour outputs past 0: targets 1..3
         if self.kind == "vs":
+            if self.samplers and not self.vs_fetch:
+                out.extend(("Texture2D tex16 : register(t0);", "SamplerState smp16 : register(s0);"))
+            out += shader_extra.vs_decls(self, text)
             out.append("struct VSIn {")
             for k in range(len(self.vfetch)):
                 out.append("    float4 a%d : ATTR%d;" % (k, k))
@@ -415,25 +566,37 @@ class Shader:
             out.append("    float4 pos : SV_Position;")
             for i in sorted(i for i in self.outs if i != "pos"):
                 out.append("    float4 i%d : TEXCOORD%d;" % (i, i))
+            out += shader_extra.vertex_misc_fields(self.vertex_misc)
             out.append("};")
-            out.append("VSOut main(VSIn v)")
+            domain = shader_extra.patch_domain(self)
+            out.extend(shader_extra.vertex_entry(self.uses_mx, bool(domain)))
             out.append("{")
             out.append("    VSOut o = (VSOut)0;")
+            if self.vertex_misc:
+                out.append("    float4 xb_misc = float4(1, 0, 0, 0);")
+            if self.uses_mx:
+                out.append("    float4 xb_eA = 0, xb_eM0 = 0, xb_eM1 = 0, xb_eM2 = 0, xb_eM3 = 0, xb_eM4 = 0; uint xb_mxw = 0u;")
         else:
             for s in self.samplers:
-                out.append("%s tex%d : register(t%d);" % ("TextureCube" if self.tex_kind.get(s) == "cube" else "Texture2D", s, s))
-                out.append("SamplerState smp%d : register(s%d);" % (s, s))
+                out.append("%s tex%d : register(t%d);" % ({"cube": "TextureCube", "3d": "Texture3D"}.get(self.tex_kind.get(s), "Texture2D"), s, s))
+                if s < 16:
+                    out.append("SamplerState smp%d : register(s%d);" % (s, s))
+            if extra:
+                out.append(shader_extra.SAMPLE_TEXTURE_16)
             out.append("struct PSIn {")
             out.append("    float4 xb_pos : SV_Position;   // the vertex stage's first output: the host links the two by position")
             for i in range(self.n_interp_in):
                 out.append("    float4 i%d : TEXCOORD%d;" % (i, i))
             out.append("};")
-            if "depth" in self.outs:
-                out.append("struct PSOut { float4 c : SV_Target0; float d : SV_Depth; };")
-            out.append("%s main(PSIn p)%s" % (("PSOut", "") if "depth" in self.outs else ("float4", " : SV_Target0")))
+            if "depth" in self.outs or mrt:   # oC1..oC3 go to render targets 1..3 as they are (the exponent bias and clamp are target 0's)
+                out.append("struct PSOut { float4 c : SV_Target0;%s%s };" % ("".join(" float4 c%d : SV_Target%d;" % (i, i) for i in range(1, mrt + 1)),
+                                                                           " float d : SV_Depth;" if "depth" in self.outs else ""))
+            out.append("%s main(PSIn p)%s" % (("PSOut", "") if "depth" in self.outs or mrt else ("float4", " : SV_Target0")))
             out.append("{")
             out.append("    float4 oC0 = 0, oC1 = 0, oC2 = 0, oC3 = 0, oDep = 0;")
         out.append("    float ps = 0;")
+        if "xb_lod" in text:
+            out.append("    float xb_lod = 0;")   # setTextureLOD's register
         if self.uses_p0:
             out.append("    bool p0 = false;")
         if self.uses_end:
@@ -442,8 +605,16 @@ class Shader:
             out.append("    int xb_a0 = 0;")
         for r in regs:
             out.append("    float4 r%d = %s;" % (r, "p.i%d" % r if self.kind == "ps" and r < self.n_interp_in else "0"))
+        if self.kind == "vs" and 0 in regs:
+            out.extend(shader_extra.vertex_register0(self.uses_mx, bool(domain)))
+        if self.kind == "vs" and domain == "tri" and 1 in regs:
+            out.extend(shader_extra.TRIANGLE_REGISTER1)
         out += body
         if self.kind == "vs":
+            if self.vertex_misc & 1:
+                out.append("    o.point_size = xb_misc.x;")
+            if self.vertex_misc & 4:
+                out.append("    o.cull = (asuint(xb_misc.z) & 0x7fffffffu) != 0 ? -1.0 : 0.0;")
             # Screen-space positions (viewport transform off) are clamped to the guard band, +-8192 pixels, as the console's rasteriser clips them.
             # Too Human's post passes (vertex shaders f5442086, faa61062, f17a7555) draw full-screen quads with corners at +-infinity: the host
             # dropped every such triangle, each pass drew nothing, and the title, menu and game showed black (MAGNUS, 2026-11-06)
@@ -455,12 +626,15 @@ class Shader:
         else:
             out.append("    if (xb_at.y < 6.5) { float d = oC0.a * 255 - xb_at.x; int f = (int)xb_at.y; if (!((f == 1 && d < 0) || (f == 2 && d == 0) || (f == 3 && d <= 0) || (f == 4 && d > 0) || (f == 5 && d != 0) || (f == 6 && d >= 0))) discard; }")
         # The render target's own exponent bias (RB_COLOR_INFO bits 20..25) times the colour, after the alpha test, as COGBox's epilogue (hlsl.cpp
-        # 1511-1512): xb_at.z is 2^bias with XB_COGBOX_RT_BIAS=1 and exactly 1 without (runtime/xb_gpu_draw.h)
-        if self.kind == "ps" and "depth" in self.outs:
-            out.append("    PSOut r; r.c = xb_rt(oC0 * xb_at.z); r.d = saturate(oDep.x); return r;")
+        # 1511-1512): xb_at.z is 2^bias, exactly 1 with XB_COGBOX_RT_BIAS=0 (runtime/xb_gpu_draw.h)
+        if self.kind == "ps" and ("depth" in self.outs or mrt):
+            out.append("    PSOut r; r.c = xb_rt(oC0 * xb_at.z);%s%s return r;" % ("".join(" r.c%d = oC%d;" % (i, i) for i in range(1, mrt + 1)),
+                                                                           " r.d = saturate(oDep.x);" if "depth" in self.outs else ""))
         else:
             out.append("    return o;" if self.kind == "vs" else "    return xb_rt(oC0 * xb_at.z);")
         out.append("}")
+        if self.kind == "vs":
+            out.extend(shader_extra.domain_entry(self, domain))
         return "\n".join(out) + "\n"
 
 
@@ -469,136 +643,25 @@ class Shader:
 # halve at 64, 128 and 512 of 1024; REFERENCES.md, "Xenos gamma"). xb_gam holds 4 bits a slot, slots 0-7 in x and 8-15 in y, a bit per channel of
 # the sampled value (after the slot's swizzle). Too Human marks its colour textures and its 256x1 glow lookup gamma (sign 3330); sampled raw, the
 # menu's hexagon glow (fc52e146, 15 times two lookups) came out far too bright (2026-11-13)
-GAMMA_FN = ("float4 xb_pwl(float4 g) { float4 v = saturate(g) * 255.0; return (v < 64.0 ? v : v < 96.0 ? 2.0 * v - 64.0 : v < 192.0 ? 4.0 * v - 256.0 : 8.0 * v - 1024.0) / 1024.0; }" + chr(10) +
-            "float4 xb_tg(float4 t, uint s) { uint m = ((s < 8u ? xb_gam.x : xb_gam.y) >> ((s & 7u) * 4u)) & 15u; if (m == 0u) return t; "
-            "bool4 b = (m & uint4(1u, 2u, 4u, 8u)) != 0u; float4 l = xb_pwl(t); return float4(b.x ? l.x : t.x, b.y ? l.y : t.y, b.z ? l.z : t.z, b.w ? l.w : t.w); }")
+GAMMA_PS_MASK = "((s < 8u ? xb_gam.x : xb_gam.y) >> ((s & 7u) * 4u)) & 15u"
+GAMMA_FN = ("float4 xb_pwl(float4 g) { float4 v = saturate(g) * 255.0; return max(max(v, 2.0 * v - 64.0), max(4.0 * v - 256.0, 8.0 * v - 1024.0)) * 0.0009765625; }" + chr(10) +
+            "float4 xb_tg(float4 t, uint s) { uint m = %s, n = (xb_bias[s >> 3] >> ((s & 7u) * 4u)) & 15u; [branch] if ((m | n) != 0u) { "
+            "uint4 bits = uint4(1u, 2u, 4u, 8u); float4 v = 2.0 * t - 1.0; t = (n & bits) != 0u ? v : t; "
+            "t = (m & bits) != 0u ? xb_pwl(t) : t; } return t; }")
 
 NL = chr(10)       # line end of the generated text
 BSN = chr(92) + "n"    # backslash and n: the escape written inside a C string literal
-
-
-def gs_rect(shader):
-    """The geometry shader that turns the three vertices of a rectangle list into a quad: the fourth corner is
-    the two ends of the longest edge minus the third corner, in every output the vertex shader writes (the platform derives it after the vertex shader)."""
-    outs = sorted(i for i in shader.outs if i != "pos")
-    st = ["struct VSOut {", "    float4 pos : SV_Position;"] + ["    float4 i%d : TEXCOORD%d;" % (i, i) for i in outs] + ["};"]
-    fields = ["pos"] + ["i%d" % i for i in outs]
-    # The game gives the corners in either order: top left, top right, bottom left (82093a98) or top left, top right, bottom right (8209e9c0). The right angle is opposite the longest edge
-    body = ["[maxvertexcount(4)] void main(triangle VSOut v[3], inout TriangleStream<VSOut> s)", "{", "    VSOut d;",
-            "    float2 p0 = v[0].pos.xy / v[0].pos.w, p1 = v[1].pos.xy / v[1].pos.w, p2 = v[2].pos.xy / v[2].pos.w;",
-            "    float l01 = dot(p0 - p1, p0 - p1), l12 = dot(p1 - p2, p1 - p2), l20 = dot(p2 - p0, p2 - p0);",
-            "    int j = 0, a = 1, b = 2;",
-            "    if (l20 >= l01 && l20 >= l12) { j = 1; a = 0; b = 2; }",
-            "    else if (l01 >= l12) { j = 2; a = 0; b = 1; }"]
-    body += ["    d.%s = v[a].%s + v[b].%s - v[j].%s;" % (f, f, f, f) for f in fields]
-    body += ["    s.Append(v[j]); s.Append(v[a]); s.Append(v[b]); s.Append(d);", "}"]
-    return NL.join(st + body) + NL
 
 
 def c_literal(text):
     return NL.join('    "%s' % ln.replace("\\", "\\\\").replace('"', '\\"') + BSN + '"' for ln in text.splitlines())
 
 
-class Bytecode:
-    """Compiles each converted text once at build time with the system's Direct3D compiler (d3dcompiler_47.dll, the one the runtime calls), with the
-    runtime's flags (none), stripped of reflection and debug data (the input signature stays, for input layouts), so the port never compiles during
-    play. A compiled text is kept in `cache` as <sha256 of compiler, profile and text>.dxbc and reused while the text and the compiler are the same.
-    `place` gives each text's (offset, length) in `blob`, which gen_xbox.py links in as xb_shader_dxbc.
-
-    Nearest existing: tools/hlsl_check.py - it compiles .hlsl files to report errors and keeps nothing."""
-
-    STRIP = 1 | 2 | 4 | 8   # D3DCOMPILER_STRIP_REFLECTION_DATA, _DEBUG_INFO, _TEST_BLOBS, _PRIVATE_DATA
-
-    def __init__(self, cache):
-        import ctypes
-        import hashlib
-        self.ct = ctypes
-        self.d3dc = ctypes.WinDLL("d3dcompiler_47.dll")
-        buf = ctypes.create_unicode_buffer(1024)
-        ctypes.windll.kernel32.GetModuleFileNameW(ctypes.c_void_p(self.d3dc._handle), buf, 1024)
-        self.ver = hashlib.sha256(pathlib.Path(buf.value).read_bytes()).hexdigest()[:16]
-        self.cache = pathlib.Path(cache)
-        self.cache.mkdir(parents=True, exist_ok=True)
-        self.code, self.blob, self.at, self.failed, self.compiled = {}, bytearray(), {}, [], 0
-
-    def key(self, text, profile):
-        import hashlib
-        return hashlib.sha256(("%s|%s|" % (self.ver, profile)).encode() + text.encode()).hexdigest()
-
-    def _blob_bytes(self, b):
-        vt = self.ct.cast(b, self.ct.POINTER(self.ct.POINTER(self.ct.c_void_p))).contents
-        ptr = self.ct.WINFUNCTYPE(self.ct.c_void_p, self.ct.c_void_p)(vt[3])(b)
-        size = self.ct.WINFUNCTYPE(self.ct.c_size_t, self.ct.c_void_p)(vt[4])(b)
-        data = self.ct.string_at(ptr, size)
-        self.ct.WINFUNCTYPE(self.ct.c_ulong, self.ct.c_void_p)(vt[2])(b)   # Release
-        return data
-
-    def _compile(self, text, profile):
-        ct = self.ct
-        src = text.encode()
-        code, err = ct.c_void_p(), ct.c_void_p()
-        hr = self.d3dc.D3DCompile(src, len(src), b"converted", None, None, b"main", profile.encode(), 0, 0, ct.byref(code), ct.byref(err))
-        if err.value:
-            self._blob_bytes(err)
-        if (hr & 0xFFFFFFFF) or not code.value:
-            return None
-        full = self._blob_bytes(code)
-        out = ct.c_void_p()
-        if self.d3dc.D3DStripShader(full, len(full), self.STRIP, ct.byref(out)) & 0xFFFFFFFF or not out.value:
-            return full
-        return self._blob_bytes(out)
-
-    def run(self, wants, threads=None):
-        """Compiles every (text, profile) not in the cache yet, on threads (the compiler is thread-safe and ctypes lets go of the interpreter)."""
-        import concurrent.futures
-        import os
-        todo = []
-        for text, profile in dict.fromkeys(wants):
-            f = self.cache / (self.key(text, profile) + ".dxbc")
-            if f.exists():
-                self.code[(text, profile)] = f.read_bytes()
-            else:
-                todo.append((text, profile, f))
-        n = threads or max(1, min(8, (os.cpu_count() or 2) // 2))
-        with concurrent.futures.ThreadPoolExecutor(n) as ex:
-            for (text, profile, f), data in zip(todo, ex.map(lambda t: self._compile(t[0], t[1]), todo)):
-                if data is None:
-                    self.failed.append((profile, text.splitlines()[0][:100]))
-                    continue
-                f.write_bytes(data)
-                self.code[(text, profile)] = data
-                self.compiled += 1
-
-    def place(self, text, profile):
-        data = self.code.get((text, profile))
-        if not data:
-            return 0, 0
-        k = (text, profile)
-        if k not in self.at:
-            while len(self.blob) % 16:
-                self.blob.append(0)
-            self.at[k] = (len(self.blob), len(data))
-            self.blob += data
-        return self.at[k]
-
-
-def coff_obj(data, symbol):
-    """An x64 COFF object holding `data` in a read-only section under the external C symbol `symbol` (the linker takes it as it is: no compiler pass
-    over a C array of tens of megabytes)."""
-    data = bytes(data) or bytes(16)
-    name = symbol.encode() + b"\0"
-    strtab = struct.pack("<I", 4 + len(name)) + name
-    sym_off = 20 + 40 + len(data)
-    head = struct.pack("<HHIIIHH", 0x8664, 1, 0, sym_off, 1, 0, 0)
-    sect = struct.pack("<8sIIIIIIHHI", b".rdata", 0, 0, len(data), 60, 0, 0, 0, 0, 0x40000040 | 0x00500000)   # initialised data, read, 16-byte aligned
-    sym = struct.pack("<IIIhHBB", 0, 4, 0, 1, 0, 2, 0)   # name in the string table at 4, value 0, section 1, external
-    return head + sect + data + sym + strtab
-
-
-def c_table(image, base, blobs=None, code=None):
+def c_table(image, base, blobs=None, code=None, report=None):
     """gen/shaders.c: xb_shader_table (runtime/xb.h XbShader) for every container of the image, and with blobs (a folder of
     <key>.bin files, --packs) for every container the game makes at run time, by key. Rows by address; one text each. With `code` (a cache
-    folder) each text is also compiled (Bytecode) and the result is (text of shaders.c, the bytecode blob for xb_shader_dxbc)."""
+    folder) each text is also compiled (Bytecode) and the result is (text of shaders.c, the bytecode blob for xb_shader_dxbc). With `report` (a path) every
+    container's row is written there as shaders.json (shader_extra.report: ucode_hash, why, bytecode, memexport, outputs)."""
     out = ['/* generated by tools/shader_convert.py: the shaders of the image as HLSL; do not edit */', '#include "xb.h"', ""]
     found, names = [], {}
     cs = find_containers(pathlib.Path(image).read_bytes(), base)
@@ -606,9 +669,10 @@ def c_table(image, base, blobs=None, code=None):
     for folder in ([blobs] if isinstance(blobs, (str, pathlib.Path)) else blobs or []):   # one folder or several (a run's shader_capture): a key once
         if folder and pathlib.Path(folder).is_dir():
             for p in sorted(pathlib.Path(folder).glob("*.bin")):
-                if p.stem.lower() not in seen:
-                    seen.add(p.stem.lower())
-                    cs.append(container_at(p.read_bytes(), 0, int(p.stem, 16)))
+                key = int(p.stem, 16)
+                if key not in seen and (c := container_at(p.read_bytes(), 0, key)):
+                    seen.add(key)
+                    cs.append(c)
 
     def text_name(text):
         if text not in names:
@@ -633,20 +697,23 @@ def c_table(image, base, blobs=None, code=None):
             if text is not None:
                 wants.append((text, "ps_5_0" if c["kind"] == "ps" else "vs_5_0"))
                 if c["kind"] == "vs":
-                    wants.append((gs_rect(sh), "gs_5_0"))
+                    wants.append((shader_extra.gs_rect(sh), "gs_5_0"))
         bc.run(wants)
     rows = []
     for c, sh, text, why in found:
         if text is None:
-            rows.append('    {0x%08xu, %d, 0, 0, 0, 0, {0}, "%s", 0, 0, 0, 0},' % (c["addr"], c["kind"] == "ps", why.replace("\\", "").replace('"', "'")))
+            rows.append('    {0x%08xu, %d, 0, 0, 0, 0, {0}, "%s", 0, 0, 0, 0, 0ull, 0, 0, {0}, 0, 0, 0x%08xu, 0, 0},' % (
+                c["addr"], c["kind"] == "ps", why.replace("\\", "").replace('"', "'"), shader_extra.ucode_hash(c)))
             continue
-        gtext = gs_rect(sh) if c["kind"] == "vs" else None
+        gtext = shader_extra.gs_rect(sh) if c["kind"] == "vs" else None
         gs = text_name(gtext) if gtext else "0"
         made = c["addr"] >= MADE and c["kind"] == "vs"
         fetch = ", ".join("%du" % (o + 1) for o in sh.fetch_at) if made and sh.fetch_at else "0"
         co, cl = bc.place(text, "ps_5_0" if c["kind"] == "ps" else "vs_5_0") if bc else (0, 0)
         go, gl = bc.place(gtext, "gs_5_0") if bc and gtext else (0, 0)
         rows.append(shader_cuse.row(c, sh, text_name(text), gs, fetch, (co, cl, go, gl), text))   # cgrp: the constants it reads (XB_CONST_USE)
+    if report:
+        shader_extra.report(found, bc, shader_extra.gs_rect, report)
     out += ["", "const XbShader xb_shader_table[] = {"] + (rows or ["    {0, 0, 0, 0, 0, 0}"]) + ["};",
             "const unsigned xb_shader_count = %d;" % len(rows), ""]
     if bc:
@@ -664,7 +731,7 @@ def convert_all(image, base, outdir):
     for c in find_containers(data, base):
         sh = Shader(c)
         entry = {"addr": "%08x" % c["addr"], "kind": c["kind"], "constants": [list(k) for k in sh.ctab],
-                 "embedded_constants": sh.nlit, "slots": sh.nslots}
+                 "embedded_constants": sh.nlit, "slots": sh.nslots, "ucode_hash": "%08x" % shader_extra.ucode_hash(c)}
         try:
             text = sh.hlsl()
             name = "%s_%08x.hlsl" % (c["kind"], c["addr"])
@@ -702,9 +769,13 @@ def main():
     ap.add_argument("--c-table", help="write the C table the port links (xb_shader_table) to this file")
     ap.add_argument("--packs", help="the game's data folder: write every shader container in its .gz packs to --blobs as <key>.bin")
     ap.add_argument("--blobs", help="the folder of <key>.bin containers (the workspace folder shaders, which gen_xbox.py reads)")
+    ap.add_argument("--packs-raw", action="store_true", help="with --packs: every file under the folder, not only .gz packs (shader files read as they are)")
+    ap.add_argument("--verify", action="store_true", help="convert and compile every container of --image and --blobs (;-separated folders), "
+                    "write shaders.json to --out, print the counts; exit 1 on any refusal or compile failure")
+    ap.add_argument("--cache", help="with --verify: the bytecode cache folder (default --out/shader_cache)")
     a = ap.parse_args()
     if a.packs:
-        found, clash = pack_blobs(a.packs)
+        found, clash = pack_blobs(a.packs, a.packs_raw)
         pathlib.Path(a.blobs).mkdir(parents=True, exist_ok=True)
         for k, blob in found.items():
             pathlib.Path(a.blobs, "%08x.bin" % k).write_bytes(blob)
@@ -713,6 +784,11 @@ def main():
         survey(a.image, int(a.base, 0))
     if a.c_table:
         pathlib.Path(a.c_table).write_text(c_table(a.image, int(a.base, 0)), encoding="utf-8", newline=NL)
+    if a.verify:
+        out = pathlib.Path(a.out or ".")
+        out.mkdir(parents=True, exist_ok=True)
+        blobs = [x for x in (a.blobs or "").split(";") if x.strip()]
+        sys.exit(0 if shader_extra.verify(c_table, a.image, int(a.base, 0), blobs, a.cache or str(out / "shader_cache"), out / "shaders.json") else 1)
     if a.out:
         report, bad = convert_all(a.image, int(a.base, 0), a.out)
         print("%d shaders, %d converted" % (len(report), sum(1 for r in report if "file" in r)))

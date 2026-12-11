@@ -55,20 +55,23 @@ class CallS:
     """A call to another original function: TcArgs fields from args [(field, index, expr)], then the callee's
     result in r3 (tc_call) or f1 (tc_callf). kind: 'r' / 'f', or None until passes.choose_calls decides from what
     is read after the call. auto: the argument registers are chosen by passes.fill_auto_args."""
-    __slots__ = ("target", "args", "kind", "auto", "addr", "note", "selfc")
+    __slots__ = ("target", "args", "kind", "auto", "addr", "note", "selfc", "state")
 
     def __init__(self, target: Expr, args, addr, auto=False, kind=None):
         self.target, self.args, self.addr, self.auto, self.kind = target, list(args), addr, auto, kind
         self.note = None
-        self.selfc = False                    # a call of its own entry: px_rec(params..., sp_), args ("p", name, e)
+        self.selfc = False
+        self.state = frozenset()              # guest registers shared across recursive frames
 
     def reads(self):
-        out = self.target.vars()
+        out = self.target.vars() | self.state
         for _, _, e in self.args:
             out |= e.vars()
         return out
 
     def writes(self):
+        if self.selfc:
+            return self.state
         if self.note == "both":
             return {"r3", "f1"}
         if self.kind == "r":
@@ -175,11 +178,12 @@ class Switch:
 class Ret:
     """return e. xr: the callee-saved registers the function wrote, [(k, "r" or "f", expr)], each reported at exit
     (tc_xr / tc_xrf): the strict judge's exit frame holds r14..r31 and f14..f31."""
-    __slots__ = ("e", "xr")
+    __slots__ = ("e", "xr", "state")
 
     def __init__(self, e=None, xr=None):
         self.e = e
         self.xr = list(xr or [])
+        self.state = frozenset()
 
     def writes(self):
         return set()
@@ -188,7 +192,7 @@ class Ret:
         return []
 
     def reads(self):
-        out = self.e.vars() if self.e is not None else set()
+        out = (self.e.vars() if self.e is not None else set()) | self.state
         for _, _, x in self.xr:
             out |= x.vars()
         return out

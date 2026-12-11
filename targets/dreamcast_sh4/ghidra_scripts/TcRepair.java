@@ -13,7 +13,7 @@ final class TcRepair {
         boolean[][] which = {g.lowWhich, g.giWhich};
         for (int k = 0; k < 2; k++) {
             for (int i = 0; regs[k] != null && i < regs[k].length; i++) {
-                long d = faultAddr - regs[k][i];
+                long d = (int) (faultAddr - regs[k][i]);  // signed 32-bit, as repairVec
                 if (!which[k][i] || d < -0x100 || d >= TcInputs.GEN_MAX_OFFSET || g.genOwned(regs[k][i])) continue;
                 regs[k][i] = g.genChunk(v, d);
                 return true;
@@ -27,7 +27,7 @@ final class TcRepair {
     // time the faulting offset then holds a harvested compare constant (a fetched record's tag or opcode).
     static boolean ret(TcVectors g, TcInputs.Vec v, long faultAddr, int used, List<Long> consts, Random h) {
         for (int k = Math.min(used, v.rets.length) - 1; k >= 0; k--) {
-            long d = faultAddr - v.rets[k];
+            long d = (int) (faultAddr - v.rets[k]);
             if (d < -0x100 || d >= TcInputs.GEN_MAX_OFFSET || g.genOwned(v.rets[k])) continue;
             int n = v.patchAddr.size();
             v.rets[k] = g.genChunk(v, d);
@@ -234,5 +234,22 @@ final class TcRepair {
             b.append(String.format(" [pc %s: %d bytes @%s = %s]", TcBase.hex(ld[0]), ld[2], TcBase.hex(ld[1]), TcBase.hex(ld[3])));
         }
         return b.toString();
+    }
+
+    // The most repairs one vector gets: MAX_REPAIRS (MAX_REPAIRS_RESCUE in the wide rescue), or the "repairs" limit of a
+    // function project.json "oracle_limits" lists (script arg 14's fifth field, core/oracle_limits; tools/tx_repairs.py
+    // lists one whose tries ran out of repairs). A walk over a table of pointers needs one repair per entry it
+    // dereferences: twenty entries never fit twelve, so every try was invalid. Read again for each script run (g).
+    private static TcVectors capOf;
+    private static int listedCap;
+
+    static int cap(TcVectors g) {
+        if (capOf != g) {
+            String[] a = g.getScriptArgs();
+            String[] p = a.length > 14 && a[14].startsWith("lim:") ? a[14].substring(4).split("_") : new String[0];
+            listedCap = p.length > 4 ? Integer.parseInt(p[4]) : 0;
+            capOf = g;
+        }
+        return Math.max(g.wide ? TcVectors.MAX_REPAIRS_RESCUE : TcVectors.MAX_REPAIRS, listedCap);
     }
 }

@@ -7,7 +7,7 @@ JSON line. Nothing here starts Ghidra or a judge.
   core/callee_drift), and the onboarding verdicts (.work/onboard/*.json). A manifest holds each file's size and sha1.
 - plant PROJECT DIR SHA1: on a helper, DIR/pack.tgz checked, unpacked, checked against its manifest, the home folder's
   paths rewritten to this one (onboard_move_ops.fixup), the Ghidra project's owner made this machine's user (Ghidra
-  opens a project only for the user in its .rep/project.prp OWNER: "NotOwnerException: Project is owned by alice" on
+  opens a project only for the user in its .rep/project.prp OWNER: "NotOwnerException: Project is owned by svjkr" on
   MAGNUS, whose user is another; the project itself is unchanged, so no import or analysis again), then put in place as PROJECT/decomp and PROJECT/.work/onboard
   (a helper's folder is its own, .work/rawc-share in the game's folder there; an older plant is replaced).
 - pack WS OUT MACHINE ACKED: on a helper, what it recorded since the last pack the home machine took (ACKED: that

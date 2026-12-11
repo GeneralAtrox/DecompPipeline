@@ -117,9 +117,17 @@ def setup(cfg, force=False):
     ghidra_server.stop_all()
     if cfg.get("fsca_table"):
         write_fsca_table()
+    cloned = ghidra_slotcopy.clone_overlay_base(cfg, paths.GHIDRA_PROJECT, paths.GHIDRA_NAME, paths.ROOT)
+    if cloned:
+        ov_file, ov_base = cloned
+        args = ["-process", cfg["binary_path"].name, "-noanalysis",
+                "-scriptPath", f"{paths.sync_scripts()};{setup_phases.TOOLS_SCRIPTS}",
+                "-postScript", "TcOverlay.java", str(ov_file), ov_base]
+    else:
+        args = ["-import", str(binary), *import_args(cfg), "-scriptPath", str(paths.sync_scripts()),
+                "-preScript", "TcSetup.java", *setup_script_args(cfg)]
     setup_phases.run(_headless, cfg, [  # the decode check and phase seconds of this one launch (core/setup_phases)
-        "-import", str(binary), *import_args(cfg), "-scriptPath", str(paths.sync_scripts()),
-        "-preScript", "TcSetup.java", *setup_script_args(cfg), *(["-postScript", "TcSeed.java"] if cfg.get("seed_functions") else []),
+        *args, *(["-postScript", "TcSeed.java"] if cfg.get("seed_functions") else []),
         *fixups(cfg), "-postScript", "TcCatalog.java", str(paths.CATALOG), str(paths.CODE_RANGES), str(paths.FUNCTION_BODIES),
     ], "ghidra_setup.log", timeout=whole_timeout(cfg))
     catalog_fixups.require_settled(cfg)

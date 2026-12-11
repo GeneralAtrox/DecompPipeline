@@ -81,6 +81,43 @@ public class TcTail {
         if (c != null) pr.add(c);
         Address on = runOn(in);
         if (on != null && prog.getFunctionManager().getFunctionAt(on) != null) pr.add(on);
+        Address far = farJump(prog, in);
+        if (far != null) {
+            pr.add(far);
+            work.add(far);
+        }
+    }
+
+    // An unconditional jump to another function's entry whose code pops a PR it never saved: no tail call (a tail
+    // call's callee returns with the PR it got) but a far branch inside this function, its frame still allocated:
+    // SHC's `mov.l @(disp,PC),r3; jmp @r3` where bra cannot reach, with Ghidra splitting a function at the target.
+    // SA2 STG13 8c501d4c jumps to 8c5033be, whose code ends in 8c501d4c's own epilogue (8c5033fa, already a shared
+    // tail). Mocked as a tail call, the oracle's callee returned to the PR of the body's last call and ran on from there,
+    // and the C (a tail call that returns) left the callee-saved registers unrestored. Followed like a run-on.
+    static Address farJump(Program prog, Instruction in) {
+        FlowType ft = in.getFlowType();
+        if (in.isInDelaySlot() || ft.hasFallthrough() || ft.isConditional() || !(ft.isJump() || ft.isCall())) return null;
+        FunctionManager fm = prog.getFunctionManager();
+        Function own = fm.getFunctionContaining(in.getAddress());
+        Set<Address> to = new LinkedHashSet<>(Arrays.asList(in.getFlows()));
+        for (Reference r : in.getReferencesFrom()) if (r.getReferenceType().isFlow()) to.add(r.getToAddress());
+        for (Address t : to) {
+            Function g = fm.getFunctionAt(t);
+            if (g != null && g != own && popsForeignPr(prog, g)) return t;
+        }
+        return null;
+    }
+
+    // g's code restores PR from the stack (`lds.l @r15+,pr`) and never saves it (`sts`/`sts.l pr`): it returns
+    // through a frame some other code pushed.
+    static boolean popsForeignPr(Program prog, Function g) {
+        boolean pops = false;
+        for (Instruction p : prog.getListing().getInstructions(g.getBody(), true)) {
+            String t = p.toString().toLowerCase().replaceFirst("^_", "");
+            if (t.matches("^sts(\\.l)?\\s+pr,.*")) return false;
+            if (t.matches("^lds\\.l\\s+@r15\\+,pr$")) pops = true;
+        }
+        return pops;
     }
 
     // Where `in` runs on to without a jump: its fall-through, or after its delay slot (a call's return, a conditional

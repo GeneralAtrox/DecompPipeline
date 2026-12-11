@@ -105,7 +105,7 @@ u8 *aica_ram(void)
 {
     if (!g_ram_tried) {
         g_ram_tried = 1;
-        g_ram = (u8 *)host_map_fixed(AICA_RAM_BASE, AICA_RAM_SIZE);
+        g_ram = (u8 *)host_map_shared(AICA_RAM_BASE, AICA_RAM_SIZE, AICA_RAM_PHYS);
         if (!g_ram) port_log("aica: the sound RAM at %08x cannot be mapped\n", AICA_RAM_BASE);
     }
     return g_ram;

@@ -334,8 +334,10 @@ def simple(e):
 
 
 class Propagator:
-    def __init__(self, fn, entry_vals, track_stack):
+    def __init__(self, fn, entry_vals, track_stack, call_effects=True):
         self.fn, self.entry_vals, self.track = fn, entry_vals, track_stack
+        self.call_effects = call_effects
+        self.targets = {}
 
     def read(self, st: State, e):
         def f(x):
@@ -373,7 +375,7 @@ class Propagator:
         if self.track and in_stack(self.fn, a) and simple(s.val) and s.fn in SIZES:
             st.m[a] = (s.fn, s.val)
 
-    def transfer(self, st: State, sts, rewrite):
+    def transfer(self, st: State, sts, rewrite, probe=False):
         for s in sts:
             if isinstance(s, Comment):
                 continue
@@ -390,12 +392,17 @@ class Propagator:
             elif isinstance(s, Store):
                 self.store(st, s)
             elif isinstance(s, CallS):
+                if probe and not isinstance(s.target, Const) and isinstance(new[0], Const):
+                    self.targets[s.addr] = new[0].v
+                # Scripted callee stores and recursive frames can change guest stack slots.
+                if self.call_effects:
+                    st.m.clear()
                 for w in s.writes():
                     st.kill(w)
                 for k in [k for k, v in st.v.items() if reads_last(v)]:  # the last call's other result moves on
                     st.kill(k)
 
-    def run(self):
+    def run(self, probe=False):
         fn = self.fn
         fn.index()
         order = [b.label for b in fn.blocks]
@@ -436,12 +443,13 @@ class Propagator:
             if b.label not in ins:
                 continue
             st = ins[b.label].copy()
-            self.transfer(st, b.stmts, True)
-            b.term.set_exprs([self.read(st, e) for e in b.term.exprs()])
+            self.transfer(st, b.stmts, rewrite=not probe, probe=probe)
+            if not probe:
+                b.term.set_exprs([self.read(st, e) for e in b.term.exprs()])
             if isinstance(b.term, Switch):
                 st2 = st.copy()
                 st2.kill("g_")
-                self.transfer(st2, b.term.default, True)
+                self.transfer(st2, b.term.default, rewrite=not probe, probe=probe)
 
 
 # -------------------------------------------------------------------------------------------------- liveness
@@ -575,7 +583,7 @@ def choose_calls(fn, notes, returns=None):
     for b in fn.blocks:
         live = live_out(fn, live_in, b)
         for s in reversed(b.stmts):
-            if isinstance(s, CallS) and s.kind is None:
+            if isinstance(s, CallS) and not s.selfc and s.kind is None:
                 r, f = "r3" in live, "f1" in live
                 known = (returns or {}).get(s.target.v & 0xFFFFFFFF) if isinstance(s.target, Const) else None
                 if known in ("r", "f"):

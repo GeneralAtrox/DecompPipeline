@@ -25,6 +25,7 @@ DP = HERE.parents[2]
 sys.path.insert(0, str(DP))
 sys.path.insert(0, str(HERE))
 import slice_compare  # noqa: E402
+from xb_build import run  # noqa: E402  (the build and run moved to xb_build.py)
 
 
 def plant(out, ws_dir, name, pool=False):

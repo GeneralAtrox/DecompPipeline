@@ -46,7 +46,7 @@ static void const_check(const float (*v)[256 * 4])
     for (p = 0; p < 2; p++) {
         const float *gpu = xb_gpu_constants((int)p);
         for (k = 0; k < 256 * 4; k++) {
-            u32 w = rd32(s_fetch_dev + 16u * (p ? 376u : 120u) + 4u * k), x;
+            u32 w = rd32(s_fetch_dev + XB_D3D_FLOAT_OFFSET + 0x1000u * p + 4u * k), x;
             if (!cuse_reads(p, k >> 2)) continue;   /* XB_CONST_USE: a register no shader of the draw reads */
             memcpy(&x, &v[p][k], 4);
             if (x != w) s_cc_words++;
@@ -58,7 +58,7 @@ static void const_check(const float (*v)[256 * 4])
             for (j = 0; j < 4; j++) {
                 u32 y;
                 memcpy(&y, &gpu[4 * k + j], 4);
-                bad |= y != rd32(s_fetch_dev + 16u * (p ? 376u : 120u) + 4u * (4 * k + j));
+                bad |= y != rd32(s_fetch_dev + XB_D3D_FLOAT_OFFSET + 0x1000u * p + 4u * (4 * k + j));
             }
             s_cc_regs += bad;
         }
@@ -82,7 +82,7 @@ static void constants_from_device(void)
     int fast = const_fast(), logs = s_log_left > 0 || (s_frame >= 1500 && !said);
     for (p = 0; p < 2; p++) {
         if (fast) {
-            const u8 *src = tc_base + s_fetch_dev + 16u * (p ? 376u : 120u);
+            const u8 *src = tc_base + s_fetch_dev + XB_D3D_FLOAT_OFFSET + 0x1000u * p;
             const __m128i swap = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
             unsigned long long use = t_cuse[p];   /* XB_CONST_USE: the groups of four the draw's shaders read, every one outside a draw (xb_d3d_cuse.h) */
             unsigned long grp;
@@ -112,7 +112,7 @@ static void constants_from_device(void)
                 }
         } else
             for (k = 0; k < 256 * 4; k++) {
-                u32 w = rd32(s_fetch_dev + 16u * (p ? 376u : 120u) + 4u * k);
+                u32 w = rd32(s_fetch_dev + XB_D3D_FLOAT_OFFSET + 0x1000u * p + 4u * k);
                 memcpy(&v[p][k], &w, 4);
                 set[p] += w != 0;
             }

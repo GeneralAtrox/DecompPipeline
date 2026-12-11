@@ -150,6 +150,26 @@ def is_new(game):
     return state_from(verdicts(game)) is None if game.get("dir") else True
 
 
+def coverage_seed(game):
+    """True when this laptop holds the game's lean workspace from an AWS coverage run (decomp/project.json, no Ghidra project:
+    onboard_seed_sync.is_lean), which a boot on another machine sends there once."""
+    ao = str(KIT / "tools" / "AutoOnboard")
+    if ao not in sys.path:
+        sys.path.append(ao)
+    import onboard_seed_sync
+    return bool(game.get("dir")) and onboard_seed_sync.is_lean(Path(game["dir"]) / "decomp")
+
+
+def step_path(game, m, step=None):
+    """remote_path, and for the boot (step 2) on laptop2 of a game whose LOCATIONS.md has no workspace row there while this laptop
+    holds its coverage workspace (coverage_seed), the folder a new game gets there (gm_hosts.new_game_dir): the boot's sync sends
+    the lean workspace and the disc there (onboard_seed_sync), so no Onboard on laptop2 comes first."""
+    p = remote_path(game, m)
+    if p or step != 2 or m != "laptop2" or not coverage_seed(game):
+        return p
+    return gm_hosts.new_game_dir(game, "laptop2")
+
+
 def onboard_path(game, m):
     """remote_path, and for a new game the folder its Onboard makes there (Onboard is the step that sets a game up on a machine).
     A new game counts as new until its Onboard has run on another machine: while its first Onboard runs, the stages it already
@@ -158,11 +178,11 @@ def onboard_path(game, m):
     return remote_path(game, m) or (gm_hosts.new_game_dir(game, m) if m != "Main laptop" and (is_new(game) or there in (None, m)) else None)
 
 
-def picks(game, disc=None, cmd=None):
+def picks(game, disc=None, cmd=None, step=None):
     """Machines to offer: [{m, ok, why}], the default first. A held laptop2 or an unrecorded remote says so plainly.
-    cmd: another step's command builder with the same arguments (Raw C and Boot reuse this)."""
+    cmd: another step's command builder with the same arguments (Raw C and Boot reuse this); step: its number (step_path)."""
     ob = cmd is None  # Onboard itself: every machine is listed, each with one true reason when it cannot take it
-    cmd, where = cmd or command, onboard_path if cmd is None else remote_path
+    cmd, where = cmd or command, onboard_path if cmd is None else (lambda g, m: step_path(g, m, step))
     first = gm_prompt.machine(game["console"])
     out, rest = [], [n for n in gm_hosts.names() if n not in (first, "Main laptop") and not gm_hosts.is_added(n)] if ob else []
     for m in ([first, "Main laptop"] if first != "Main laptop" else ["Main laptop"]) + rest + gm_hosts.added_names():  # then the machines he added

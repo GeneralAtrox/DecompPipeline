@@ -22,13 +22,17 @@ function draw() {
   const html = (S.world.settings ? `<div class="card"><b>${esc(S.world.settings)}</b></div>` : "") + {home, cons: consolesPage, con: consolePage, game: gamePage, queue: queuePage, wiz: wizPage, tr: trPage, mach: machinesPage, store: storagePage, tools: toolsPage, miss: missingPage, bw1: bw1Page}[v]()
     + (S.toast ? `<div class="toast${S.toastErr ? " err" : ""}">${esc(S.toast)}</div>` : "");
   const mainEl = $("main");
-  if (html !== S._lastMain) {
+  const act = document.activeElement;
+  const busyInput = act && mainEl.contains(act) && /^(SELECT|INPUT|TEXTAREA)$/.test(act.tagName) && act.id !== "qf";
+  if (html !== S._lastMain && !busyInput) {
     const top = mainEl.scrollTop, openDet = new Set([...mainEl.querySelectorAll("details[open]>summary")].map(s => s.textContent));
     const listEl = mainEl.querySelector("ul.cl[style*='overflow']"); const listTop = listEl ? listEl.scrollTop : 0;
-    mainEl.innerHTML = html; S._lastMain = html;
+    mainEl.innerHTML = html; S._lastMain = html; S._pendingDraw = false;
     if (openDet.size) mainEl.querySelectorAll("details>summary").forEach(s => { if (openDet.has(s.textContent)) s.parentElement.open = true; });
     const newList = mainEl.querySelector("ul.cl[style*='overflow']"); if (newList && listTop) newList.scrollTop = listTop;
     mainEl.scrollTop = top;
+  } else if (html !== S._lastMain && busyInput) {
+    S._pendingDraw = true;
   }
   $("ov").className = S.dlg ? "on" : "";
   if (S.dlg) { const was = $("dtxt") && document.activeElement === $("dtxt"); $("dlg").innerHTML = S.dlg.type === "task" ? taskDlg() : S.dlg.type === "pause" ? pauseDlg() : noteDlg(); if (!was && $("dtxt")) $("dtxt").focus(); }
@@ -79,6 +83,7 @@ document.addEventListener("input", e => {
   S.dlg[k] = e.target.value; draw();
 });
 document.addEventListener("change", e => { if (e.target.id === "qf") { S.qf = e.target.value; S.qshow = 50; draw(); } });
+document.addEventListener("focusout", () => { if (S._pendingDraw) { S._pendingDraw = false; setTimeout(draw, 80); } });
 document.addEventListener("toggle", async e => {  // the prompt is only made when Details is opened
   const d = e.target; if (!d.open || !d.dataset || !d.dataset.q) return;
   try { const r = await api("/api/prompt/" + d.dataset.q); const p = $("pr-" + d.dataset.q); if (p) p.textContent = r.text; } catch (err) { say(err.message); }

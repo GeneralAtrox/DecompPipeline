@@ -3,7 +3,9 @@ headers: none." and defines a function the game's registry names (the library ma
 targets/dreamcast_sh4/tools/libmatch.py). gen_port.py adds them to game.json "sdk" for the build; game.json is not
 written, and a module the game's own "sources" define a name of is left out (the game's own definition wins).
 
-A module whose header also says "Needs kit modules: M[, M]." brings those modules with it (adxf reads through gdfs).
+A module whose header also says "Needs kit modules: M[, M]." brings those modules with it (adxf reads through gdfs),
+whether it was added here or listed by hand in game.json "sdk" (shc_long and shc_rt bring shc_move, where their block
+moves live; hand_deps).
 The library types such a module names (GDFS, ADXF, SdkProc ...) come from the game's headers when they declare them,
 else from port/sdk/sdk_types.h, which gen_port.py writes into game.h (type_lines) with the prototypes of the
 added modules' functions the registry does not name.
@@ -26,6 +28,7 @@ reads game.json "sdk" as written (and is at its 400-line cap).
 """
 import pathlib
 import re
+import sys
 
 import kit_features
 
@@ -35,6 +38,48 @@ MODS = re.compile(r"Needs kit modules?:\s*([\w, ]+)\.")
 WITH = re.compile(r"Takes over the game's library only with:\s*([\w, ]+)\.")
 TYPEDEF = re.compile(r"typedef\b[^;{]*?\b(\w+)\s*(?:\)\s*\([^;]*\))?\s*;")
 TYPES_H = "sdk_types.h"
+
+
+def guest_adxt(cfg, names, defined_by_game, log=print):
+    """Keep ADXT handles in one implementation while allowing the same module to supply Sofdec."""
+    module = next((p for p in cfg["sdk"] if p.stem == "adx_mw"), None)
+    if module is None:
+        return False
+    native = {n for n, _ in module_protos(module.stem, module.parent.parent) if n.startswith("ADXT_")}
+    starts = {n for n in names if n.startswith("ADXT_Start")}
+    if {"ADXT_Create", "ADXT_StartFname"} <= names and starts <= native and not native & defined_by_game:
+        return False
+    log("gen_port: keeping guest ADXT: the SDK needs ADXT_Create and its file start together")
+    return True
+
+
+def bind_rf_jump(cfg, registry, names):
+    """Use the same RF jump match as a fresh library registry when rebuilding an older one."""
+    if not cfg.get("translator_c") or "rfCreateServer" not in names or "guest_fiber_jump" in names:
+        return
+    from core import xmatch
+    target_tools = str(kit_features.KIT.parent / "targets" / "dreamcast_sh4" / "tools")
+    if target_tools not in sys.path:
+        sys.path.insert(0, target_tools)
+    import libshape
+    for addr, (proto, kind) in libshape.find(xmatch.Image(cfg["decomp"])).items():
+        if kind == "fiber_jump" and addr not in registry.functions:
+            registry.functions[addr] = {"proto": proto, "machine": "dclib", "tier": "shape"}
+            names.add("guest_fiber_jump")
+
+
+def bind_disc_ranges(cfg, registry):
+    """Older library matches named these APIs before the kit provided their prototypes."""
+    names = {"adxf": "ADXF_GetFileRange", "gdfs": "gdFsOpenRange"}
+    replacements = {}
+    for module in cfg["sdk"]:
+        if module.stem in names:
+            name = names[module.stem]
+            proto = dict(module_protos(module.stem, module.parent.parent))[name]
+            replacements[f"u32 {name}(void)"] = proto.rstrip(";")
+    for row in registry.functions.values():
+        if row.get("machine") == "dclib" and row["proto"] in replacements:
+            row["proto"] = replacements[row["proto"]]
 
 
 def kit_types(kit=kit_features.KIT):
@@ -47,7 +92,12 @@ def declared_types(include):
     """The type names the game's readable headers declare (every .h under the include folder)."""
     out = set()
     for h in pathlib.Path(include).rglob("*.h"):
-        text = h.read_text(encoding="utf-8", errors="replace")
+        text = re.sub(r"/\*.*?\*/", "", h.read_text(encoding="utf-8", errors="replace"), flags=re.S)
+        while "{" in text:
+            flat = re.sub(r"\{[^{}]*\}", " ", text)
+            if flat == text:
+                break
+            text = flat
         out |= {m.group(1) for m in TYPEDEF.finditer(text)}
     return out
 
@@ -96,9 +146,26 @@ def auto_modules(kit=kit_features.KIT):
     return out
 
 
+def hand_deps(cfg, kit=kit_features.KIT):
+    """Adds to cfg["sdk"] the kit modules a module listed there names in "Needs kit modules:" (and theirs). They are not
+    "added" modules (no sdk_types.h lines for them): the game's build gets the same functions it had before they moved."""
+    have = {pathlib.Path(p).stem for p in cfg["sdk"]}
+    i = 0
+    while i < len(cfg["sdk"]):
+        f, i = pathlib.Path(cfg["sdk"][i]), i + 1
+        d = MODS.search(" ".join(f.read_text(encoding="utf-8", errors="replace")[:4000].replace("*", " ").split())) \
+            if f.is_file() else None
+        for x in [x.strip() for x in d.group(1).split(",")] if d else []:
+            if x not in have and (pathlib.Path(kit) / "sdk" / f"{x}.c").is_file():
+                cfg["sdk"].append(pathlib.Path(kit) / "sdk" / f"{x}.c")  # its own needs: the loop reaches it too
+                have.add(x)
+
+
 def extend(cfg, names, defined_by_game, log=print, kit=kit_features.KIT):
     """Adds to cfg["sdk"] (module paths) each auto module that defines one of names (the registry's) and none of
-    defined_by_game (the game's own sources). Returns the modules added."""
+    defined_by_game (the game's own sources), after the modules the listed ones need (hand_deps). Returns the modules
+    added."""
+    hand_deps(cfg, kit)
     have = {pathlib.Path(p).stem for p in cfg["sdk"]}
     added, mods = [], auto_modules(kit)
 

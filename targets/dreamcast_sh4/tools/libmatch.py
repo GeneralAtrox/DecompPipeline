@@ -20,8 +20,9 @@ apply: each catalog function of WS whose masked words and constants equal a vari
 name. A name is given only when
   unique     one name fits the place and that name fits no other place, the slots pair consistently (one target
              address per source address, xmatch.pair_slots), and no callee the source names is a function this run
-             names otherwise; a place under MIN_WORDS instructions needs one callee that agrees as well, or a
-             hardware register constant (equal keys: the same register, as syG2FifoIsEmpty's SB_FFST);
+             names otherwise; a place under MIN_WORDS instructions needs one callee that agrees as well, a
+             hardware register constant (equal keys: the same register, as syG2FifoIsEmpty's SB_FFST), or its
+             address slots at the source's own distances from it (liborder.same_layout: Shc_QuickMoveWords);
   calls      several names fit the place (identical masked bytes) or one name fits several places, and a function named
              above calls or points at it from the slot its source names with one of the candidates.
 Names are alias groups (liborder.Groups: the names different sources give one function), so a place two games name
@@ -283,7 +284,8 @@ def match(img, sigs, leave_out=None, level=liborder.DEFAULT_LEVEL, leave_own=Fal
         agree = callee_votes(a, named[a]["name"], named)[0]
         named[a]["agree"] = agree
         hw = any(c[0] == 4 and liborder.is_hw(c[1]) for c in pl[a][0][1])  # reads or writes one named register
-        if pl[a][2] < MIN_WORDS and not agree and not hw:
+        if pl[a][2] < MIN_WORDS and not agree and not hw and not any(
+                v["name"] == named[a]["name"] and liborder.same_layout(a, pl[a], v) for v in cands[a]):
             refused[a] = f"{named.pop(a)['name']}: {pl[a][2]} instructions, no callee that agrees, no hardware register"
     changed = level >= 1
     while changed:  # calls: a named function's source says which candidate a place it reaches is
@@ -303,7 +305,8 @@ def match(img, sigs, leave_out=None, level=liborder.DEFAULT_LEVEL, leave_own=Fal
                         taken.add(cn)
                         changed = True
     if level >= 2:
-        orders = {k: v for k, v in (sigs.get("orders") or {}).items() if liborder.game_of(k) != leave_out}
+        orders = {k: v for k, v in (sigs.get("orders") or {}).items() if liborder.game_of(k) not in (leave_out, own)}  # own: its
+        # order too (2026-12-08: kept, it stopped the api tier naming Dynamite Cop's ADXF/gdFs objects, 17 rows; no title)
         librun.name_objects(img, pl, named, orders, groups, libwrite.kit_protos())  # api tier: no code, kit API
         liborder.propagate(img, pl, named, cands, orders, groups, liborder.Facts(used, groups), level)
         best = {}

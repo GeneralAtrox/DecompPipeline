@@ -9,7 +9,7 @@
 #include <string.h>
 #include "tc_rt_internal.h"
 
-#define MAX_P4 8192 /* bytes; a run storing more distinct bytes there gets a fault */
+#define MAX_P4 16384 /* Speed Devils stores 9,216; bytes; a run storing more distinct bytes there gets a fault */
 
 typedef struct {
     u32 addr;
@@ -56,6 +56,9 @@ void sh4_ocbi(u32 addr) { (void)addr; }
 void sh4_ocbp(u32 addr) { (void)addr; }
 
 void sh4_ocbwb(u32 addr) { (void)addr; }
+
+/* pref with no queue model (translate.py): the window maps onto RAM here, so the stores have landed; nothing to send. */
+void sh4_pref(u32 addr) { (void)addr; }
 
 /* trapa (translate.py): the oracle stops at it, so no judged vector reaches it; a no-op as the port's handler. */
 void sh4_trapa(u32 imm, u32 addr) { (void)imm, (void)addr; }

@@ -16,8 +16,15 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
     (void)f1;
     (void)imp;
     switch (imp->ord) {
-    case 310:     /* RtlRaiseException(EXCEPTION_RECORD *): a C++ throw is walked on the game's tables (xb_eh.h); any other raise stops as before */
+    case 310: {   /* RtlRaiseException(EXCEPTION_RECORD *): the legacy debugger thread-name notification is continuable. */
+        u32 rec = (u32)a->r[0];
+        if (rd32(rec) == 0x406D1388u && rd32(rec + 4) == 0 && rd32(rec + 16) == 4 &&
+            rd32(rec + 20) == 0x1000u && rd32(rec + 32) == 0) {
+            *r3 = 0;
+            return 1;
+        }
         return xb_eh_raise(a);
+    }
     case 204: {   /* NtAllocateVirtualMemory(u32 *base, u32 *size, type, protect): first stop, 822bb160's caller: r3, r4 stack
                    * addresses, r5 0x60002000, r6 4 (PAGE_READWRITE) */
         u32 pb = (u32)a->r[0], ps = (u32)a->r[1], want = rd32(pb), size = rd32(ps);
@@ -81,6 +88,7 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
         *r3 = 0;
         return 1;
     case 25:      /* ExTerminateThread(status): first stop 821b9230 ending the game's threads on the way out. A guest thread is a host thread */
+        thread_ended(tc_r13, (u32)a->r[0]);
         ExitThread((DWORD)a->r[0]);
     case 253: {   /* NtWaitForSingleObjectEx(handle, mode, alertable, s64 *timeout): first stop 821ba680 (WaitForSingleObject) under 821af068, on the way out. A negative
                    * timeout is relative, in 100 ns; none means for ever */
@@ -143,6 +151,9 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
                    * Guest memory starts at 0x20000000 and the GPU's addresses are that less the base (fetch constants read back as phys | 0x20000000) */
         *r3 = (u32)a->r[0] & 0x1fffffffu;
         return 1;
+    case 197:     /* MmQueryAllocationSize(address): Full Auto queries a physical texture allocation while unloading the front end. */
+        *r3 = xb_block_size((u32)a->r[0]);
+        return 1;
     case 548:     /* XMACreateContext(u32 *context out): first stop 82a06534 (the XMA driver's voice set-up, each voice's word +0x40) under 82da3600 on
                    * Too Human's thread 82d42b78. The registers are plain memory (xb_game.h); xb_xma_hw.c's silent contexts stand behind them */
 #ifdef XB_XMA_WINDOW
@@ -163,18 +174,34 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
         wr64((u32)a->r[0], ((u64)ft.dwHighDateTime << 32) | ft.dwLowDateTime);
         return 1;
     }
+    case 320: {   /* RtlTimeToTimeFields(const u64 *time, TIME_FIELDS *out) */
+        u64 ticks = rd64((u32)a->r[0]);
+        FILETIME ft = {(DWORD)ticks, (DWORD)(ticks >> 32)};
+        SYSTEMTIME time = {0};
+        u32 out = (u32)a->r[1];
+        if (!FileTimeToSystemTime(&ft, &time)) return 0;
+        wr16(out,      time.wYear);
+        wr16(out + 2,  time.wMonth);
+        wr16(out + 4,  time.wDay);
+        wr16(out + 6,  time.wHour);
+        wr16(out + 8,  time.wMinute);
+        wr16(out + 10, time.wSecond);
+        wr16(out + 12, time.wMilliseconds);
+        wr16(out + 14, time.wDayOfWeek);
+        return 1;
+    }
     case 13:      /* ExCreateThread: xb_imports_thread.h */
         return ex_create_thread(a, r3);
     case 272:     /* ObReferenceObjectByHandle(handle, type, void **out): first stop 821b9618 (set thread processor) with the handle ExCreateThread
                    * gave and the kernel's thread type, then the object goes to KeSetAffinityThread and ObDereferenceObject only: the object
-                   * the game holds is the handle's token */
-        wr32((u32)a->r[2], (u32)a->r[0]);
+                   * the game holds is the thread's block for a thread, else the handle's token (thread_object) */
+        wr32((u32)a->r[2], thread_object((u32)a->r[0]));
         *r3 = 0;
         return 1;
     case 151:     /* KeSetAffinityThread(object, mask, u32 *old): 821b9618, right after the reference; the caller turns the old mask back into a
                    * processor number. The host places the threads: the mask only changes the processor number in the thread's block */
     {
-        u32 pcr = thread_pcr((u32)a->r[0]);
+        u32 pcr = thread_pcr(object_handle((u32)a->r[0]));
         wr32((u32)a->r[2], 1u << (pcr ? rd8(pcr + 0x10cu) : 0));
         if (pcr) set_processor(pcr, (u32)a->r[1]);
         *r3 = 0;
@@ -234,8 +261,8 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
         *r3 = 0;
         return 1;
     }
-    case 146: {   /* KeResumeThread(object): first stop 82a04330 under the XMA driver's start 82a03a30, r3 7ffe2084, the token 272 gave for a thread made suspended. Answers the previous count */
-        HANDLE h = host_handle((u32)a->r[0]);
+    case 146: {   /* KeResumeThread(object): first stop 82a04330 under the XMA driver's start 82a03a30, r3 7ffe2084, the object 272 gave for a thread made suspended. Answers the previous count */
+        HANDLE h = host_handle(object_handle((u32)a->r[0]));
         u32 prev;
         if (!thread_resume(h, &prev)) prev = ResumeThread(h);
         *r3 = prev;
@@ -268,7 +295,10 @@ static int krnl_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
     case 511:     /* XAudioGetSpeakerConfig(u32 *config): first stop 82282ca8 under the audio library's engine start (8229cab0), r3 a stack word. The value
                    * is the kernel's packed record for a stereo output; the game mixes what it says and the host mixes that down */
         wr32((u32)a->r[0], 0x00010001u);
-        port_log("import XAudioGetSpeakerConfig answered stereo\n");
+        {   /* Full Auto asks every frame (6,900 times to Gauntlet): logged once */
+            static LONG once;
+            if (!InterlockedExchange(&once, 1)) port_log("import XAudioGetSpeakerConfig answered stereo (logged once: the game asks again every frame)\n");
+        }
         *r3 = 0;
         return 1;
     case 499:     /* XAudioRegisterRenderDriverClient(struct { routine, context } *, u32 *driver out): first stop 82282ca8, r3 a stack block, r4 2001f5d0

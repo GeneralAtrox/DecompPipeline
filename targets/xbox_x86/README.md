@@ -17,7 +17,7 @@ DecompPipeline's original Xbox target. Design, measurements, staged plan and the
 | Kit path (`tools/kit_catalog.py`, `census_starts.py`, `disc_xbe.py`, `hooks.py`, `xb_prepare.py`, `tools/kit_harness.py`, `xb_check.py`, `tools/xb_build.py`) | catalogue files; `decomp.py prepare` and `tools/prepare_list.py` without Ghidra (dev and hidden vectors, the Ghidra key where a machine has one); `decomp.py check` per set with MSVC or clang; `tools/wave.py run --game WS --stop-after translate`; ledger rows; `batch_summary.py` |
 | Planted faults (`tools/xb_plants.py`) | the target's plants as mutants for the kit's `tools/mutation_check.py --planted` |
 | x87 (`decode_x87.py`, `lift_x87.py`, `runtime/xb_x87*.c`, `xbref/x87.py`, `fpu.py`, `x87_check.py`) | exact 80-bit integer arithmetic at 24, 53 and 64 bits; transcendentals are not translated; `slice_judge.py selfcheck N` checks xbref against a second oracle |
-| MMX | not built |
+| MMX (`decode_mmx.py`, `lift_mmx.py`, `runtime/xb_mmx.h`, `xbref/ops_mmx.py`) | the plain MMX set and the Pentium III additions, cvtpi2ps/cvtps2pi/cvttps2pi; mm n is the significand of x87 physical register n, so an MMX function's x87 state (tags, TOP, registers) is compared and it is judged against xbref alone, like x87 |
 
 ## Commands
 

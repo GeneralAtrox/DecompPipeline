@@ -33,22 +33,51 @@ static void vtx_out_done(float *v)
 static void vtx_convert_old(const XbDecl *d, unsigned n, unsigned nat, u32 p, u32 stride, float *v)
 {
     unsigned i, k;
+#ifdef XB_D3D_HEADERS_2417
+    const XbShader *vs = xb_shader_find(s_vs_container);
+    u32 divisor = vs ? vs->fetch_divisor : 0, quotient = vs ? vs->fetch_quotient : 0;
+#endif
     for (i = 0; i < n; i++) {
         for (k = 0; k < nat; k++) {
             float *o = v + ((size_t)i * nat + k) * 4;
-            u32 at = p + i * stride + d->el[k].offset, fmt = d->el[k].type & 0x3F, c;
+            u32 at = p + i * stride + d->el[k].offset, fmt = d->el[k].type & 0x3F;
             o[3] = 1.0f;
             if (d == &s_from_fetch) {   /* the selects: 0..3 a component, 4 zero, 5 one; 7 kept, which the HLSL never reads */
                 float f[4];
                 unsigned m;
                 if (s_from_stream[k]) at = s_from_index[k] ? stream_indexed(k, v + (size_t)i * nat * 4, i) : stream_vertex(s_from_stream[k], i, d->el[k].offset, s_from_w2[k]);
                 if (!at) f[0] = f[1] = f[2] = 0.0f, f[3] = 1.0f;
-                else if (!fetch_components(at, s_from_w1[k], f)) { free(v); xb_stop("d3d_draw", "a vertex fetch format the host has no case for", s_from_w1[k]); }
+                else if (!fetch_adjusted(at, s_from_w1[k], f)) { free(v); xb_stop("d3d_draw", "a vertex fetch format the host has no case for", s_from_w1[k]); }
                 for (m = 0; m < 4; m++) {
                     u32 sel = (s_from_w1[k] >> (3 * m)) & 7u;
                     o[m] = sel < 4 ? f[sel] : sel == 5 ? 1.0f : 0.0f;
                 }
-            } else if (fmt >= 36 && fmt <= 38) {   /* 32-bit float, 1 to 4 of them */
+            }
+#ifdef XB_D3D_HEADERS_2417
+            else {   /* 2417 declaration: format, sign/integer bits 8..9, component selects 10..21. */
+                u32 type = d->el[k].type, stream = d->el[k].stream, swz = type >> 10;
+                float f[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+                unsigned m;
+                if (type == 0xffu) { memcpy(o, f, sizeof f); continue; }   /* an absent declaration semantic reads (0,0,0,1) */
+                if (stream >= sizeof s_stream / sizeof s_stream[0])
+                    xb_stop("d3d_draw", "a vertex declaration stream past the device slots", stream);
+                if (divisor) {
+                    u32 index = s_vindex ? s_vindex[i] : s_vfirst + i;
+                    u32 element = quotient & (1u << k) ? index / divisor : index % divisor;
+                    at = stream_element(stream, element, d->el[k].offset, s_stream[stream].stride / 4u);
+                } else if (stream) at = stream_vertex(stream, i, d->el[k].offset, s_stream[stream].stride / 4u);
+                if (at && !fetch_components(at, (fmt << 16) | ((type & 0x300u) << 4), f)) {
+                    free(v);
+                    xb_stop("d3d_draw", "a vertex element format the host has no case for", type);
+                }
+                for (m = 0; m < 4; m++, swz >>= 3) {
+                    u32 sel = swz & 7u;
+                    if (sel < 4 && (type & 0xc0u) == 0x40u) sel ^= 1u;   /* the 2417 patcher's halfword order */
+                    o[m] = sel < 4 ? f[sel] : sel == 5 ? 1.0f : 0.0f;
+                }
+            }
+#else
+            else if (fmt >= 36 && fmt <= 38) {   /* 32-bit float, 1 to 4 of them */
                 unsigned m, nc = fmt == 38 ? 4 : fmt - 35;   /* 36 one, 37 two, 38 four */
                 for (m = 0; m < 4; m++) o[m] = m < nc ? 0.0f : (m == 3 ? 1.0f : 0.0f);
                 for (m = 0; m < nc; m++) {
@@ -61,8 +90,17 @@ static void vtx_convert_old(const XbDecl *d, unsigned n, unsigned nat, u32 p, u3
                     u32 w = rd32(at + 4 * m);
                     memcpy(&o[m], &w, 4);
                 }
+            } else if (fmt == 31 || fmt == 32) {   /* packed half floats in declaration memory order */
+                float f[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+                u32 swz = d->el[k].type >> 10;
+                unsigned m, nc = fmt == 31 ? 2 : 4;
+                for (m = 0; m < nc; m++) f[m] = half_value(rd16(at + 2 * m));
+                for (m = 0; m < 4; m++, swz >>= 3) {
+                    u32 sel = swz & 7u;
+                    o[m] = sel < 4 ? f[sel] : sel == 5 ? 1.0f : 0.0f;
+                }
             } else if (fmt == 6) {           /* four 8-bit unsigned normalised; D3DCOLOR is ARGB in the word */
-                c = rd32(at);
+                u32 c = rd32(at);
                 o[0] = ((c >> 16) & 255) / 255.0f;
                 o[1] = ((c >> 8) & 255) / 255.0f;
                 o[2] = (c & 255) / 255.0f;
@@ -71,6 +109,7 @@ static void vtx_convert_old(const XbDecl *d, unsigned n, unsigned nat, u32 p, u3
                 free(v);
                 xb_stop("d3d_draw", "a vertex element format the host has no case for", d->el[k].type);
             }
+#endif
         }
     }
 }
@@ -222,6 +261,7 @@ static int vtx_convert_fast(unsigned n, unsigned nat, u32 p, u32 stride, float *
         VxPlan *e = &q[k];
         u32 w1 = s_from_w1[k], rb;
         unsigned long long a0, a1;
+        if ((w1 >> 24) & 63u) goto old;   /* the old loop scales decoded components before applying patched selects */
         e->fmt = (w1 >> 16) & 63u, e->t = ((w1 >> 12) & 1u) | ((w1 >> 13) & 1u) << 1, e->off = s_from_fetch.el[k].offset, e->sz = (s_from_w2[k] & 255u) * 4u;
         switch (e->fmt) {
         case 36: e->nc = 1, rb = 4; break;
@@ -241,7 +281,7 @@ static int vtx_convert_fast(unsigned n, unsigned nat, u32 p, u32 stride, float *
             if (e->off + rb > stride) direct = 0;   /* reads into the next gathered vertex: only the gathered block has those bytes */
             continue;
         }
-        e->base = s_fetch_dev ? rd32(s_fetch_dev + 8u * (0xefu - s_from_stream[k])) & 0x1ffffffcu : 0;
+        e->base = s_fetch_dev ? rd32(s_fetch_dev + XB_VERTEX_FETCH(s_from_stream[k])) & 0x1ffffffcu : 0;
         if (!e->base) goto old;   /* no fetch constant: the old loop, which logs it */
         e->base |= 0x20000000u;
         if (s_from_index[k]) {
@@ -298,7 +338,7 @@ static unsigned long long vx_span(u32 a, u32 n)
     unsigned long long t = 0;
     u32 r = n & 7u, j;
     for (j = 0; j < r; j++) t = t << 8 | rd8(a + (n - r) + j);
-    return vc_mix(vc_mix(data_hash(a, n), t), n);
+    return vc_mix(vc_mix(geometry_hash(a, n), t), n);
 }
 
 /* vcache_key with the per-vertex work taken out. vcache_key hashed the draw's vertex numbers one at a time (a multiply chain a vertex) and walked
@@ -325,7 +365,7 @@ static unsigned long long vcache_key_fast(const XbDecl *d, unsigned n, unsigned 
         if (d != &s_from_fetch) continue;
         h = vc_mix(h, (unsigned long long)s_from_w1[k] << 32 | s_from_w2[k]);
         if (!s_from_stream[k]) continue;
-        base = s_fetch_dev ? rd32(s_fetch_dev + 8u * (0xefu - s_from_stream[k])) & 0x1ffffffcu : 0;
+        base = s_fetch_dev ? rd32(s_fetch_dev + XB_VERTEX_FETCH(s_from_stream[k])) & 0x1ffffffcu : 0;
         h = vc_mix(h, (unsigned long long)s_from_stream[k] << 32 | base);
         if (!base) continue;   /* read as absent, as stream_vertex does */
         sz = (s_from_w2[k] & 255u) * 4u;
@@ -419,7 +459,7 @@ static int vrows_note(unsigned nat)   /* after the conversion: 1 when it read on
     for (k = 0; k < nat && k < 32; k++) {
         u32 base, sz, a0, a1;
         if (!s_from_stream[k] || !s_from_index[k] || s_ix_lo[k] > s_ix_hi[k]) continue;
-        base = (rd32(s_fetch_dev + 8u * (0xefu - s_from_stream[k])) & 0x1ffffffcu) | 0x20000000u, sz = (s_from_w2[k] & 255u) * 4u;
+        base = (rd32(s_fetch_dev + XB_VERTEX_FETCH(s_from_stream[k])) & 0x1ffffffcu) | 0x20000000u, sz = (s_from_w2[k] & 255u) * 4u;
         if ((unsigned long long)base + (unsigned long long)s_ix_hi[k] * sz + s_from_fetch.el[k].offset + 16u > 0x100000000ull) return 0;
         a0 = base + s_ix_lo[k] * sz + s_from_fetch.el[k].offset, a1 = base + s_ix_hi[k] * sz + s_from_fetch.el[k].offset + 16u;
         for (j = 0; j < r.n && r.base[j] != base; j++) {}

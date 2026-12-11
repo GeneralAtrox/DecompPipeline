@@ -100,7 +100,7 @@ s32 ADXF_LoadPartition(s32 ptid, const char *fname, u32 arg3, u32 arg4)
     struct AfsPart *p;
     u8 *ptinfo = (u8 *)(uintptr_t)(guest_ptr(arg4) ? arg4 : arg3);
     s32 most = guest_ptr(arg4) ? AFS_MAX_FILES : (s32)arg4, size = 0, count, sectors;
-    u32 *head = g_head, words;
+    u32 *head = g_head, *entry, words;
     GDFS fs;
     if (ptid < 0 || ptid >= ADXF_MAX_PART || !fname) return ADXF_ERR_PRM;
     fs = gdFsOpen(fname, NULL);
@@ -115,19 +115,20 @@ s32 ADXF_LoadPartition(s32 ptid, const char *fname, u32 arg3, u32 arg4)
     }
     count = (s32)head[1];
     sectors = (8 + 8 * count + GD_SECTOR - 1) / GD_SECTOR;
-    p = &g_part[ptid];
     words = (u32)sectors * (GD_SECTOR / 4);
     if (words > AFS_POOL_WORDS - g_pool_used) {
         port_log("adxf: no room for the table of '%s' (%d files)\n", fname, count);
         gdFsClose(fs);
         return -4;
     }
-    p->entry = g_pool + g_pool_used;
-    g_pool_used += words;
-    if (gdFsSeek(fs, 0, GDD_SEEK_SET) != 0 || gdFsRead(fs, sectors, p->entry) != 0) {
+    entry = g_pool + g_pool_used;
+    if (gdFsSeek(fs, 0, GDD_SEEK_SET) != 0 || gdFsRead(fs, sectors, entry) != 0) {
         gdFsClose(fs);
         return -1;
     }
+    g_pool_used += words;
+    p = &g_part[ptid];
+    p->entry = entry;
     p->lba = gdfs_lba(fs) - (u32)sectors;
     p->count = count < most ? count : most;
     gdFsClose(fs);
@@ -141,18 +142,37 @@ s32 ADXF_GetPtinfoSize(s32 ptid)
     return ptid >= 0 && ptid < ADXF_MAX_PART && g_part[ptid].entry ? ptinfo_size(g_part[ptid].count) : ADXF_ERR_PRM;
 }
 
+static const u32 *afs_entry(s32 ptid, s32 flid)
+{
+    const struct AfsPart *p = ptid >= 0 && ptid < ADXF_MAX_PART ? &g_part[ptid] : NULL;
+    return p && p->entry && flid >= 0 && flid < p->count ? &p->entry[2 + 2 * flid] : NULL;
+}
+
+/* Guest ADXT starts an AFS stream with the frame address and sector count in the mounted partition. */
+s32 ADXF_GetFileRange(s32 ptid, s32 flid, s32 *fad, s32 *sectors)
+{
+    const u32 *entry = afs_entry(ptid, flid);
+    if (!fad || !sectors) return ADXF_ERR_PRM;
+    if (!entry) {
+        *fad = *sectors = -1;
+        return ADXF_ERR_PRM;
+    }
+    *fad = (s32)(g_part[ptid].lba + entry[0] / GD_SECTOR + GD_FAD_OFFSET);
+    *sectors = (s32)(((u64)entry[1] + GD_SECTOR - 1u) / GD_SECTOR);
+    return 0;
+}
+
 /* A file of a loaded partition, by its index. */
 ADXF ADXF_OpenAfs(s32 ptid, s32 flid)
 {
-    const struct AfsPart *p = ptid >= 0 && ptid < ADXF_MAX_PART ? &g_part[ptid] : NULL;
-    u32 ofs;
-    if (!p || !p->entry || flid < 0 || flid >= p->count) {
+    const u32 *entry = afs_entry(ptid, flid);
+    if (!entry) {
         port_log("adxf: no file %d in partition %d (ADXF_OpenAfs)\n", flid, ptid);
         return NULL;
     }
-    ofs = p->entry[2 + 2 * flid];
+    u32 ofs = entry[0];
     if (ofs % GD_SECTOR) port_log("adxf: partition %d file %d at %u is not sector-aligned\n", ptid, flid, ofs);
-    return take(NULL, p->lba + ofs / GD_SECTOR, (s32)p->entry[3 + 2 * flid]);
+    return take(NULL, g_part[ptid].lba + ofs / GD_SECTOR, (s32)entry[1]);
 }
 
 static s32 tell(ADXF f) { return f->fs ? gdFsTell(f->fs) : f->pos; }

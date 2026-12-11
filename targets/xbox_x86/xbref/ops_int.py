@@ -307,7 +307,10 @@ def _jcc(m, ins):
     t = cond(m, ins.mn[1:])
     if m.probe:
         m.tag("T" if t else "N")
-    return ins.ops[0][1] if t else None
+    if not t:
+        return None
+    tgt = ins.ops[0][1]  # outside the body: a conditional tail call (func.walk)
+    return tgt if tgt in m.fn.insns else m.mock(tgt, m.fn.purge, tgt)
 
 
 def _setcc(m, ins):

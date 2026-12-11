@@ -24,6 +24,7 @@ QUEUE = {
     "DreamCast": {"sheets": (".gdi", ".cue"), "aside": "PDBs"},
     "Xbox360": {"sheets": (".iso", ".xex"), "opens": (".7z",), "magic": (b"LIVE", b"PIRS", b"CON "), "loose": True, "job_env": {"DP_XDK_KITS_FROM": "xdk-kits"}},
     "Xbox": {"sheets": (".iso", ".xbe"), "opens": (".7z",), "loose": True, "job_env": {"DP_XBOX_XDK_KITS_FROM": "xdk-kits"}},  # under xbox/
+    "GameCube": {"sheets": (".iso", ".gcm", ".rvz", ".wia", ".ciso"), "loose": True},
 }
 
 
@@ -95,8 +96,9 @@ def loose_rows(con, rows, row, games, taken):
     q, top = QUEUE[con["folder"]], _top(con["folder"])
     if not q.get("loose"):
         return
+    loose_exts = tuple(q.get("opens", ())) or (".7z",)
     try:
-        found = sorted((e.path for e in os.scandir(top) if e.is_file() and e.name.lower().endswith(tuple(q.get("opens", ())))), key=str.lower)
+        found = sorted((e.path for e in os.scandir(top) if e.is_file() and e.name.lower().endswith(loose_exts)), key=str.lower)
     except OSError:
         return
     for path in found:
@@ -132,7 +134,8 @@ def bucket_rows(con, rows, row, games, taken):
             if not k.startswith(pre):
                 continue
             folder, _, name = k[len(pre):].rpartition("/")
-            if folder.split("/")[0].lower() in others or (not folder and not (q.get("loose") and name.lower().endswith(tuple(q.get("opens", ()))))):
+            loose_exts = tuple(q.get("opens", ())) or (".7z",)
+            if folder.split("/")[0].lower() in others or (not folder and not (q.get("loose") and name.lower().endswith(loose_exts))):
                 continue
             key = folder or "/" + name  # a packed disc at the top of the console's prefix is a game by itself
             sizes[key] = sizes.get(key, 0) + s

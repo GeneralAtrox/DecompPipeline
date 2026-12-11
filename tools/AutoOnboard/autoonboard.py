@@ -7,6 +7,7 @@ usage: py -3.12 tools/AutoOnboard/autoonboard.py --console C|all --selfcheck   (
            [--disc IMAGE] [--inputs WS] [--from STAGE | --only STAGE] [--until STAGE] [--dry-run]
            [--here [--user-started: onboard_user.py] | --host laptop2|magnus --remote-project DIR [--remote-dp DIR]] [--seconds N] [--changed WHAT]
        py -3.12 tools/AutoOnboard/autoonboard.py prove --project GAME_DIR ...   (onboard_prove.py: replay, title, launcher)
+       py -3.12 tools/AutoOnboard/autoonboard.py dc-loop --project GAME_DIR ...   (bounded Dreamcast boot to M4)
 Stages, in order: project, machine, disc, extract, census, symbols, boot, register, estimate, translate, gaps, then
   overview. Boot and register come before the long translate pass: the title screen and the launcher first.
   Each writes GAME_DIR/.work/onboard/<stage>.json: status ok | error | not-applicable | stale, numbers, paths, what is
@@ -36,6 +37,7 @@ agents, readable); it starts after this tool's census. tools/game_setup.py - one
 no hard error per missing piece and no overview. The stages call both instead of repeating them.
 """
 import argparse
+from contextlib import nullcontext
 import json
 import os
 import posixpath
@@ -46,9 +48,10 @@ import time
 import traceback
 
 HERE = pathlib.Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE), str(HERE.parent)]  # this folder's modules, then tools/ (wave_game, game_setup, ...)
+sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parents[1])]  # adapters, tools/ and core/
 import onboard_remote, onboard_share, onboard_user, onboard_window  # noqa: E402,E401
 import onboard_stages as S  # noqa: E402
+from core.filelock import locked, write_atomic  # noqa: E402
 
 DONE = ("ok", "not-applicable")
 
@@ -89,6 +92,10 @@ def load(project):
 
 
 def save(project, v):
+    if v["stage"] == "boot":
+        import onboard_dc_bootsplit as BS
+        BS.save_boot(project, v)
+        return
     d = state_dir(project)
     d.mkdir(parents=True, exist_ok=True)
     (d / f"{v['stage']}.json").write_text(json.dumps(v, indent=1) + "\n", encoding="utf-8", newline="\n")
@@ -107,18 +114,19 @@ def drop_from(project, verdicts, name, console=None):
     for later in onboard_window.after(order, name):  # an ASIDE stage (window) makes only itself stale
         verdicts.pop(later, None)
         f = state_dir(project) / f"{later}.json"
-        try:
-            old = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else None
-        except (OSError, ValueError):
-            old = None
-        if isinstance(old, dict) and old.get("status") in DONE + ("stale",):
-            old.update(status="stale", was=old.get("was") or old.get("status"),
-                       stale=f"{S.stamp()}: {name} ran again")
-            f.write_text(json.dumps(old, indent=1) + "\n", encoding="utf-8", newline="\n")
-        elif f.is_file() and not (later == name and isinstance(old, dict) and old.get("status") == "partial"):
-            kept = f.parent / "history"
-            kept.mkdir(exist_ok=True)
-            f.replace(kept / f"{later}-{time.strftime('%Y%m%d-%H%M%S')}.json")
+        with locked(f) if later == "boot" else nullcontext():
+            try:
+                old = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else None
+            except (OSError, ValueError):
+                old = None
+            if isinstance(old, dict) and old.get("status") in DONE + ("stale",):
+                old.update(status="stale", was=old.get("was") or old.get("status"),
+                           stale=f"{S.stamp()}: {name} ran again")
+                write_atomic(f, json.dumps(old, indent=1) + "\n")
+            elif f.is_file() and not (later == name and isinstance(old, dict) and old.get("status") == "partial"):
+                kept = f.parent / "history"
+                kept.mkdir(exist_ok=True)
+                f.replace(kept / f"{later}-{time.strftime('%Y%m%d-%H%M%S')}.json")
 
 
 def verdict(ctx, stage, status, message, **more):
@@ -307,7 +315,7 @@ def remote_batch(ctx, a, names, verdicts):
             print(f"onboard: here: made {m}", flush=True)
     if not getattr(a, "no_sync", False):
         got = onboard_remote.sync(a.host, S.TOOL, dp, ctx.project, a.remote_project, a.disc,
-                                  S.CONSOLES[ctx.console][2], refs=symbol_files(ctx),
+                                  S.CONSOLES[ctx.console][2], refs=symbol_files(ctx), seed="boot" in names,
                                   game_src=sorted(f for g in ("*.c", "*.h") + S.GAME_FONTS for f in (ctx.project / "game_src").glob(g))
                                   if (ctx.project / "game_src").is_dir() else None)  # onboard_sat.GAME_SRC_FILES, and the fonts
         if "error" in got:
@@ -351,6 +359,8 @@ def remote_batch(ctx, a, names, verdicts):
     b = verdicts.get("boot")
     if "boot" in names and "boot" in remote and b and b.get("status") == "ok":
         err = bring_build(ctx, a, b)
+        if res.get("gap_evidence"):
+            err = onboard_remote.bring_gap_evidence(ctx.project, a.host, a.remote_project, b, res["gap_evidence"]) or err
         if err:
             b = dict(b, status="error", message=f"proven on {a.host} but not brought here: {err}. " + b["message"],
                      missing=["the proven build in the local project"], supply="scp from the build box; --only boot again")
@@ -445,7 +455,11 @@ def dry_run(ctx, names):
 
 
 def main(argv=None):
+    press_started = time.monotonic()
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["dc-loop"]:
+        import onboard_dc_loop
+        return onboard_dc_loop.main(argv[1:])
     if argv[:1] == ["prove"]:  # the shared proof command (onboard_prove.py): replay, title frame, launcher check
         import onboard_prove
         return onboard_prove.main(argv[1:])
@@ -570,6 +584,11 @@ def main(argv=None):
             continue
         v = onboard_share.local(ctx, a, st, execute)  # execute; shared with --helper (onboard_share.py)
         save(project, v)
+        if (n == "boot" and console == "dreamcast" and os.environ.get("DP_ONBOARD_REMOTE_PRESS") == "1"
+                and v.get("numbers", {}).get("gap boot")):
+            import onboard_dc_bootsplit as BS
+            BS.wait_in_press(project / "port", a.seconds - (time.monotonic() - press_started))
+            v = load(project)["boot"]
         verdicts[n] = v
         print(f"onboard: {n}: {v['status']}: {v['message'][:200]}", flush=True)
         i += 1

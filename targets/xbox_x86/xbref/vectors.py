@@ -17,7 +17,7 @@ import random
 import re
 import struct
 
-from . import fpu, ops_int, ops_more, ops_sse, x87  # noqa: F401  (register the handlers)
+from . import fpu, ops_bits, ops_int, ops_mmx, ops_more, ops_sse, x87  # noqa: F401  (register the handlers)
 from .machine import ENTRY_ESP, M32, SCR_BASE, SCR_SIZE, STK_SIZE, Fault, Vec
 
 PTR_LO, PTR_N = SCR_BASE + 0x1000, 0x1000  # pointers are PTR_LO + 4k: 4 KB below and 44 KB above stay in the region

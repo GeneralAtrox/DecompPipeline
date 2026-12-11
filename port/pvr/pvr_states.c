@@ -80,12 +80,18 @@ ID3D11BlendState *pvr_blend_state(u32 list, u32 tsp)
     return g_blend[key];
 }
 
-ID3D11DepthStencilState *pvr_depth_state(u32 list, u32 isp)
+u32 pvr_depth_mode(u32 list, u32 isp, int autosort)
+{
+    /* Dreamcast/Dev.Box System Architecture, 3.4.2.1 and 3.4.3. */
+    if (list == PVRX_LIST_PUNCH || (list == PVRX_LIST_TRANSLUCENT && autosort)) return 6u; /* greater or equal */
+    return (isp >> ISP_DEPTH_SHIFT) & 7u;
+}
+
+ID3D11DepthStencilState *pvr_depth_state(u32 list, u32 isp, u32 mode)
 {
     static const D3D11_COMPARISON_FUNC funcs[8] = {
         D3D11_COMPARISON_NEVER,   D3D11_COMPARISON_LESS,      D3D11_COMPARISON_EQUAL,         D3D11_COMPARISON_LESS_EQUAL,
         D3D11_COMPARISON_GREATER, D3D11_COMPARISON_NOT_EQUAL, D3D11_COMPARISON_GREATER_EQUAL, D3D11_COMPARISON_ALWAYS};
-    u32 mode = (isp >> ISP_DEPTH_SHIFT) & 7u;
     int write = list != PVRX_LIST_TRANSLUCENT && !(isp & ISP_ZWRITE_OFF), mark = list != PVRX_LIST_TRANSLUCENT;
     u32 key = mode * 4u + (u32)write * 2u + (u32)mark;
     D3D11_DEPTH_STENCIL_DESC d;

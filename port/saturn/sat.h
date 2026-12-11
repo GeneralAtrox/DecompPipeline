@@ -170,6 +170,7 @@ void sat_call_loaded(void);                  /* sat_call.c: after a load: the ma
 void sat_interp_loaded(void);                /* sat_interp.c: after a load: no interpreted run is open */
 void sat_sys_state(SatSt *io);
 void sat_scu_dev_state(SatSt *io); /* not sat_scu_state: sat_sys.h has that name (the watchdog's report) */
+void sat_scu_timer0_state(SatSt *io);
 void sat_smpc_state(SatSt *io);
 void sat_cd_state(SatSt *io);
 void cdb_state(SatSt *io);

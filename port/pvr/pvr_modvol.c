@@ -12,6 +12,7 @@
  * same parity and inside bits, kept per fragment, between the gather and the resolve. */
 #include <string.h>
 #include "pvr_int.h"
+#include "pvr_fcap.h"
 #include "platform.h"
 #include "pvr_shadow.h"
 #include "pvr_tvolume.h"
@@ -105,6 +106,7 @@ static void draw_range(const PvrScene *s, u32 first, u32 end)
         const PvrBatch *b = &s->batch[i];
         if (!b->count) continue;
         pvr_scissor(b);
+        if (g_pvr_fcap_scene && !pvr_capture_draw(s, b, 0, b->list == PVRX_LIST_TRANS_MOD)) continue;
         ID3D11DeviceContext_Draw(g_gfx.ctx, b->count, b->first);
     }
 }

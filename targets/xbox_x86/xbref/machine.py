@@ -305,6 +305,9 @@ class Machine:
         try:
             while pc != SENTINEL:
                 ins = insns.get(pc)
+                if ins is None and pc in fn.purge:  # falls into the next function: a tail call (func.walk)
+                    pc = self.mock(pc, fn.purge, pc)
+                    continue
                 if ins is None:
                     raise Fault("leaves the body at %08x" % pc)
                 self.steps += 1

@@ -52,6 +52,13 @@ static void show(void)   /* under s_lock: the newest movie, else loading, else t
 
 static void auto_marker(const char *text);
 
+static void flow_marker(const char *what, const char *name)   /* a movie or loading line as XB_AUTO_A's marker text */
+{
+    char t[96];
+    sprintf_s(t, sizeof t, "%s%s", what, name);
+    auto_marker(t);
+}
+
 static void movie_end(Movie *m, const char *why)   /* under s_lock */
 {
     auto_marker("movie end");   /* XB_AUTO_A may start at a movie's end: Too Human's IntroSoundStart comes only after a press */
@@ -103,6 +110,7 @@ void xb_flow_file(const char *name)
                 m->from = port_vblank_count(), m->t = GetTickCount64(), m->played = !_stricmp(s_played, base);
                 port_log("state: movie start %s at %.1f s, vertical blank %u%s\n", m->name, secs(s_t0), m->from, m->played ? "" : " (not by playmovie)");
                 show();
+                flow_marker("movie start ", m->name);
             }
         if (m) m->open++;
     } else {
@@ -110,6 +118,7 @@ void xb_flow_file(const char *name)
             s_loading = 1, s_load_from = port_vblank_count(), s_load_files = 0, s_load_t = GetTickCount64();
             port_log("state: loading start (%s) at %.1f s, vertical blank %u\n", base_of(name), secs(s_t0), s_load_from);
             show();
+            flow_marker("loading start ", base_of(name));
         }
         s_load_files++;
         s_load_last = port_vblank_count();
@@ -157,6 +166,53 @@ void xb_flow_frame(void)
     ReleaseSRWLockExclusive(&s_lock);
 }
 
+/* XB_AUTO_A="<start>><stop>" (the front-end check, never a play run): pad 1's A is pressed for 6 vertical blanks of every 60, from 45 after a
+ * "game:" line or screen whose text holds <start> until one holds <stop>. A recording's presses sit at fixed vertical blanks, and a build that
+ * shows frames faster reaches them before the game is ready (to_menu.ptrec's A at 950 came 3 blanks before the title's load began once draws got
+ * cheaper, 2026-11-11); presses that follow the game's own markers work at any speed. Too Human: "movie end>IntroSoundStop" skips the
+ * rest of the movies and the intro scene and takes the title, and stops before the main menu ("movie end" is the text a movie's end gives).
+ * A game with no flow markers (Full Auto) starts and stops on the movie and loading lines: "movie start <file>", "loading start <file>".
+ * XB_AUTO_BUTTONS=<hex> presses those XInput buttons instead of A (0x1000): 0x1010 is A and Start, for a "Press Start" title */
+static char s_auto_start[48], s_auto_stop[48];
+static volatile LONG s_auto_on, s_auto_set = -1;
+static u32 s_auto_from, s_auto_mask = 0x1000u;
+
+int xb_flow_auto_set(void)
+{
+    if (s_auto_set < 0) {
+        const char *e = getenv("XB_AUTO_A"), *gt = e ? strchr(e, '>') : NULL;
+        if (gt && gt > e && gt[1] && (size_t)(gt - e) < sizeof s_auto_start && strlen(gt + 1) < sizeof s_auto_stop) {
+            memcpy(s_auto_start, e, (size_t)(gt - e));
+            strcpy_s(s_auto_stop, sizeof s_auto_stop, gt + 1);
+            port_log("auto press: A on pad 1 from \"%s\" until \"%s\" (XB_AUTO_A)\n", s_auto_start, s_auto_stop);
+            if (getenv("XB_AUTO_BUTTONS")) s_auto_mask = (u32)strtoul(getenv("XB_AUTO_BUTTONS"), NULL, 16) & 0xFFFFu;
+            if (s_auto_mask != 0x1000u) port_log("auto press: buttons %04x (XB_AUTO_BUTTONS)\n", s_auto_mask);
+            s_auto_set = 1;
+        } else s_auto_set = 0;
+    }
+    return s_auto_set;
+}
+
+u32 xb_flow_auto_a(void)
+{
+    u32 d;
+    if (!s_auto_on) return 0;
+    d = port_vblank_count() - s_auto_from;
+    return d >= 45u && (d - 45u) % 60u < 6u ? s_auto_mask : 0u;
+}
+
+static void auto_marker(const char *text)
+{
+    if (!xb_flow_auto_set()) return;
+    if (!s_auto_on && s_auto_set == 1 && strstr(text, s_auto_start)) {
+        s_auto_from = port_vblank_count(), s_auto_on = 1;
+        port_log("auto press: started at \"%s\", vertical blank %u\n", text, s_auto_from);
+    } else if (s_auto_on && strstr(text, s_auto_stop)) {
+        s_auto_on = 0, s_auto_set = 2;   /* once */
+        port_log("auto press: stopped at \"%s\", vertical blank %u\n", text, port_vblank_count());
+    }
+}
+
 #ifdef XB_FLOW_CALLS
 /* Argument i (from 1) of a call into one of the game's Lua C functions, when it is a string: the stack's base at L+0xc and top at L+8,
  * 8-byte values of a type (4 is a string) and a value, a string's characters 16 bytes into it (Lua 5.0 with a 4-byte number). The other
@@ -182,49 +238,6 @@ static int lua_text(u32 L, unsigned i, char *out, unsigned size)
     }
     out[j] = 0;
     return 1;
-}
-
-/* XB_AUTO_A="<start>><stop>" (the front-end check, never a play run): pad 1's A is pressed for 6 vertical blanks of every 60, from 45 after a
- * "game:" line or screen whose text holds <start> until one holds <stop>. A recording's presses sit at fixed vertical blanks, and a build that
- * shows frames faster reaches them before the game is ready (to_menu.ptrec's A at 950 came 3 blanks before the title's load began once draws got
- * cheaper, 2026-11-11); presses that follow the game's own markers work at any speed. Too Human: "movie end>IntroSoundStop" skips the
- * rest of the movies and the intro scene and takes the title, and stops before the main menu ("movie end" is the text a movie's end gives) */
-static char s_auto_start[48], s_auto_stop[48];
-static volatile LONG s_auto_on, s_auto_set = -1;
-static u32 s_auto_from;
-
-int xb_flow_auto_set(void)
-{
-    if (s_auto_set < 0) {
-        const char *e = getenv("XB_AUTO_A"), *gt = e ? strchr(e, '>') : NULL;
-        if (gt && gt > e && gt[1] && (size_t)(gt - e) < sizeof s_auto_start && strlen(gt + 1) < sizeof s_auto_stop) {
-            memcpy(s_auto_start, e, (size_t)(gt - e));
-            strcpy_s(s_auto_stop, sizeof s_auto_stop, gt + 1);
-            port_log("auto press: A on pad 1 from \"%s\" until \"%s\" (XB_AUTO_A)\n", s_auto_start, s_auto_stop);
-            s_auto_set = 1;
-        } else s_auto_set = 0;
-    }
-    return s_auto_set;
-}
-
-int xb_flow_auto_a(void)
-{
-    u32 d;
-    if (!s_auto_on) return 0;
-    d = port_vblank_count() - s_auto_from;
-    return d >= 45u && (d - 45u) % 60u < 6u;
-}
-
-static void auto_marker(const char *text)
-{
-    if (!xb_flow_auto_set()) return;
-    if (!s_auto_on && s_auto_set == 1 && strstr(text, s_auto_start)) {
-        s_auto_from = port_vblank_count(), s_auto_on = 1;
-        port_log("auto press: started at \"%s\", vertical blank %u\n", text, s_auto_from);
-    } else if (s_auto_on && strstr(text, s_auto_stop)) {
-        s_auto_on = 0, s_auto_set = 2;   /* once */
-        port_log("auto press: stopped at \"%s\", vertical blank %u\n", text, port_vblank_count());
-    }
 }
 
 void xb_flow_call(u32 target, const TcArgs *a)
@@ -264,7 +277,4 @@ void xb_flow_call(u32 target, const TcArgs *a)
             break;
         }
 }
-#else
-int xb_flow_auto_set(void) { return 0; }
-int xb_flow_auto_a(void) { return 0; }
 #endif

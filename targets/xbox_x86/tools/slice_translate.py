@@ -2,10 +2,11 @@
 C runner, the Ghidra answer key and our own reference (xbref) all read. Stand-alone: the kit's own judge path needs
 the oracle scripts of docs/XBOX_X86_TARGET.md.
 
-usage: python slice_translate.py WORKSPACE OUT [--plant NAME] [--sample N] [--procs N]
-Writes OUT/c/ADDR.c for each translated function, OUT/translate.json (every function: translated or the blockers,
-vector statistics, time), OUT/job.txt and OUT/mem.bin. Every translated function is in the job. --sample N keeps
-every Nth function (a trial run). --plant NAME translates one instruction wrongly on purpose (lift.PLANTS): only the
+usage: python slice_translate.py WORKSPACE OUT [--plant NAME] [--sample N] [--only ADDR,ADDR|@FILE] [--procs N]
+Writes OUT/c/ADDR.c for each translated function (with --only or --sample: the chosen ones only), OUT/translate.json
+(every function: translated or the blockers, vector statistics, time), OUT/job.txt and OUT/mem.bin. Every translated
+function is in the job. --sample N keeps every Nth function (a trial run); --only keeps the listed ones (hex, a comma
+list or @FILE with one per line). --plant NAME translates one instruction wrongly on purpose (lift.PLANTS): only the
 planted-fault check uses it.
 
 Job lines per function: F addr; I addr kind defined undefined read (the body's instructions and their flag effects;
@@ -94,7 +95,7 @@ def run(ws_dir, out_dir, plant=None, sample=1, vecs=True, only=None, pool=False,
             open(out / "job_key.txt", "w", encoding="ascii", newline="\n") as key:
         def take(results):
             for addr, rec, c, text in results:
-                if c is not None:
+                if c is not None and (only is None or addr in only):
                     (out / "c" / ("%08x.c" % addr)).write_text(c, encoding="utf-8")
                 if text:
                     job.write(text + "\n")
@@ -147,9 +148,14 @@ def main():
     ap.add_argument("--plant", choices=lift.PLANTS)
     ap.add_argument("--sample", type=int, default=1)
     ap.add_argument("--procs", type=int)
+    ap.add_argument("--only")
     ap.add_argument("--top", type=int, default=30)
     a = ap.parse_args()
-    summary, funcs = run(a.workspace, a.out, a.plant, a.sample, procs=a.procs)
+    only = None
+    if a.only:
+        text = pathlib.Path(a.only[1:]).read_text(encoding="utf-8") if a.only.startswith("@") else a.only
+        only = {int(x, 16) for x in text.replace(",", " ").split() if not x.startswith("#")}
+    summary, funcs = run(a.workspace, a.out, a.plant, a.sample, only=only, procs=a.procs)
     print(json.dumps(summary, indent=1))
     for k, v, alone, n in blockers(funcs)[:a.top]:
         print("%5d functions (%4d alone) %6d instructions  %s" % (v, alone, n, k))

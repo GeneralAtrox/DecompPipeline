@@ -412,7 +412,7 @@ class FunctionTranslator:
                 break
             q -= 4
         if not code:
-            return None
+            return jtab.inline_table(self, i)
         code.reverse()                       # oldest first
         start = code[0].addr
         for r in range(3, 32):
@@ -421,7 +421,7 @@ class FunctionTranslator:
             first = self.mini_eval(code, 0, r, 0)
             if first is None or first == self.mini_eval(code, 0, r, 1):
                 continue
-            n = self.bound_on_paths(start, r, preds)
+            n = jtab.bound_on_paths(self, start, r, preds) or jtab.inline_count(self, i, code, r) or jtab.outline_count(self, i, code, r)
             if n is None or n > 4096:
                 continue
             out = []
@@ -432,7 +432,7 @@ class FunctionTranslator:
                 out.append(ctr)
             else:
                 return jtab.keep(self, i, code, 0, r, out)
-        return None
+        return jtab.inline_table(self, i)
 
     def preds_in_body(self):
         """Address -> the addresses control comes to it from: the one before when that falls through, every branch in the
@@ -456,31 +456,6 @@ class FunctionTranslator:
             for t in targets:
                 preds.setdefault(t, set()).add(site)
         return preds
-
-    def bound_on_paths(self, start, r, preds):
-        """N + 1 when every way back from start meets the same cmplwi r,N before anything writes r (a call writes r0 and
-        r3..r12); None otherwise, or when a way reaches the entry."""
-        bounds, seen, work = set(), set(), sorted(preds.get(start, ()))
-        if not work:
-            return None
-        while work:
-            q = work.pop()
-            if q in seen:
-                continue
-            seen.add(q)
-            if len(seen) > 4000 or not self.in_body(q):
-                return None
-            x = self.dol.insn(q)
-            if x.op == "cmpli" and x.l == 0 and x.ra == r:
-                bounds.add(x.uimm + 1)
-                continue
-            if r in gpr_writes(x) or (getattr(x, "lk", 0) and (r == 0 or 3 <= r <= 12)):
-                return None
-            back = preds.get(q)
-            if not back or q == self.entry:
-                return None
-            work.extend(back)
-        return bounds.pop() if len(bounds) == 1 else None
 
     def mini_eval(self, code, at, reg, idx, trace=None):
         """CTR after code (straight-line, oldest first) with GPR reg = idx from code[at] on; None when it does not
@@ -815,7 +790,7 @@ class FunctionTranslator:
                 cases = []
                 for t in dict.fromkeys(self.tables[a]):
                     cases.append((t, self.label(t)))
-                s2, t = self.tail(Var("g_", "u32"), a)
+                s2, t = self.tail(ctr, a)   # no case: the CTR the code loaded, all 64 bits
                 return Switch(ctr, cases, s2 + [t])
             s2, t = self.tail(ctr, a)
             if always:

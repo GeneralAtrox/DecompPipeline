@@ -1,7 +1,14 @@
 """Slot units for gen_overlays.py (runtime/overlay.h): code the game loads at any align boundary of a region (one file,
 several places, as a fighter's per-character code), written once at a canonical base. What differs from a fixed unit:
 its extent is the region, its rivals are compared at the same offset from their bases, and its translator C takes the
-addresses it folded in off its own position (rebase_text; tc_call sets tx_ovl_delta)."""
+addresses it folded in off its own position (rebase_text; tc_call sets tx_ovl_delta).
+
+A name-headed unit (its workspace's project.json "program" has "header", dc_programs.header_base) is an overlay that
+starts with its name and the addresses of its entry functions (a game's stage, boss and menu files sharing one slot,
+onboard_dc_overlays.py). Its header is not an identity window: once the overlay runs, the game writes into the words
+after the name (Sonic Adventure 2's OTHERPRINT reads "OTHERPRI" 04 00 00 00 00 00 00 00 by its second entry call), so a
+window there would stop matching the overlay that is still loaded. off_header drops any window that touches the 16 bytes;
+the code windows decide, also between two overlays with one name (STG09.PRS and STG10.PRS are both "STG10")."""
 import json
 import re
 
@@ -95,3 +102,13 @@ def rebased(texts, ok, ranges, folder):
             copy.write_text(new, encoding="utf-8", newline=chr(10))
         texts[a] = t.replace(f'#include "{ok[a].as_posix()}"', f'#include "{copy.as_posix()}"')
     return texts
+
+
+def off_header(u, win, window=16):
+    """The unit's identity windows win without any that touch its 16-byte name header when it is name-headed (module
+    notes). window: gen_overlays.WINDOW (runtime/overlay.h OVERLAY_WINDOW)."""
+    cfg = json.loads((u["ws"] / "project.json").read_text(encoding="utf-8"))
+    if not (cfg.get("program") or {}).get("header"):
+        return win
+    lo = u["ranges"][0][0]
+    return [w for w in win if w[0] + window <= lo or w[0] >= lo + window]

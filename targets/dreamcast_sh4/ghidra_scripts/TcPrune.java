@@ -365,6 +365,8 @@ public class TcPrune extends GhidraScript {
         if (fix) {
             for (Function f : fakes) {
                 Address e = f.getEntryPoint();
+                Instruction atE = listing.getInstructionAt(e);
+                boolean delaySlot = atE != null && atE.isInDelaySlot();
                 AddressSetView body = pooled.containsKey(f) ? pooled.get(f) : whole.get(f);
                 Instruction[] last = new Instruction[1];
                 if (body == null) needsNonCode(listing, e, last);
@@ -372,6 +374,7 @@ public class TcPrune extends GhidraScript {
                 if (tables.contains(e))
                     for (Reference r : getReferencesTo(e))
                         if (r.getReferenceType().isFlow()) currentProgram.getReferenceManager().delete(r);
+                if (delaySlot) continue;  // delay slot belongs to the preceding branch/rts: removing the bogus function keeps both decoded
                 if (body != null) clearListing(body);
                 else if (last[0] != null) clearListing(e, last[0].getMaxAddress());
             }

@@ -16,14 +16,13 @@ return reads the result register(s), and a halt reads everything.
 from __future__ import annotations
 
 import re
+from .text_liveness import VAR, VARS, exposed_reads, text_reads
 
 ARG_FIELD = re.compile(r"\s*a\.(?:r|rlo|fr|s)\[\d+\] = [^;]*;\s*$")     # a call's TcArgs field (fill_call_args)
 CALL_WORDS = re.compile(r"(\btx_call\([^,()]+),[^()]*\)")                # tx_call(target, r0..r7, r15): its target
 
 PASSES = ("shift", "const", "copy", "dce", "inline", "params", "struct")
 U32 = 0xFFFFFFFF
-VAR = r"(?:r1[0-5]|r[0-9]|fr1[0-5]|fr[0-9]|fpul|t|mach|macl|pr)"
-VARS = re.compile(rf"\b{VAR}\b")
 VARSET = {f"r{k}" for k in range(16)} | {f"fr{k}" for k in range(16)} | {"fpul", "t", "mach", "macl", "pr"}
 STATE = {f"r{k}" for k in range(8, 15)}
 SIDE = re.compile(r"\b(?:rd\w*|wr\w*|sq_\w+|tx_call|body|tc_\w+|sh4_\w+|sx8|sx16|CV)\s*\(|@|\bgoto\b|\breturn\b|\bswitch\b|"
@@ -91,39 +90,6 @@ def fold(text):
         v = {"+": a + b, "-": a - b, "&": a & b, "|": a | b, "^": a ^ b,
              "<<": a << b if op == "<<" else 0, ">>": a >> b}[op] & U32
         text = text[:m.start(2)] + lit(v) + text[m.end(4):]
-
-
-def text_reads(lines):
-    """Variables a node's C reads: every variable token except the target of a plain assignment."""
-    out = set()
-    for ln in lines:
-        for piece in ln.split(";"):
-            p = piece.strip().lstrip("{").strip()
-            if p.startswith(("u32 ", "f32 ")):
-                p = p[4:]
-            m = re.match(rf"^({VAR}) = ", p)
-            if m:
-                p = p[m.end():]
-            out |= set(VARS.findall(p))
-    return out
-
-
-def exposed_reads(lines):
-    """Variables a node's C reads before it writes them: text_reads, less what an earlier unconditional plain
-    assignment in the node set (a call node's delay slot `r4 = r14;` before `sq_mark(&sq, r4, ...)`). A write inside
-    braces may not run, so it hides nothing."""
-    out, written, depth = set(), set(), 0
-    for ln in lines:
-        for piece in ln.split(";"):
-            p = piece.strip().lstrip("{").strip()
-            if p.startswith(("u32 ", "f32 ")):
-                p = p[4:]
-            m = re.match(rf"^({VAR}) = ", p)
-            out |= set(VARS.findall(p[m.end():] if m else p)) - written
-            if m and depth == 0 and not piece.strip().startswith("{"):
-                written.add(m.group(1))
-            depth += piece.count("{") - piece.count("}")
-    return out
 
 
 def atomic(e):
@@ -231,6 +197,8 @@ class Simplifier:
         w = set(writes(i))
         if i.delayed and a + 2 in self.ft.insns:
             w |= writes(self.ft.insns[a + 2])
+        if any("fpul = sh4_fpul();" in x for x in self.lines(a)):
+            w.add("fpul")   # a call takes FPUL back from the runtime (translate.fpul_call)
         return w
 
     def next_in_block(self, a):
@@ -365,6 +333,8 @@ class Simplifier:
             if any("@RETURN" in x for x in ls):
                 tail = any("@RETURN_CLEAN" in x for x in ls)     # after a tail call: the callee's r0
                 g |= (ret - {"fr0"} if tail else ret) | ({"pr"} if ft.pr_targets else set())
+                if not tail and ft.fpul_use()[1]:
+                    g |= {"fpul"}   # handed back at exit (translate.fpul_use)
             if args and any("tc_halt" in x for x in ls):     # (a halt reads nothing the caller gave)
                 g |= VARSET
             gen[a] = g

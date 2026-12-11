@@ -159,10 +159,12 @@ static int next_package(u32 out)
 int xb_content_import(unsigned ord, const TcArgs *a, u64 *r3)
 {
     switch (ord) {
-    case 601: {   /* XamContentCreateEx(user, root name, XCONTENT_DATA *, flags, u32 *disposition, u32 *license, cache size, u64 size, overlapped on the stack): first stop
-                   * 821b8280 under 82090c00, flags 0x11. The low bits: 1 create new, 2 create always, 3 open existing, 4 open always, 5 truncate. Disposition 2 made, 1 opened */
+    case 600:     /* XamContentCreate takes the overlapped in r9, without cache or size arguments (Full Auto, 82337c10). */
+    case 601: {   /* XamContentCreateEx adds cache size and content size before the overlapped on the stack.
+                   * The flag low bits: 1 create new, 2 create always, 3 open existing, 4 open always, 5 truncate. Disposition 2 made, 1 opened. */
         char root[64], dir[MAX_PATH];
-        u32 how = (u32)a->r[3] & 0xF, overlapped = (u32)a->s[0], error = 0, disposition = 1;
+        u32 how = (u32)a->r[3] & 0xF, error = 0, disposition = 1;
+        u32 overlapped = (u32)(ord == 600 ? a->r[6] : a->s[0]);
         DWORD at;
         int exists;
         guest_text((u32)a->r[1], root, sizeof root);
@@ -245,14 +247,16 @@ int xb_content_import(unsigned ord, const TcArgs *a, u64 *r3)
         wr32((u32)a->r[6], s_list_token);
         *r3 = 0;
         return 1;
+    case 613:   /* XamContentGetDeviceState(device, overlapped): the storage selector exposes device 1. */
+        *r3 = xb_overlapped_finish((u32)a->r[1], (u32)a->r[0] == 1 ? 0 : ERROR_DEVICE_NOT_CONNECTED, 0);
+        return 1;
     case 592: {   /* XamEnumerate(handle, flags, buffer, size, u32 *count, overlapped): what the list has left. Nothing left is 0x12, the game's normal end of a list */
         u32 n = 0, room = (u32)a->r[3] / CONTENT_DATA_SIZE;
         if ((u32)a->r[0] != s_list_token) xb_stop("content", "a list that is not the content list", (u32)a->r[0]);
-        if ((u32)a->r[5]) xb_stop("content", "an overlapped list", (u32)a->r[5]);
         if (room > s_list_room_items) room = s_list_room_items;
         while (n < room && next_package((u32)a->r[2] + n * CONTENT_DATA_SIZE)) n++;
         if ((u32)a->r[4]) wr32((u32)a->r[4], n);
-        *r3 = n ? 0 : ERR_NO_MORE_FILES;
+        *r3 = xb_overlapped_finish((u32)a->r[5], n ? 0 : ERR_NO_MORE_FILES, n);
         return 1;
     }
     }

@@ -2,6 +2,8 @@
  * a headless or fixed-clock run is checked: no device is opened there. The device's volume is the base's; the WAV file is never scaled.
  *
  * Nearest existing: port/saturn/sat_audio.c (the same output and WAV file; it is that console's, and this kit stands on its own mixer). */
+#include <float.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,6 +67,8 @@ void xb_sound_tick(void)
  * channels, one channel after the other (front left, front right, centre, low frequency, back left, back right), as big-endian floats. It is mixed down
  * to stereo for the same output and WAV file, which then run at 48 kHz. A game that uses XACT has no driver client, so the two never meet */
 enum { DRIVER_RATE = 48000, DRIVER_FRAMES = 256, DRIVER_QUEUE = DRIVER_RATE / 10 };
+static double s_downmix_peak;
+static u64 s_downmix_over, s_driver_clipped;
 static u32 s_driver_frames, s_underruns;   /* s_underruns: frames put when the device had played everything: a gap, heard as a click */
 
 void xb_sound_driver_frame(u32 samples)
@@ -86,13 +90,20 @@ void xb_sound_driver_frame(u32 samples)
         for (unsigned c = 0; c < 6; c++) {
             u32 w = rd32(samples + 4u * (c * DRIVER_FRAMES + i));
             memcpy(&ch[c], &w, 4);
-            if (ch[c] != ch[c]) ch[c] = 0;
+            if (!_finite(ch[c])) ch[c] = 0;
         }
-        float l = ch[0] + 0.7071f * (ch[2] + ch[4]), r = ch[1] + 0.7071f * (ch[2] + ch[5]);   /* the low-frequency channel is left out, as stereo downmixes do */
-        l = l > 1.0f ? 1.0f : l < -1.0f ? -1.0f : l;
-        r = r > 1.0f ? 1.0f : r < -1.0f ? -1.0f : r;
-        out[2 * i] = (s16)(l * 32767.0f);
-        out[2 * i + 1] = (s16)(r * 32767.0f);
+        /* Mix centre and surrounds at -3 dB relative to the fronts. LFE is omitted. */
+        double l = ch[0] + 0.70710678 * ((double)ch[2] + ch[4]);
+        double r = ch[1] + 0.70710678 * ((double)ch[2] + ch[5]);
+        double peak = fmax(fabs(l), fabs(r));
+        s_downmix_peak = fmax(s_downmix_peak, peak);
+        s_downmix_over += (fabs(l) > 1.0) + (fabs(r) > 1.0);
+        /* One fixed headroom gain for every sample: a per-sample limiter moved the gain with the waveform (0.75 down to 0.29 on Too Human's
+         * 3.4x peaks) and added a -12 dBc third harmonic, heard as crackle. What still exceeds full scale saturates */
+        double ol = l * 0.25 * 32767.0, orr = r * 0.25 * 32767.0;
+        out[2 * i] = (s16)fmax(-32767.0, fmin(32767.0, ol));
+        out[2 * i + 1] = (s16)fmax(-32767.0, fmin(32767.0, orr));
+        s_driver_clipped += (abs(out[2 * i]) == 32767) + (abs(out[2 * i + 1]) == 32767);
     }
     s_driver_frames += DRIVER_FRAMES;
     if (s_wav) {
@@ -115,7 +126,15 @@ void xb_sound_close(void)
     u32 pcm, xma;
     xb_sound_counts(&pcm, &xma);
     port_log("sound: %u frames mixed, %u dropped because the device queue was full; %u PCM cues and %u XMA cues played\n", s_mixed, s_dropped, pcm, xma);
-    if (s_driver_frames) port_log("sound: %u frames of the game's own mix (48 kHz) went to the output, %u underruns\n", s_driver_frames, s_underruns);
+    if (s_out) {
+        u32 us = 0, gaps = audio_out_gaps(s_out, &us);
+        port_log("sound: %u device gaps (it played silence mid-sound), %u us missing\n", gaps, us);
+    }
+    if (s_driver_frames) {
+        port_log("sound: %u frames of the game's own mix (48 kHz) went to the output, %u underruns\n", s_driver_frames, s_underruns);
+        port_log("sound: stereo downmix peak %.3f, %llu samples over full scale before the 0.25 headroom, %llu full-scale output samples\n",
+                 s_downmix_peak, (unsigned long long)s_downmix_over, (unsigned long long)s_driver_clipped);
+    }
 #ifdef XB_XMA_WINDOW
     xb_xma_report();
 #endif

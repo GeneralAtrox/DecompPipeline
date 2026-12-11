@@ -46,7 +46,7 @@ static __inline void sat_v2_name_at(const SatPlane *g, u32 px, u32 py, SatV2Name
         nm->vf = (int)((pn >> 31) & 1u);
         nm->hf = (int)((pn >> 30) & 1u);
         nm->sf = ((pn >> 29) & 1u) | ((pn >> 27) & 2u); /* 2-word names carry SPR (bit 29) and SCC (bit 28) */
-        if (cs == 16u) nm->charnum <<= 2;
+        /* the number as it is for 16-dot characters too: only 1-word names shift theirs (VDP2 manual, Yabause) */
     }
 }
 

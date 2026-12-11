@@ -22,13 +22,16 @@
  * as the game's registry has them; and the kit's gdfs module in the game's "sdk" list. */
 #include "game.h"
 #include "platform.h"
+#include "port_config.h"
 #include "media/media.h"
 #include "media/video.h"
 
-#define HANDLES 8u
-#define VOLUME_DEFAULT 0 /* ADX volumes are in 0.1 dB below full, 0 the loudest */
 #define GD_SECTOR 2048
 #define BEHIND_SECTORS 2048 /* 4 MB: a movie this large starts while it is read in (disc_fill.c) */
+
+#ifndef PORT_GUEST_ADXT /* gen_port.py selects the whole ADXT handle API together */
+#define HANDLES 8u
+#define VOLUME_DEFAULT 0 /* ADX volumes are in 0.1 dB below full, 0 the loudest */
 
 static struct {
     int used;
@@ -160,8 +163,10 @@ void ADXT_EntryErrFunc(AdxtErrFunc func, void *obj)
     g_err_obj = obj;
 }
 
-/* The per-frame servers: ADX's stream and the middleware's (Sofdec's) work. */
+/* The per-frame ADX server: the base's media mix advances the streams. */
 void ADXT_ExecServer(void) {}
+#endif
+
 void Mw_ExecServer(void) {}
 
 void mwPlyInitSofdec(MWS_PLY_INIT_SFD *param) { (void)param; }

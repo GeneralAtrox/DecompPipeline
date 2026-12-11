@@ -2,7 +2,7 @@
 function starts: from a linker map when there is one (mapfile.py), else from the census (census_starts.py: calls,
 code pointers, tail jumps; each start records its source). The XBE is parsed, never run.
 
-usage: python catalog_inputs.py <default.xbe> <out_dir> [--map <Default.map>] [--candidates]
+usage: python catalog_inputs.py <default.xbe> <out_dir> [--map <Default.map>] [--candidates] [--port-only]
 Writes out_dir/image.bin (the loaded image from its base), image.json (base, sections, entry, kernel thunk slots,
 libraries), project.json (when there is none), catalog_inputs.json (functions: addr, limit, names, lib, obj, static,
 section, source; "candidates": code nothing refers to, by address) and the kit's catalogue files (kit_catalog.py:
@@ -57,7 +57,7 @@ def write_image(xbe_path, out_dir):
     return x, img, info
 
 
-def build(xbe_path, out_dir, map_path=None, candidates=False):
+def build(xbe_path, out_dir, map_path=None, candidates=False, *, port_only=False):
     out = pathlib.Path(out_dir)
     x, img, info = write_image(xbe_path, out)
     census, cand = None, []
@@ -83,7 +83,8 @@ def build(xbe_path, out_dir, map_path=None, candidates=False):
         stats["census"] = census
     (out / "catalog_inputs.json").write_text(json.dumps(dict(
         functions=funcs, stats=stats, candidates=["%08x" % a for a in cand]), separators=(",", ":")), encoding="utf-8")
-    stats["kit_catalog"] = kit_catalog.write(out)
+    if not port_only:
+        stats["kit_catalog"] = kit_catalog.write(out)
     return info, stats
 
 
@@ -93,9 +94,10 @@ def main():
     ap.add_argument("out_dir")
     ap.add_argument("--map")
     ap.add_argument("--candidates", action="store_true")
+    ap.add_argument("--port-only", action="store_true", help="write the image and starts required by the port")
     a = ap.parse_args()
     try:
-        info, stats = build(a.xbe, a.out_dir, a.map, a.candidates)
+        info, stats = build(a.xbe, a.out_dir, a.map, a.candidates, port_only=a.port_only)
     except (xbe.XbeError, mapfile.MapError) as e:
         print(f"catalog_inputs: {e}")
         return 1

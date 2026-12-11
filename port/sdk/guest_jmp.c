@@ -30,3 +30,5 @@ u32 guest_longjmp(u32 env, u32 value)
 u32 guest_setjmp_b(u32 env) { return guest_setjmp(env); }
 
 u32 guest_longjmp_b(u32 env, u32 value) { return guest_longjmp(env, value); }
+
+u32 guest_fiber_jump(u32 env, u32 value) { return port_guest_fiber_jump(env, value); }

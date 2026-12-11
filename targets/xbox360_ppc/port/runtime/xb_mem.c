@@ -181,6 +181,14 @@ static void ww_written(u32 lo, u32 size)   /* every page of lo..lo+size-1 counts
     ReleaseSRWLockExclusive(&s_ww_lock);
 }
 
+static u64 ww_top(u32 first, u32 last)
+{
+    u64 top = 0;
+    for (u32 page = first; page <= last; page++)
+        if (s_wgen[page] > top) top = s_wgen[page];
+    return top;
+}
+
 u64 xb_mem_write_gen(u32 a, u32 n, u64 *now)
 {
     u32 p0 = a >> 12, p1, i;
@@ -194,19 +202,29 @@ u64 xb_mem_write_gen(u32 a, u32 n, u64 *now)
     p1 = (u32)(((u64)a + n - 1u) >> 12);
     if (p1 - p0 >= XB_WW_PAGES) return ~0ull;
     lo = tc_base + ((size_t)p0 << 12), size = (size_t)(p1 - p0 + 1u) << 12;
-    AcquireSRWLockExclusive(&s_ww_lock);
-    if (GetWriteWatch(0, lo, size, &one, &count, &gran)) top = ~0ull;   /* a look, no reset: most ranges were not written */
-    else if (count) {
-        s_gen++;
-        count = XB_WW_PAGES;
-        if (GetWriteWatch(WRITE_WATCH_FLAG_RESET, lo, size, s_ww_at, &count, &gran) || count >= XB_WW_PAGES)
-            for (i = p0; i <= p1; i++) s_wgen[i] = s_gen;   /* not told which: all of them */
-        else
-            for (i = 0; i < (u32)count; i++) s_wgen[(size_t)((u8 *)s_ww_at[i] - tc_base) >> 12] = s_gen;
+    AcquireSRWLockShared(&s_ww_lock);
+    if (!GetWriteWatch(0, lo, size, &one, &count, &gran) && !count) {
+        top = ww_top(p0, p1);
+        *now = s_gen;
+        ReleaseSRWLockShared(&s_ww_lock);
+        return top;
     }
-    if (!top)
-        for (i = p0; i <= p1; i++)
-            if (s_wgen[i] > top) top = s_wgen[i];
+    ReleaseSRWLockShared(&s_ww_lock);
+
+    /* The one-address probe can also fail if it cannot report all writes.
+     * Always collect under the writer lock, even if another caller collected
+     * the same range while this caller was acquiring it. */
+    AcquireSRWLockExclusive(&s_ww_lock);
+    count = XB_WW_PAGES;
+    if (GetWriteWatch(WRITE_WATCH_FLAG_RESET, lo, size, s_ww_at, &count, &gran)) {
+        ++s_gen;
+        for (i = p0; i <= p1; i++) s_wgen[i] = s_gen;
+        top = ~0ull;
+    } else {
+        if (count) ++s_gen;
+        for (i = 0; i < (u32)count; i++) s_wgen[(size_t)((u8 *)s_ww_at[i] - tc_base) >> 12] = s_gen;
+        top = ww_top(p0, p1);
+    }
     *now = s_gen;
     ReleaseSRWLockExclusive(&s_ww_lock);
     return top;
@@ -229,6 +247,13 @@ void xb_mem_uncommit(u32 at, u32 size)
     VirtualFree(tc_base + lo, hi - lo, MEM_DECOMMIT);
 }
 
+static u32 s_image_base, s_image_size;
+
+int xb_mem_in_image(u32 a, u32 n)
+{
+    return a >= s_image_base && (u64)(a - s_image_base) + n <= s_image_size;
+}
+
 int xb_mem_init(const char *image_path, u32 load_addr)
 {
     FILE *f = NULL;
@@ -249,6 +274,14 @@ int xb_mem_init(const char *image_path, u32 load_addr)
     if (!commit(load_addr, ((u32)n + 0xFFFFu) & ~0xFFFFu)) return 0;
     if (fread(tc_base + load_addr, 1, (size_t)n, f) != (size_t)n) return 0;
     fclose(f);
+    s_image_base = load_addr;
+    s_image_size = (u32)n;
+#ifdef XB_LOW_VIRTUAL_SIZE
+    /* Compatibility for titles that read from the bottom of the 4 KB virtual range.
+     * The null guard remains inaccessible and the startup window is read-only. */
+    if (!VirtualAlloc(tc_base + 0x10000u, XB_LOW_VIRTUAL_SIZE, MEM_COMMIT, PAGE_READONLY)) return 0;
+    pages_mark(0x10000u, XB_LOW_VIRTUAL_SIZE, 1);
+#endif
     if (!commit(0x70000000u, 0x00100000u)) return 0;   /* the main thread's stack (target.json memory.stack) */
     if (!commit(0x7FFF0000u, 0x00010000u)) return 0;   /* the processor control region (r13) and the kernel variables */
 #ifdef XB_XMA_WINDOW
@@ -258,6 +291,10 @@ int xb_mem_init(const char *image_path, u32 load_addr)
      * the one field it has read, nothing else of a kernel thread. */
     wr32(0x7FFF0100u, 0x7FFF1000u);
     wr32(0x7FFF1000u + 0x14cu, GetCurrentThreadId());
+    /* Its process (+0x84, Xenia's X_KTHREAD): the title's one KPROCESS, its quantum (+0xc) 60 as the kernel starts it. Soulcalibur IV's 823c1bb0
+     * (XSetProcessQuantumLength) writes it through the current thread's block, the first fault with nothing there */
+    wr32(0x7FFF1000u + 0x84u, XB_KPROCESS);
+    wr32(XB_KPROCESS + 0xcu, 60);
     xb_tls_new(0x7FFF0000u);
     if (getenv("XB_DATABP")) {
         char *end;
@@ -430,6 +467,17 @@ static void mem_census(unsigned frame)
     ReleaseSRWLockShared(&s_alloc_lock);
 }
 
+u32 xb_block_size(u32 at)
+{
+    u32 size = 0;
+    unsigned i;
+    AcquireSRWLockShared(&s_alloc_lock);
+    for (i = s_live_n; i-- > 0;)
+        if (s_live[i].at == at) { size = s_live[i].size; break; }
+    ReleaseSRWLockShared(&s_alloc_lock);
+    return size;
+}
+
 /* The size of the block given back, 0 when xb_alloc_block did not make it there (it stays) */
 u32 xb_free_block(u32 at)
 {
@@ -492,13 +540,13 @@ void xb_scan_fill(u32 word)
  * guest address and its kind, which the size tells apart (a critical section 48 bytes, an event 8, a host texture 40): Too Human
  * frees a critical section and makes a surface header in its memory, and the texture found by that address was the section,
  * whose first word (made, 1) a resolve then copied from as a texture. Open addressing; 4096 live objects at most. */
-void *xb_host_object(u32 guest, unsigned size)
+void *xb_host_object(u64 key, unsigned size)
 {
     /* Open addressing that grows at three quarters full. It was a fixed 4096 with no way out of the probe: nothing is ever removed, and Too Human's menu
      * makes its 4097th object (a texture, an event, a lock) about frame 120 to 180, after which the probe circled forever holding the lock and every thread
      * that made or looked up one stopped (MAGNUS, 2026-11-05: the render thread inside a draw at 829fcfc0, then inside SetDepthStencilSurface 8274ebf0).
      * The objects are allocated apart from the table, so a pointer handed out stays good when it grows */
-    typedef struct { u32 guest, size; void *obj; } Slot;
+    typedef struct { u64 key; unsigned size; void *obj; } Slot;
     static Slot *tab;
     static unsigned cap, used, bits;   /* cap is 1 << bits; the slot is the hash's top bits */
     static SRWLOCK lock = SRWLOCK_INIT;
@@ -510,20 +558,23 @@ void *xb_host_object(u32 guest, unsigned size)
         Slot *n = (Slot *)calloc(ncap, sizeof *n);
         if (!n) xb_stop("host_object", "no memory for a larger table of host objects", ncap);
         for (k = 0; k < cap; k++)
-            if (tab[k].guest) {
-                for (i = (tab[k].guest >> 2) * 2654435761u >> (32u - nbits); n[i].guest; i = (i + 1u) & (ncap - 1u)) {}
+            if (tab[k].obj) {
+                u32 hash = ((u32)tab[k].key >> 2) ^ (u32)(tab[k].key >> 32);
+                for (i = hash * 2654435761u >> (32u - nbits); n[i].obj; i = (i + 1u) & (ncap - 1u)) {}
                 n[i] = tab[k];
             }
         free(tab);
         tab = n, cap = ncap, bits = nbits;
         if (ncap > 4096u) port_log("host objects: %u in use, table now %u\n", used, ncap);
     }
-    for (i = (guest >> 2) * 2654435761u >> (32u - bits); ; i = (i + 1u) & (cap - 1u)) {
-        if (tab[i].guest == guest && tab[i].size == size) { o = tab[i].obj; break; }
-        if (!tab[i].guest) {
-            tab[i].guest = guest;
+    u32 hash = ((u32)key >> 2) ^ (u32)(key >> 32);
+    for (i = hash * 2654435761u >> (32u - bits); ; i = (i + 1u) & (cap - 1u)) {
+        if (tab[i].obj && tab[i].key == key && tab[i].size == size) { o = tab[i].obj; break; }
+        if (!tab[i].obj) {
+            tab[i].key = key;
             tab[i].size = size;
             o = tab[i].obj = calloc(1, size);
+            if (!o) xb_stop("host_object", "no memory for a host object", size);
             used++;
             break;
         }

@@ -363,13 +363,16 @@ line starts `[clock +seconds-since-start vVERTICAL-BLANK]`:
 
 | Line | Meaning |
 |---|---|
-| `P1 press A`, `P2 stick up-left`, `P1 trigger L release`, `P3 controller connected` | The pads of every player read (4, or up to 8), as the game reads them (from a keyboard or a controller) |
+| `P1 press A`, `P2 stick up-left (-80,-100)`, `P2 rstick right (127,0)`, `P1 trigger L release`, `P3 controller connected` | The pads of every player read (4, or up to 8). Stick lines show the exact host axes when the direction changes (including crossing center), an axis reaches full throw, or an axis moves by 32 units outside center. |
 | `keyboard: press Z (P1 A)`, `keyboard: F11 (full screen on)`, `menu: Display > Full screen` | The keys that act as a pad, the host's keys, the menu bar's choices (the menu's own words) |
 | `window: lost the focus`, `window: resized, output 1920x1440`, `window: close requested (the user closed the window)` | The window |
 | `game_mode: GAME_MODE_DEMO (1) -> GAME_MODE_BATTLE (2)` | A map field marked `"log": true` changed, with the value's name where the readable headers have one. A field that changes more than 6 times in 2 s is summarised (`N more changes in 120 vertical blanks, now V`) |
 | `start state: ...`, `snapshot: ...` | Every field of the map and its counts (`fighters_active=2`), at the start and every 600 vertical blanks |
 | `play summary: shown_fps 143.9 output 2560x1600 frames 8640 tick_ms 1.10/2.30/9.10 draw_ms ...` | Just before `END:`: how the session ran, from the first shown frame to the last (`base/play_stats.c`). The times are median / 99th percentile / worst in ms; tick is the host's work between two vertical blanks without the wait (or a clock nap's sleep), draw the renderer's work behind a shown frame, frame the time between shown frames, make the time to make a shown frame (its tick plus its draw). Followed by `play verdict: pass|fail|none at 60 fps make_ms p99 P (bar 16.67) late L of N shown (R per 1000 of 60 slots, bar 1); 144 aim met|not met: make_ms p99 (aim 6.67) late L2 (R2 per 1000 of 144 slots, aim 1); loading S shown K late machine M`: the 60 fps bar (make p99 against 16.67 ms, missed slots of 60 against 1 in 1,000 shown frames) decides pass or fail, and the 144 fps aim (6.67 ms, slots of 144) follows as information; loading screens counted apart. Exes built before 2026-11-24 write the older line with `(bar 6.67)` and one late count, of 144 slots. Not written by a check run |
 | `END: ...` | The last line. Who ended the run: the window closed by the user, the game's own exit, the build's stop message (a `must_work` stub, a run-time check), `FAULT` with its registers, an unhandled exception (`CRASH`), a CRT abort or invalid parameter, a console close or Ctrl+C |
+
+Xbox 360 play runs also log significant analog changes as `padlog: 401` lines, pairing the host sticks and triggers
+with the XInput values delivered to the game. `XB_PADLOG` enables the same lines in bring-up runs.
 
 A log with no `END:` line ended abruptly: the process was killed from outside (Task Manager, a launcher, a power cut) or
 died where nothing can catch it (a stack overflow, a fast-fail). The next launch says so: it appends `END: missing` to

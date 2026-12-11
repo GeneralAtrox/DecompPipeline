@@ -25,7 +25,7 @@ import tempfile
 PLAY = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(PLAY))
 import saturn_local  # noqa: E402
-REMOTE = "dpwork/play"  # under the remote machine's home folder, C:/Users/user
+REMOTE = "dpwork/play"  # under laptop2's home folder, C:/Users/svjkr
 SSH = ["-o", "ConnectTimeout=3", "-o", "BatchMode=yes", "-o", "LogLevel=ERROR"]
 NO_BUILD = 90
 
@@ -33,7 +33,7 @@ NO_BUILD = 90
 def remote_latest(game):
     """laptop2's latest.txt (first line: the build's folder), "" when it has published none for GAME, or None when
     laptop2 can't be asked. laptop2's ssh shell is cmd."""
-    f = f"C:\\Users\\user\\dpwork\\play\\{game}\\latest.txt"
+    f = f"C:\\Users\\svjkr\\dpwork\\play\\{game}\\latest.txt"
     try:
         r = subprocess.run(["ssh", *SSH, "laptop2", f"if exist {f} (type {f}) else (echo none)"],
                            capture_output=True, text=True, timeout=6)
@@ -93,7 +93,7 @@ def install(game, latest):
 #                                  shared; its master, working tree and untracked files are never touched)
 # then the kit's build.py builds the mirror (what changed only) and port.exe starts on DISC with the same data folder
 # as the published build (play/GAME/data). A build that fails stops here: no older exe is started in its place.
-LIVE_URL = "laptop2:C:/Users/user/dpwork/live"
+LIVE_URL = "laptop2:C:/Users/svjkr/dpwork/live"
 SRC = PLAY / "src"
 KIT_REPO = pathlib.Path(os.environ.get("DECOMP_PIPELINE") or PLAY.parent.parent / "DecompPipeline")
 BUILD_FLAGS = {"Spawn": ["--engine", "--progress"], "PowerStone2": ["--engine", "--progress"],
@@ -114,7 +114,7 @@ def run_git(repo, *args, timeout=60, remote=False):
 
 def remote_live(game):
     """laptop2's live.json as a dict, "" when it has none for GAME, None when it can't be asked."""
-    f = f"C:\\Users\\user\\dpwork\\live\\{game}\\live.json"
+    f = f"C:\\Users\\svjkr\\dpwork\\live\\{game}\\live.json"
     try:
         r = subprocess.run(["ssh", *SSH, "laptop2", f"if exist {f} (type {f}) else (echo none)"],
                            capture_output=True, text=True, timeout=6)

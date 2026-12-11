@@ -154,7 +154,8 @@ def _unary(ins):
 def _shift(ins):
     mn, (d, cnt) = ins.mn, ins.ops
     if mn in ("rcl", "rcr"):
-        raise Unsupported(mn)
+        from . import lift_bits
+        return lift_bits._rc(ins)
     bits = nb(d)
     sb, var = bits - 1, cnt[0] == "r"
     n = None if var else cnt[1] & 31

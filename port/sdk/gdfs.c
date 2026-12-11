@@ -31,9 +31,9 @@
 #define FS_ERR_EOF (-22)
 #define FS_ENTRY_EXISTS 0x01u
 #define FS_ENTRY_DIR 0x02u
+#define FS_HANDLE_READY 1
 #define FS_TRANSFER_DONE 2
 #define GD_SECTOR 2048u
-#define GD_FAD_OFFSET 150u /* frame address = LBA + 150 */
 #define GD_MAX_OPEN 16
 #define GD_MAX_LIST 0x400
 #define GD_NAME 32
@@ -234,12 +234,8 @@ static s32 find_file(const char *fileName, GDFS_DIRREC dirRec, u32 *lba, u32 *si
     return FS_ERR_OK;
 }
 
-GDFS gdFsOpen(const char *fileName, GDFS_DIRREC dirRec)
+static GDFS open_file(const char *name, u32 lba, u32 size)
 {
-    u32 lba, size;
-    int n;
-    if (!fileName || !mount()) return NULL;
-    if (find_file(fileName, dirRec, &lba, &size) != FS_ERR_OK) return NULL;
     for (int i = 0; i < GD_MAX_OPEN; i++) {
         GDFS h = &g_handles[i];
         if (h->used) continue;
@@ -249,12 +245,27 @@ GDFS gdFsOpen(const char *fileName, GDFS_DIRREC dirRec)
         h->sectors = (s32)((size + GD_SECTOR - 1) / GD_SECTOR);
         h->pos = 0;
         h->logged = 0;
-        for (n = 0; n < GD_NAME - 1 && fileName[n]; n++) h->name[n] = fileName[n];
+        int n;
+        for (n = 0; n < GD_NAME - 1 && name[n]; n++) h->name[n] = name[n];
         h->name[n] = 0;
         return h;
     }
-    port_log("gdfs: no free handle for %s\n", fileName);
+    port_log("gdfs: no free handle for %s\n", name);
     return NULL;
+}
+
+GDFS gdFsOpen(const char *fileName, GDFS_DIRREC dirRec)
+{
+    u32 lba, size;
+    if (!fileName || !mount() || find_file(fileName, dirRec, &lba, &size) != FS_ERR_OK) return NULL;
+    return open_file(fileName, lba, size);
+}
+
+GDFS gdFsOpenRange(s32 fad, s32 sectors)
+{
+    if (fad < (s32)GD_FAD_OFFSET || sectors <= 0 || (u32)sectors > 0x7fffffffu / GD_SECTOR || !mount())
+        return NULL;
+    return open_file("sector range", (u32)fad - GD_FAD_OFFSET, (u32)sectors * GD_SECTOR);
 }
 
 void gdFsClose(GDFS gdfs)
@@ -351,16 +362,16 @@ s32 gdFsGetDrvStat(void)
 
 s32 gdFsReqDrvStat(void) { return FS_ERR_OK; }
 
-/* The library's own handle, the one its drive requests (gdFsReqDrvStat) run on: there once gdFsInit has mounted the
- * disc, NULL before. Gd_FsGetHandleStatus is a handle's request status (FS_ERR_ILLHNDL for no handle), and every
- * request here has finished when the call that made it returns. */
+/* The library's own drive handle is available after gdFsInit. File requests are synchronous, so file handles
+ * are ready for another request when the guest stream server checks them. */
 static struct GdfsHandle g_system;
 
 GDFS Gd_GetSystemHandle(void) { return g_mounted ? &g_system : NULL; }
 
 s32 Gd_FsGetHandleStatus(GDFS gdfs)
 {
-    return valid(gdfs) || (gdfs == &g_system && g_mounted) ? FS_TRANSFER_DONE : FS_ERR_ILLHNDL;
+    if (valid(gdfs)) return FS_HANDLE_READY;
+    return gdfs == &g_system && g_mounted ? FS_TRANSFER_DONE : FS_ERR_ILLHNDL;
 }
 
 s32 gdFsDaPlay(s32 firstTrack, s32 lastTrack, s32 repeat)

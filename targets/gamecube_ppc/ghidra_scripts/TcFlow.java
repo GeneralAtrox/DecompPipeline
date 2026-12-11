@@ -155,7 +155,7 @@ public class TcFlow implements TcPassThrough.Flow {
             Blk b = blocks.get(cb.getMinAddress());
             for (Instruction in : listing.getInstructions(cb, true)) {
                 if (vaSave.contains(in.getAddress())) continue;
-                for (PcodeOp op : in.getPcode()) step(b, op, body, depth);
+                for (PcodeOp op : in.getPcode()) step(b, in, op, body, depth);
             }
             CodeBlockReferenceIterator d = cb.getDestinations(monitor);
             while (d.hasNext()) {
@@ -261,11 +261,20 @@ public class TcFlow implements TcPassThrough.Flow {
         if (r != null && !b.def.contains(r)) b.use.add(r);
     }
 
-    void step(Blk b, PcodeOp op, AddressSetView body, int depth) {
+    void step(Blk b, Instruction in, PcodeOp op, AddressSetView body, int depth) {
         int code = op.getOpcode();
         if (code == PcodeOp.CALL || code == PcodeOp.CALLIND) {
             if (code == PcodeOp.CALL) for (String r : reads(op.getInput(0).getAddress(), depth)) use(b, r);
-            else use(b, nameOf(op.getInput(0)));
+            else {
+                use(b, nameOf(op.getInput(0)));
+                // Ghidra may resolve a computed call to one or more functions. Each target's record
+                // observes its arguments before the mock clobbers the caller's volatile registers.
+                for (Reference ref : in.getReferencesFrom()) {
+                    if (ref.getReferenceType().isCall()) {
+                        for (String r : reads(ref.getToAddress(), depth)) use(b, r);
+                    }
+                }
+            }
             Function g = code == PcodeOp.CALL ? prog.getFunctionManager().getFunctionAt(op.getInput(0).getAddress()) : null;
             if (g == null || !isSaveHelper(prog.getListing(), g.getEntryPoint())) b.def.addAll(VOLATILE);
             return;

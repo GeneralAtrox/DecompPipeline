@@ -74,7 +74,8 @@ static int g_flash_set;
 u8 *bios_ram(u32 addr, u32 bytes)
 {
     u32 a = guest_fold(addr);
-    if (!guest_is_ram(addr) || a < RAM_LO || a - RAM_LO >= RAM_BYTES || bytes > RAM_BYTES - (a - RAM_LO)) return NULL;
+    u32 span = a - RAM_LO < RAM_BYTES ? RAM_BYTES - (a - RAM_LO) : guest_rf_stack_span(a);
+    if (!span || bytes > span) return NULL;
     return (u8 *)(uintptr_t)a;
 }
 

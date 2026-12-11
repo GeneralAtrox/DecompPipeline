@@ -1,6 +1,6 @@
 /* xb_imports.c, the imports of XAM, the console's system library (one translation unit with it, for its helpers; here for the 400-line cap) */
 /* With no network: the error the NetDll answers below leave for WSAGetLastError, and a once-per-ordinal log (ordinals below 32) */
-static volatile u32 s_nonet_error;
+static __declspec(thread) u32 s_nonet_error;
 static int ord_once(u32 *said, u32 ord) { u32 bit = 1u << (ord & 31u); if (*said & bit) return 0; *said |= bit; return 1; }
 /* System notifications. Each listener keeps its own queue of those posted in its areas (a bit per area, id >> 25), as the console gives every
  * listener its own copy: one shared queue let whichever of Too Human's six listeners read first take a note meant for another. A listener's host
@@ -43,12 +43,41 @@ static u32 listener_new(u32 mask)
     return t;
 }
 
-static void note_post(u32 id, u32 param)
+static void note_broadcast(u32 id, u32 param)   /* under s_note_lock */
 {
     unsigned k;
-    AcquireSRWLockExclusive(&s_note_lock);
     for (k = 0; k < s_listen_n; k++)
         if (s_listen[k].mask & (1u << (id >> 25))) note_to(k, id, param);
+}
+
+static void note_post(u32 id, u32 param)
+{
+    AcquireSRWLockExclusive(&s_note_lock);
+    note_broadcast(id, param);
+    ReleaseSRWLockExclusive(&s_note_lock);
+}
+
+static int s_storage_ui_open;
+static u32 s_storage_ui_opened_at;
+
+static void storage_ui_open(void)
+{
+    AcquireSRWLockExclusive(&s_note_lock);
+    if (!s_storage_ui_open) note_broadcast(9, 1);   /* XN_SYS_UI */
+    s_storage_ui_open = 1;
+    s_storage_ui_opened_at = xb_frame_number();
+    ReleaseSRWLockExclusive(&s_note_lock);
+}
+
+/* A title can drain its notifications in one update. Give it time to observe the selector as open before reporting it closed.
+ * Full Auto's sign-in scene (820e6cb8) arms its transition only when an update sees the system UI open. */
+void xb_xam_ui_tick(u32 frame)
+{
+    AcquireSRWLockExclusive(&s_note_lock);
+    if (s_storage_ui_open && frame - s_storage_ui_opened_at >= 6u) {
+        s_storage_ui_open = 0;
+        note_broadcast(9, 0);
+    }
     ReleaseSRWLockExclusive(&s_note_lock);
 }
 
@@ -78,6 +107,9 @@ static int xam_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
     (void)f1;
     (void)imp;
     switch (imp->ord) {
+    case 416:     /* XamEnableInactivityProcessing */
+    case 417:     /* XamResetInactivity: the host has no console inactivity timer. */
+        return no_effect(imp, r3);
     case 3:       /* NetDll_socket(1, family, type, protocol): first stop in Too Human, 82d17800 under 8276a398, a VDP socket for a thread it never checks. With no network every socket call fails. The set: bind, ioctlsocket, closesocket follow it */
         s_nonet_error = 0x2742u;   /* WSAENETDOWN */
         *r3 = XB_STATUS(0xFFFFFFFFu);
@@ -94,7 +126,23 @@ static int xam_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
         *r3 = XB_STATUS(0xFFFFFFFFu);
         return 1;
     }
-    case 27:      /* WSAGetLastError() with no network: the last of the answers above, on any thread (the game's network thread is the only caller) */
+    case 15: {    /* NetDll_select(caller, nfds, read, write, except, timeout). The offline kit has no sockets. */
+        int populated = 0;
+        for (unsigned i = 2; i <= 4; ++i) {
+            u32 set = tc_port_address((u32)a->r[i]);
+            if (!set) continue;
+            if (!xb_mem_readable(set, 4u)) {
+                s_nonet_error = 0x271eu;   /* WSAEFAULT */
+                *r3 = XB_STATUS(0xFFFFFFFFu);
+                return 1;
+            }
+            populated |= rd32(set) != 0;
+        }
+        s_nonet_error = populated ? 0x2736u : 0x2726u;   /* WSAENOTSOCK or WSAEINVAL for three empty sets */
+        *r3 = XB_STATUS(0xFFFFFFFFu);
+        return 1;
+    }
+    case 27:      /* WSAGetLastError() returns this thread's last socket error. */
         *r3 = s_nonet_error;
         return 1;
     case 28:      /* WSASetLastError(error) */
@@ -104,6 +152,9 @@ static int xam_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
     case 73:      /* NetDll_XNetGetTitleXnAddr(1, XNADDR *): first stop in Too Human, 82d17738 under 8276a398. An empty address and XNET_GET_XNADDR_NONE: no network */
         memset((u8 *)tc_base + (u32)a->r[1], 0, 36);
         *r3 = 1;
+        return 1;
+    case 75:      /* NetDll_XNetGetEthernetLinkStatus(caller): zero has no XNET_ETHERNET_LINK_ACTIVE bit. */
+        *r3 = 0;
         return 1;
     case 64:      /* NetDll_XNetXnAddrToMachineId(1, XNADDR *, u64 *id): first stop in Too Human, 82d17698 under 8276a398, the empty address of case 73. Id 0 and WSAEINVAL */
         wr64((u32)a->r[2], 0);
@@ -207,14 +258,7 @@ static int xam_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
         wr16(st + 10, (u16)p.ly);
         wr16(st + 12, (u16)p.rx);
         wr16(st + 14, (u16)p.ry);
-        {   /* XB_PADLOG (xb_call.c): each change of player 1's buttons */
-            extern int xb_padlog_on(void);
-            static u32 logged = ~0u;
-            if (!a->r[0] && p.buttons != logged && xb_padlog_on()) {
-                logged = p.buttons;
-                port_log("padlog: 401 wButtons %04x (vertical blank %u)\n", p.buttons, xb_frame_number());
-            }
-        }
+        xb_pad_log((u32)a->r[0], &p);
         *r3 = 0;
         return 1;
     }
@@ -266,7 +310,6 @@ static int xam_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
             wr8(ks + 6, (u8)u);
             if (up) wr32(up, u);
             {   /* the first 64 events go in the log, so a scripted run shows what the game was given (4000 with XB_PADLOG) */
-                extern int xb_padlog_on(void);
                 static int told;
                 if (told < 64 || (told < 4000 && xb_padlog_on()))
                     port_log("import xam#%u keystroke %d: vk %04x %s, user %u (vertical blank %u)\n", imp->ord, ++told, b < 16 ? bit_vk[b] : more_vk[b - 16],
@@ -291,8 +334,12 @@ static int xam_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
         *r3 = 1;
         return 1;
     }
-    case 522:     /* XamUserGetXUID(user, type mask, u64 *): first stop 823290a4 under 821b8198, r3 0, r4 7. The offline xuid of 551; another user stops */
-        if ((u32)a->r[0]) return 0;
+    case 522:     /* XamUserGetXUID(user, type mask, u64 *): first stop 823290a4 under 821b8198, r3 0, r4 7. The offline xuid of 551. Users 1..3 are signed out (528):
+                   * HRESULT_FROM_WIN32(ERROR_NO_SUCH_USER), which XAPI's XUserGetXUID (Full Auto's 82337648, asked for users 0..3 by 82118628) turns back into 0x525 */
+        if ((u32)a->r[0]) {
+            *r3 = (u32)a->r[0] < 4u ? 0x80070525u : 0x80070057u;
+            return 1;
+        }
         wr64((u32)a->r[2], 0xE000000000000001ull);
         *r3 = 0;
         return 1;
@@ -327,20 +374,39 @@ static int xam_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
     case 51:      /* NetDll_XNetStartup(1, XNetStartupParams *): first stop 821e55d0 under 821b6408, the game's network start. Nothing is sent: it succeeds, and each later
                    * network call stops until a caller shows what it needs */
         return no_effect(imp, r3);
+    case 53: {    /* NetDll_XNetRandom(caller, buffer, length) uses the host's random source without opening a network connection. */
+        u32 guest = (u32)a->r[1], length = (u32)a->r[2];
+        u32 start = tc_port_address(guest);
+        *r3 = 0;
+        if (guest && length) {
+            if ((u64)start + length > 0x100000000ull) *r3 = 10014u;   /* WSAEFAULT */
+            else if (BCryptGenRandom(NULL, tc_base + start, length, BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0)
+                *r3 = 10107u;   /* WSASYSCALLFAILURE */
+        }
+        return 1;
+    }
     case 71:      /* NetDll_XNetQosServiceLookup(1, flags, event, XNQOS **): first stop 823298b4 under 82096848, asked every 6 seconds. The port opens no network: non-zero,
                    * WSAENETDOWN, and 82096848 keeps no result */
         *r3 = 0x2742u;
         return 1;
+    case 508:     /* XMsgStartIORequestEx: as 503 with a sixth argument, a 16-byte block {0x80002, 0} (Full Auto 8233ca70); answered as 503 */
     case 503:     /* XMsgStartIORequest(app, message, overlapped, block *, block size): first stop 821b7da0, a thread (8209b848) that tells the console a signed-in
                    * user's context: app 0xfb, message 0xb0006, block { user, 0, 0x8001 (the presence context), value }. Rich presence is what friends see on Live
                    * and nothing reads it back, so it succeeds; any other message stops. 0xb0007 is its partner, a presence property (XUserSetPropertyEx:
                    * user, property id, size, value *), first stop at frame 368 after the quote cards, with no overlapped and the block on the stack (r6 700ff7e0).
                    * Xenia's XGI application answers both with success. An overlapped, when given, is marked done (first word 0) as 715 does */
-        if ((u32)a->r[0] == 0xFBu && ((u32)a->r[1] == 0xB0006u || (u32)a->r[1] == 0xB0007u)) {
-            if (a->r[2]) { wr32((u32)a->r[2], 0); wr32((u32)a->r[2] + 4, 0); }
-            return no_effect(imp, r3);
-        }
-        return 0;
+        if ((u32)a->r[0] == 0xFAu && (u32)a->r[1] == 0x7001Au) {
+            /* XMPSetPlaybackController {client 2, controller 0 (title), lock 1}: the title keeps the music; nothing to record */
+        } else if ((u32)a->r[0] == 0xFAu && ((u32)a->r[1] == 0x70009u || (u32)a->r[1] == 0x7001Bu)) {
+            /* The media player (Full Auto, 8233cb18 at vb 779): 0x7001b XMPGetPlaybackController {client 2, u32 *controller, u32 *locked}, the
+             * caller keeps controller == 0 as "the title plays its own music"; 0x70009 XMPGetStatus {client, u32 *state}, 0 idle. No user soundtrack */
+            u32 blk = (u32)a->r[3];
+            wr32(rd32(blk + 4), 0);
+            if ((u32)a->r[1] == 0x7001Bu) wr32(rd32(blk + 8), 0);
+        } else if (!((u32)a->r[0] == 0xFBu && ((u32)a->r[1] == 0xB0006u || (u32)a->r[1] == 0xB0007u)))
+            return 0;
+        if (a->r[2]) { wr32((u32)a->r[2], 0); wr32((u32)a->r[2] + 4, 0); }
+        return no_effect(imp, r3);
     case 2815:    /* XamPartyGetUserList(1, list *): first stop 8209bfb8 through the table of 407 (822bab50). That caller skips the list on 0x807d0003, the
                    * error for not being in a party */
         *r3 = XB_STATUS(0x807D0003u);
@@ -364,8 +430,7 @@ static int xam_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
                    * and then watches the overlapped block; its first word 0 is done, no error */
         wr32((u32)a->r[4], 1);
         if (a->r[5]) { wr32((u32)a->r[5], 0); wr32((u32)a->r[5] + 4, 0); }
-        note_post(9, 1);   /* the system interface opened and closed: 820a3b28 holds the title until id 9 says closed (byte 87658865) */
-        note_post(9, 0);
+        storage_ui_open();
         *r3 = 0x3E5u;
         return 1;
     case 714: {   /* XamShowMessageBoxUI(user, title, text, count, buttons, focus, flags, u32 *result, overlapped): first stop 821b9200 under 820a2190, the game's
@@ -444,6 +509,14 @@ static int xam_call(const XbImp *imp, const TcArgs *a, u64 *r3, f64 *f1)
         port_log("import xam#750 achievement list answered none\n");
         *r3 = 0x12;
         return 1;
+    case 757: {   /* XamReadTileToTexture(type, title, tile, user, buffer, stride, height, overlapped). */
+        static int said;
+        if (!a->r[4] || (u32)a->r[3] != 0) { *r3 = 0x57u; return 1; }
+        /* The local profile has no stored tile. The empty lookup completes synchronously and leaves the buffer alone. */
+        if (!said++) port_log("import xam#757 XamReadTileToTexture: no stored gamer picture for the local profile\n");
+        *r3 = 0;
+        return 1;
+    }
     }
     return 0;
 }

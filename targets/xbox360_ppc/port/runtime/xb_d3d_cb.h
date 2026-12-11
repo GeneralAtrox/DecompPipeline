@@ -11,9 +11,23 @@ typedef struct { u32 entry, snap, dc, dw[3], up[3]; TcArgs a; } CbCall;   /* dw:
 #define CB_CHUNKS 16        /* a buffer's copies grow a chunk at a time, up to 16 (1 MB); the chunks are kept for its next recording */
 #define CB_SNAPS 64
 #define CB_SNAP_CHUNK 0x100000u   /* cb_snap's copies, a megabyte (113 draws) at a time */
-#define CB_SNAP_AT 0x480u         /* cb_snap's copy: the device's fields from +0x480 (fetch constants) to +0x2780 (the last pixel shader constant) */
-#define CB_SNAP_SIZE (0x2780u - 0x480u)
-typedef struct { u32 cb, chunk[CB_CHUNKS], used; unsigned nchunk, cur; CbCall *call; unsigned n, cap; u32 snap[CB_SNAPS], snap_used, snap_last; unsigned nsnap, snap_cur; u32 baseg, dev; unsigned long tid; int recording; u8 touched[64]; unsigned running; int retire; u32 end_seq; u8 *dchunk[CB_SNAPS * 16], *dprev; unsigned dnchunk, dcur; u32 dused, dbytes, hdr0, last_use; } CbList;
+#ifdef XB_D3D_STATES_3529
+#define CB_SNAP_AT 0x400u
+#define CB_SNAP_SIZE (0x30a0u - CB_SNAP_AT)  /* constants and inline render, stream and shader bindings */
+enum { CB_DRAW_UP_3529 = 1 };
+#else
+#define CB_SNAP_AT 0x480u
+#define CB_SNAP_SIZE (0x2780u - CB_SNAP_AT)  /* texture bindings and vertex and pixel constants */
+#endif
+#ifdef XB_D3D_STATES_3529
+typedef struct { u32 count, width, height, rect[15][4]; } CbTiles3529;
+static __declspec(thread) const CbTiles3529 *t_tiles_3529;
+#endif
+typedef struct {
+#ifdef XB_D3D_STATES_3529
+    CbTiles3529 tiles;
+#endif
+    u32 cb, chunk[CB_CHUNKS], used; unsigned nchunk, cur; CbCall *call; unsigned n, cap; u32 snap[CB_SNAPS], snap_used, snap_last; unsigned nsnap, snap_cur; u32 baseg, dev; unsigned long tid; int recording; u8 touched[64]; unsigned running; int retire; u32 end_seq; u8 *dchunk[CB_SNAPS * 16], *dprev; unsigned dnchunk, dcur; u32 dused, dbytes, hdr0, last_use; } CbList;
 /* baseg: cb_snap's baseline, the device's fields as recording began, in guest memory (a run's inherited constants, cb_inherit_from); dev and tid: the device
  * and host thread it was recorded on; touched: the constant registers its draws so far set (cb_snap); running: runs of it under way now (under s_cb_lock);
  * retire: the game freed its memory while it ran, given back when the last run ends; end_seq: its EndCommandBuffer's number (s_cb_end_n).
@@ -262,6 +276,9 @@ static void kit_census(unsigned frame)
 static int cb_recorded(u32 target)
 {
     switch (target) {
+#ifdef XB_D3D_STATES_3529
+    case 0x824652f0: case 0x82468268: case 0x82143720: case 0x8245ecb8: case 0x8245ed58: case 0x8245f160: case 0x8245f5d8: case 0x82743a40:
+#endif
     case 0x821c9bf0: case 0x821c9428: case 0x821ca348: case 0x821ca070: case 0x821d0708: case 0x821d00a8: case 0x82761f00: case 0x821ccea0:
     case 0x821ccf78: case 0x821c88b8: case 0x821c8a60: case 0x821cc448: case 0x82765b00: case 0x821cd418: case 0x821cd248: case 0x821cd088:
     case 0x821d12f0: case 0x821d18f0: case 0x829fcfc0: case 0x821d24b0: case 0x82761d90: case 0x82758c98: case 0x821c9548: case 0x82746ed0:
@@ -298,11 +315,42 @@ static void cb_copy(CbList *l, CbCall *c, unsigned k, u32 size)
  * The mask is every register any draw of the recording so far has set, not only those that differ at this draw: a register a draw sets and the game puts
  * back before the next draw is set again in the packets, so the next draw takes its copy's value too. With the difference alone, a later draw whose
  * register was back at the baseline kept an earlier draw's value on the host. XB_SNAP_MASK=diff gives the mask as before (2026-11-13) */
+static void cb_constant_mask(CbList *l, u32 dev, const u8 *data, u8 *mask)
+{
+    static int diff_only = -1;
+    if (diff_only < 0) { const char *e = getenv("XB_SNAP_MASK"); diff_only = e && !strcmp(e, "diff"); }
+    memset(mask, 0, 64);
+    for (unsigned r = 0; r < 512; r++) {
+        unsigned offset = XB_D3D_FLOAT_OFFSET - CB_SNAP_AT + 16u * r;
+        if (!l->baseg || memcmp(data + offset, tc_base + l->baseg + offset, 16))
+            mask[r >> 3] |= (u8)(1u << (r & 7));
+    }
+#ifdef XB_D3D_STATES_3529
+    /* The SDK marks groups of four registers even when a setter reuses the recording device's values. */
+    for (unsigned bank = 0; bank < 2; ++bank) {
+        u64 dirty = rd64(dev + bank * 8u);
+        unsigned long group;
+        while (_BitScanForward64(&group, dirty)) {
+            unsigned r = bank * 256u + (63u - group) * 4u;
+            mask[r >> 3] |= (u8)(15u << (r & 7u));
+            dirty &= dirty - 1u;
+        }
+    }
+#else
+    (void)dev;
+#endif
+    if (!diff_only)
+        for (unsigned r = 0; r < 64; r++) l->touched[r] |= mask[r], mask[r] = l->touched[r];
+}
+
 static u32 cb_snap(CbList *l, u32 dev)
 {
     u32 at;
     if (!dev) return 0;
-    if (l->snap_last && !memcmp(tc_base + l->snap_last, tc_base + dev + CB_SNAP_AT, CB_SNAP_SIZE)) return l->snap_last - CB_SNAP_AT;
+    u8 mask[64];
+    cb_constant_mask(l, dev, tc_base + dev + CB_SNAP_AT, mask);
+    if (l->snap_last && !memcmp(tc_base + l->snap_last, tc_base + dev + CB_SNAP_AT, CB_SNAP_SIZE) &&
+        !memcmp(tc_base + l->snap_last + CB_SNAP_SIZE, mask, sizeof mask)) return l->snap_last - CB_SNAP_AT;
     if (!l->nsnap || l->snap_used + CB_SNAP_SIZE + 64u > CB_SNAP_CHUNK) {   /* the next chunk: kept from an earlier recording, or new */
         if (l->nsnap) l->snap_cur++;
         if (l->snap_cur == CB_SNAPS) xb_stop("d3d_cb", "a command buffer's constant copies past 64 chunks (64 MB)", l->cb);
@@ -311,17 +359,7 @@ static u32 cb_snap(CbList *l, u32 dev)
     }
     at = l->snap[l->snap_cur] + l->snap_used;
     memcpy(tc_base + at, tc_base + dev + CB_SNAP_AT, CB_SNAP_SIZE);
-    {
-        static int diff_only = -1;
-        u8 *mask = tc_base + at + CB_SNAP_SIZE;
-        unsigned r;
-        if (diff_only < 0) { const char *e = getenv("XB_SNAP_MASK"); diff_only = e && !strcmp(e, "diff"); }
-        memset(mask, 0, 64);
-        for (r = 0; r < 512; r++)
-            if (!l->baseg || memcmp(tc_base + at + 0x300u + 16u * r, tc_base + l->baseg + 0x300u + 16u * r, 16)) mask[r >> 3] |= (u8)(1u << (r & 7));
-        if (!diff_only)
-            for (r = 0; r < 64; r++) l->touched[r] |= mask[r], mask[r] = l->touched[r];
-    }
+    memcpy(tc_base + at + CB_SNAP_SIZE, mask, sizeof mask);
     l->snap_used += CB_SNAP_SIZE + 64u, l->snap_last = at;
     return at - CB_SNAP_AT;
 }
@@ -335,17 +373,11 @@ static u32 cb_snap(CbList *l, u32 dev)
 static u32 cb_delta(CbList *l, u32 dev)
 {
     static __declspec(thread) u8 cur[CB_SNAP_SIZE + 64u];
-    static int diff_only = -1;
-    u8 *mask = cur + CB_SNAP_SIZE, *rec;
+    u8 *rec;
     u32 n = 0, r, need, k, at;
     if (!dev) return 0;
-    if (diff_only < 0) { const char *e = getenv("XB_SNAP_MASK"); diff_only = e && !strcmp(e, "diff"); }
     memcpy(cur, tc_base + dev + CB_SNAP_AT, CB_SNAP_SIZE);   /* once: the recorder may write the device inline, but not during this call */
-    memset(mask, 0, 64);
-    for (r = 0; r < 512; r++)
-        if (!l->baseg || memcmp(cur + 0x300u + 16u * r, tc_base + l->baseg + 0x300u + 16u * r, 16)) mask[r >> 3] |= (u8)(1u << (r & 7));
-    if (!diff_only)
-        for (r = 0; r < 64; r++) l->touched[r] |= mask[r], mask[r] = l->touched[r];
+    cb_constant_mask(l, dev, cur, cur + CB_SNAP_SIZE);
     for (r = 0; r < CB_VECS; r++) n += memcmp(cur + 16u * r, l->dprev + 16u * r, 16) != 0;
     need = 4u + 20u * n;
     if (!l->dnchunk || l->dused + need > CB_DCHUNK) {   /* the next chunk: kept from an earlier recording, or new */
@@ -389,7 +421,21 @@ static void cb_delta_apply(const CbList *l, u32 at, u32 scratch)
     }
 }
 
-static int cb_record(u32 entry, u32 target, const TcArgs *a, u64 *r3)
+#ifdef XB_D3D_STATES_3529
+static int entry_3529(u32 target, const TcArgs *a, u64 *r3);
+
+static void tiling_clear_rects_3529(u32 device, u32 *rect, unsigned *count)
+{
+    unsigned tiles = rd32(device + 0x30b8u);
+    if (tiles > 8u) xb_stop("d3d_tiling", "too many tile clear rectangles", tiles);
+    if (tiles > 1u) {
+        *rect = device + 0x30bcu;
+        *count = tiles;
+    }
+}
+#endif
+
+static int cb_record(u32 entry, u32 target, const TcArgs *a, u32 device, u64 *r3)
 {
     CbList *l = t_rec;
     CbCall *c;
@@ -418,15 +464,22 @@ static int cb_record(u32 entry, u32 target, const TcArgs *a, u64 *r3)
     c->up[0] = xb_caller(1), c->up[1] = xb_caller(2), c->up[2] = xb_caller(3);
     /* every draw kind keeps its copy: a replayed draw reads its fetch constants (textures, streams) and constants from it, never from the device the
      * recorder is changing (DrawVertices read them live until 2026-11-13). With cb_delta (XB_CB_DELTA, on) it keeps the difference from the draw before */
-    c->snap = cb_delta_on() && (target == 0x829fcfc0 || target == 0x821d18f0 || target == 0x821d12f0) ? cb_delta(l, (u32)a->r[0])
-            : target == 0x829fcfc0 || target == 0x821d18f0 || target == 0x821d12f0 ? cb_snap(l, (u32)a->r[0]) : 0;
+    int snap = target == 0x829fcfc0 || target == 0x821d18f0 || target == 0x821d12f0;
+#ifdef XB_D3D_STATES_3529
+    snap |= target == 0x8245ecb8 || target == 0x8245ed58 || target == 0x8245f160 || target == 0x8245f5d8 ||
+            target == 0x82143720 || target == 0x821d24b0;
+#endif
+#ifdef XB_D3D_STATES_3529
+    if (target == 0x824652f0u) device = 0;   /* Issue takes a query object. */
+#endif
+    c->snap = !snap ? 0 : cb_delta_on() ? cb_delta(l, device) : cb_snap(l, device);
 #ifdef XB_DEV_DEPTHCONTROL
-    c->dc = a->r[0] ? rd32((u32)a->r[0] + XB_DEV_DEPTHCONTROL) : 0;
+    c->dc = device ? rd32(device + XB_DEV_DEPTHCONTROL) : 0;
 #endif
 #ifdef XB_DEV_COLORMASK
-    c->dw[0] = a->r[0] ? rd32((u32)a->r[0] + XB_DEV_COLORMASK) : 0xffffu;
-    c->dw[1] = a->r[0] ? rd32((u32)a->r[0] + XB_DEV_COLORCONTROL) : 7u;
-    c->dw[2] = a->r[0] ? rd32((u32)a->r[0] + XB_DEV_MODECONTROL) : 0;
+    c->dw[0] = device ? rd32(device + XB_DEV_COLORMASK) : 0xffffu;
+    c->dw[1] = device ? rd32(device + XB_DEV_COLORCONTROL) : 7u;
+    c->dw[2] = device ? rd32(device + XB_DEV_MODECONTROL) : 0;
 #endif
     if (state == 1) xb_state_recorded(target, entry, a);   /* the game's next getter sees it, as the library's copy would */
     switch (target) {
@@ -446,6 +499,34 @@ static int cb_record(u32 entry, u32 target, const TcArgs *a, u64 *r3)
             memcpy(tc_base + (u32)a->r[0] + 16u * ((target == 0x821ccf78 ? 376u : 120u) + (u32)a->r[1]), tc_base + (u32)a->r[2], (u32)a->r[3] * 16u);
         cb_copy(l, c, 2, (u32)a->r[3] * 16); break;
     case 0x82765b00: cb_copy(l, c, 2, (u32)a->r[1] * 16); break;                         /* Clear: count rects */
+#ifdef XB_D3D_STATES_3529
+    case 0x82468268u: {     /* Guest code reading the mask before EndCommandBuffer sees the recorded value. */
+        u64 ignored;
+        entry_3529(target, a, &ignored);
+        break;
+    }
+    case 0x82143720: {   /* ClearF also initializes each tile of a BeginTiling region. */
+        u32 rect = (u32)c->a.r[2];
+        unsigned count = 1;
+        if (c->up[0] == 0x82462b58u) tiling_clear_rects_3529(device, &rect, &count);
+        c->a.r[2] = rect;
+        c->a.r[6] = count;
+        cb_copy(l, c, 2, 16u * count);
+        cb_copy(l, c, 3, 16);
+        break;
+    }
+    case 0x8245ecb8: { /* DrawIndexedVerticesUP: the caller owns both arrays. */
+        u32 stride = (u32)a->s[0], index_size = a->r[6] & 4u ? 4u : 2u;
+        u64 start = tc_port_address((u32)a->r[7]) + (u64)(u32)a->r[2] * stride;
+        u64 vertex_bytes = (u64)(u32)a->r[3] * stride, index_bytes = (u64)(u32)a->r[4] * index_size;
+        if (start + vertex_bytes > 0x100000000ull || vertex_bytes > CB_ARENA || index_bytes > CB_ARENA)
+            xb_stop("d3d_cb", "indexed immediate data exceeds the recording arena", entry);
+        c->a.r[7] = (u32)start;
+        cb_copy(l, c, 5, (u32)index_bytes);
+        cb_copy(l, c, 7, (u32)vertex_bytes);
+        break;
+    }
+#endif
     case 0x82761f00: cb_copy(l, c, 3, (u32)a->r[2] * 16); cb_copy(l, c, 4, 16); break;   /* BeginTiling: count rects, colour */
     case 0x821d00a8: cb_copy(l, c, 3, (u32)a->r[2] * 16); cb_copy(l, c, 4, 16); break;
     case 0x821d0708: cb_copy(l, c, 2, 64); cb_copy(l, c, 4, 16); break;                  /* EndTiling: rects (up to 4 tiles), colour */
@@ -561,6 +642,11 @@ static int cb_entry(u32 target, const TcArgs *a, u64 *r3)
             port_log("d3d RunCommandBuffer %08x on host thread %lu, %u calls:%s\n", l->cb, GetCurrentThreadId(), l->n, line);
         }
     }
+#ifdef XB_D3D_STATES_3529
+    const CbTiles3529 *previous_tiles = t_tiles_3529;
+    u32 previous_predication = s_predication;
+    if (l->tiles.count) t_tiles_3529 = &l->tiles;
+#endif
     cb_run_diag(l, (u32)a->r[0]);
     if (s_fetch_dev && a->r[0]) {   /* the registers a run inherits (cb_snap): cb_inherit_from, never the fields another thread is recording into */
         s_fetch_dev = cb_inherit_from(l, (u32)a->r[0]), s_snap_mask = 0;
@@ -590,6 +676,10 @@ static int cb_entry(u32 target, const TcArgs *a, u64 *r3)
         if (t_snap) s_fetch_dev = (u32)c.r[0], s_snap_mask = 0;   /* a later draw outside the run reads the device again, not this copy */
     }
     t_replay--;
+#ifdef XB_D3D_STATES_3529
+    t_tiles_3529 = previous_tiles;
+    s_predication = previous_predication;
+#endif
     t_snap = 0, t_up = NULL, t_dc_on = 0;
     s_cb_run = 0;
     xb_state_replaying(0);

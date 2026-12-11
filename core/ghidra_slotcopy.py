@@ -91,3 +91,33 @@ def copy(src, dst, cfg=None):
               file=sys.stderr, flush=True)
         shutil.rmtree(dst, ignore_errors=True)
         shutil.copytree(src, dst, ignore=LOCKS)
+
+
+def clone_overlay_base(cfg, dst_dir, dst_name, root):
+    """If cfg['overlay_clone'] points at an already-analyzed base workspace whose binary name matches cfg['binary_path'],
+    copy its master Ghidra project (.gpr + .rep, newest db versions only) into dst_dir as dst_name and return
+    (overlay_file_path, load_address_hex); else None (caller falls back to a full -import)."""
+    import json
+    clone = cfg.get("overlay_clone")
+    if not isinstance(clone, dict):
+        return None
+    base_ws = pathlib.Path(clone.get("base_workspace") or "")
+    ov_file = (pathlib.Path(root) / str(clone.get("overlay_file") or "")).resolve()
+    load_addr = str(clone.get("load_address") or "").strip()
+    if not (base_ws.is_dir() and (base_ws / "project.json").is_file() and ov_file.is_file() and load_addr):
+        return None
+    base_cfg = json.loads((base_ws / "project.json").read_text(encoding="utf-8"))
+    if pathlib.Path(base_cfg.get("binary", "")).name != cfg["binary_path"].name:
+        return None
+    base_name = base_cfg.get("ghidra_name")
+    from . import paths as _paths
+    base_dir = _paths.ghidra_base_for(base_ws, base_cfg) / "ghidra"
+    src_gpr, src_rep = base_dir / f"{base_name}.gpr", base_dir / f"{base_name}.rep"
+    if not (src_gpr.is_file() and src_rep.is_dir()):
+        return None
+    dst_dir = pathlib.Path(dst_dir)
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    dst_gpr, dst_rep = dst_dir / f"{dst_name}.gpr", dst_dir / f"{dst_name}.rep"
+    shutil.copy2(src_gpr, dst_gpr)
+    shutil.copytree(src_rep, dst_rep, ignore=_ignore if on(cfg) else LOCKS)
+    return ov_file, load_addr

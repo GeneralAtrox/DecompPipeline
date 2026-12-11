@@ -24,12 +24,12 @@ static u32 g_wcount;
 static int g_woverflow;
 static u32 g_gs[7]; /* r8..r14 */
 static u32 g_ro[4]; /* r4..r7 as the last call left them (TcOut): its arguments, a K callee's output added */
-static u32 g_ro_mask; /* header line O: the r4..r7 compared at exit (bit k: r(4+k)), reported as RO */
+static u32 g_ro_mask; /* header line O: the r4..r7 compared at exit (bit k: r(4+k); bits 4..6: r1..r3), as RO */
 static u32 g_t; /* T as the C handed it over (sh4_set_t), or as a K line for register 16 left it after a call */
 static int g_t_export; /* header line t: T compared at exit, reported as RT (TcTflag) */
 static int g_vram; /* header line v: reads of the video memory window serve tcrt_vram_word (TcHw "read vram") */
 static int g_area5; /* header line y: a read in area 5 returns 0 (tcrt_area5, TcHw "read area5") */
-static u32 g_low[4]; /* r0..r3 at entry (vectors.txt line L) */
+static u32 g_low[4]; /* r0..r3 at entry (vectors.txt line L); r1..r3 then as sh4_set_r leaves them (TcOut) */
 static u32 g_retx;   /* the extra result word (a nonstandard result register, a u64's high word) */
 static int g_has_retx;
 static u32 g_rets[TCRT_RETS];
@@ -233,6 +233,7 @@ u32 tc_call(u32 target, const TcArgs *args)
     if (g_ncalls < MAX_CALLS) tcs_call(g_ncalls, target, g_call_log[g_ncalls]); /* tc_strict.h */
     flag_apply(target);
     g_ncalls++;
+    g_low[0] = rv;
     tcrt_fpu_result(rv); /* the oracle's mocked callee leaves its result in r0 and fr0 */
     cap_check(); /* tc_cap.h: the vector's cap reached, the run ends here */
     return rv;
@@ -312,17 +313,26 @@ void sh4_fsca(u32 fpul, f32 *s, f32 *c)
     *c = u2f(g_fsca[rc != 0u][i][1]);
 }
 
-u32 sh4_r(int i) { return (i >= 8 && i < 15) ? g_gs[i - 8] : (i >= 4 && i < 8) ? g_ro[i - 4] : 0; }
+u32 sh4_r(int i)
+{
+    return (i >= 8 && i < 15) ? g_gs[i - 8] : (i >= 4 && i < 8) ? g_ro[i - 4] : (i >= 0 && i < 4) ? g_low[i] : 0;
+}
 
 void sh4_set_r(int i, u32 v)
 {
     if (i >= 8 && i < 15) g_gs[i - 8] = v;
     if (i >= 4 && i < 8) g_ro[i - 4] = v;
+    if (i >= 0 && i < 4) g_low[i] = v; /* r0..r3 handed over (TcOut: the mock changes r0 to its scripted result) */
 }
 
 u32 sh4_t(void) { return g_t; }
 
 void sh4_set_t(u32 v) { g_t = v & 1u; }
+
+/* FPUL handed over at calls and exits (translate.fpul_use): 0 at entry, and the mocked callee leaves it, as the oracle's. */
+static u32 g_fpul;
+u32 sh4_fpul(void) { return g_fpul; }
+void sh4_set_fpul(u32 v) { g_fpul = v; }
 
 /* SR (TcSr): set from line I, its interrupt mask reported at exit (line IM); 0 and not reported without a line I. */
 static u32 g_sr;
@@ -444,6 +454,7 @@ void tcrt_reset(void)
     memset(g_gs, 0, sizeof g_gs);
     memset(g_ro, 0, sizeof g_ro);
     g_t = 0;
+    g_fpul = 0;
     memset(g_low, 0, sizeof g_low);
     memset(g_rets, 0, sizeof g_rets);
     memset(g_draws, 0, sizeof g_draws);
@@ -499,7 +510,9 @@ void tcrt_set_vram(void) { g_vram = 1; }
 void tcrt_report_ro(FILE *out)
 {
     if (!g_ro_mask || tcrt_halted) return;
-    fprintf(out, "RO %08x %08x %08x %08x\n", g_ro[0], g_ro[1], g_ro[2], g_ro[3]);
+    fprintf(out, "RO %08x %08x %08x %08x", g_ro[0], g_ro[1], g_ro[2], g_ro[3]);
+    if (g_ro_mask & 0x70u) fprintf(out, " %08x %08x %08x", g_low[1], g_low[2], g_low[3]); /* r1..r3 (TcOut) */
+    fputc('\n', out);
 }
 
 void tcrt_set_low(const u32 bits[4]) { memcpy(g_low, bits, sizeof g_low); }

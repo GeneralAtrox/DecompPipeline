@@ -40,7 +40,7 @@ static void sf_check(ID3D11Buffer *ixb)
     D3D11_VIEWPORT vp;
     UINT nvp = 1, mask = 0, ref = 0, st = 0, off = 0, vf[3] = {0, 0, 0}, vn[3], pf[3] = {0, 0, 0}, pn[3];
     ID3D11SamplerState *sm[16];
-    ID3D11ShaderResourceView *srv[16];
+    ID3D11ShaderResourceView *srv[XB_TEX_SLOTS];
     ID3D11RasterizerState *rs = 0;
     ID3D11BlendState *bs = 0;
     ID3D11DepthStencilState *ds = 0;
@@ -61,9 +61,9 @@ static void sf_check(ID3D11Buffer *ixb)
     ID3D11DeviceContext_RSGetViewports(s_ctx, &nvp, &vp);
     bad[1] = nvp != 1 || memcmp(&vp, &s_sf.vp, sizeof vp) != 0;
     ID3D11DeviceContext_PSGetSamplers(s_ctx, 0, 16, sm);
-    ID3D11DeviceContext_PSGetShaderResources(s_ctx, 0, 16, srv);
-    for (i = 0; i < 16; i++) {
-        bad[2] |= sm[i] != s_sf.sm[i];
+    ID3D11DeviceContext_PSGetShaderResources(s_ctx, 0, XB_TEX_SLOTS, srv);
+    for (i = 0; i < 16; i++) bad[2] |= sm[i] != s_sf.sm[i];
+    for (i = 0; i < XB_TEX_SLOTS; i++) {
         if (srv[i] != s_sf.srv[i]) bad[3] |= !(srv[i] == 0 && sf_is_target(s_sf.srv[i], rtv, dsv));
     }
     ID3D11DeviceContext_RSGetState(s_ctx, &rs);
@@ -74,7 +74,7 @@ static void sf_check(ID3D11Buffer *ixb)
     ID3D11DeviceContext_IAGetVertexBuffers(s_ctx, 0, 1, &vb, &st, &off);
     ID3D11DeviceContext_IAGetIndexBuffer(s_ctx, &ib, &ifmt, &ioff);
     ID3D11DeviceContext_IAGetPrimitiveTopology(s_ctx, &topo);
-    bad[5] = il != s_sf.il || vb != s_sf.vb || st != s_sf.vstride || off != 0 || topo != s_sf.topo || (ixb && (ib != ixb || ifmt != DXGI_FORMAT_R32_UINT || ioff != 0));
+    bad[5] = il != s_sf.il || vb != s_sf.vb || st != s_sf.vstride || off != s_sf.voffset || topo != s_sf.topo || (ixb && (ib != ixb || ifmt != DXGI_FORMAT_R32_UINT || ioff != s_sf.ioffset));
     ID3D11DeviceContext_VSGetShader(s_ctx, &vs, 0, 0);
     ID3D11DeviceContext_GSGetShader(s_ctx, &gs, 0, 0);
     ID3D11DeviceContext_PSGetShader(s_ctx, &ps, 0, 0);
@@ -91,8 +91,8 @@ static void sf_check(ID3D11Buffer *ixb)
     for (i = 0; i < 4; i++)
         if (rtv[i]) ID3D11RenderTargetView_Release(rtv[i]);
     if (dsv) ID3D11DepthStencilView_Release(dsv);
-    for (i = 0; i < 16; i++) {
-        if (sm[i]) ID3D11SamplerState_Release(sm[i]);
+    for (i = 0; i < 16; i++) if (sm[i]) ID3D11SamplerState_Release(sm[i]);
+    for (i = 0; i < XB_TEX_SLOTS; i++) {
         if (srv[i]) ID3D11ShaderResourceView_Release(srv[i]);
     }
     if (rs) ID3D11RasterizerState_Release(rs);

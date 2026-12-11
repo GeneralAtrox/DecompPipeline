@@ -312,7 +312,7 @@ Proof on Power Stone 2 (`docs/proofs/2026-11-25-nativiser-judge.md`): from no ev
 judged the 39, 28 PASS, and the o2,ret_switch build took 18 (M1's 16 plus two M1 never judged); replays on vs master off
 and off vs master off: 0 of 15,948 frames differ; a broken copy was refused with its failing fact in the build line.
 
-## Wait loops (`wait_loops`, Saturn, 2026-11-25)
+## Wait loops (`wait_loops`, Saturn 2026-11-25; Dreamcast and Xbox 360 2026-12-09)
 
 Taxonomy row 7, the report's `wait_poll` class. Code: `port/tools/nativiser_wait.py` (detection, generation, report
 section), `port/saturn/sat_wait.c` (the kit's pass skip). Switch: `game.json` `"native": ["wait_loops"]`, read by
@@ -324,7 +324,7 @@ section), `port/saturn/sat_wait.c` (the kit's pass skip). Switch: `game.json` `"
   read address is a constant or a register the loop never sets, a constant address is plain RAM by the console's memory
   map (Saturn: work RAM, not the cache-through mirror or hardware), and the exit test depends on a read. Everything else
   is refused with its reason. `py -3.12 port/tools/nativiser_wait.py scan --c-dir DIR ... [--console C] [--json OUT]`
-  lists them for any console; only Saturn has the kit side, so other consoles report and refuse ("no wait primitive yet").
+  lists them for any console (`--console saturn|dreamcast|xbox360`).
 - **The transform keeps what the game sees.** After a pass that goes round again the loop calls `sat_wait_pass`, which
   adds the counts of the further passes that cannot reach an event (a spin at a multiple of `SAT_STEP_Q` steps, a busy
   poll at a multiple of 65,536 plain reads): the steps, the read count and the ring of last reads. The next real pass
@@ -335,6 +335,29 @@ section), `port/saturn/sat_wait.c` (the kit's pass skip). Switch: `game.json` `"
 - **The report** (`nativiser.py report ... --before OLD/report.json`) shows each scene's work, game and wait_poll ms
   and the polling class before and after, each loop's passes per tick (real and skipped, from the kit's log), and raises
   a work order for a refused loop in a function at or above `--order-ms`.
+
+- **Dreamcast and Xbox 360** (`port/tools/nativiser_wait_flow.py`): their kits wait for the event instead of counting
+  passes, so a loop may also have exits (`if (c) { ...; return; }`), side paths (`if (c) { ... }` that fall through,
+  calls allowed), stack spills and the `for (;;)` / `while` forms; it is taken when the pass itself carries no register,
+  reads plain RAM or loop-invariant addresses, and an exit test depends on a read. The loop hands the kit the values its
+  tests read. Dreamcast (`port/runtime/dc_wait.c`, `dc_wait_pass`): 64 passes with the same values within one vertical
+  blank wait for the next one, the rule `tx_spin.c` keeps for a word a game names by hand, found from the C; built by
+  `gen_port.py` (`tx_edits.passes`, copies in `tx_wait/`, before `move_tables`; a nativised copy is not taken for a
+  function the pass rewrites). Xbox 360 (`targets/xbox360_ppc/port/runtime/xb_wait.c`, `xb_wait_pass`): guest threads
+  are host threads, so after 16 unchanged passes each one is followed by 1, 4 then 16 pause hints, never giving the core
+  away (SwitchToThread woke Full Auto's waiter a time slice late: race p99 35 to 59 ms against 27 to 29); built by
+  `gen_xbox.py build` from copies in `out/wait/fn_ADDR_w.c` (their own objects: off links gen/'s again). A pass whose values change never pauses or waits. Switch: `game.json` `"native": ["wait_loops"]`;
+  `--wait-loops off` keeps every pass as before, with the counts still logged (`wait loop FN#L: P passes went round,
+  Q passes paused|waited ...`).
+
+Full Auto (Xbox 360, main laptop, 2026-12-09, fixed-clock Gauntlet drive replay to blank 6680): 2 of 21,441 loops taken,
+`82190328#1` (the main thread's wait on 826f8db0) the only one run. The Gauntlet gate and frame audit pass with it on
+(0 STOPs, 0 unconverted skips). Pausing cuts the loop's passes from 4.70 billion to 0.45 to 0.58 billion per run, but the
+race does not get faster: 41.7 and 41.5 fps (p99 31.4 / 33.0 ms) on against 43.0 and 43.8 (p99 32.6 / 26.8 ms) off, the
+same within the machine's noise. The main thread waits about 115 s of the run whatever it does: the time is the other
+thread's work, not the spin. So Full Auto's game.json leaves it off; the time goes to the thread it waits on. Hydro
+Thunder (Dreamcast): 1 of 2,155 loops taken (8c1b5aa0, a wait for the counter at 8c3cf3c8 to move). Not yet switched on
+or replayed there.
 
 Dragon Force (MAGNUS, 2026-11-25): 105 of 610 loops taken; replay of 9,307 frames with the switch on gives 0 differing
 frames, 0 of 16 RAM dumps and the same sound as live. wait_poll went from 0.23 to 0.00 ms per tick (map) and from 0.31 to
@@ -364,7 +387,7 @@ once for the core it shares with the Xbox 360.
 | reg_summaries (T2) | Register and stack spills | designed | D | D | D | 2.46 | 0.00 | not measured |
 | inline_accessors | Memory-access overhead | designed (Dreamcast: inline in the kit) | D | built in kit | D (runtime helpers) | 1.77 | 0.05 / 0.06 | - |
 | vector_native | Math helpers (emulated VMX) | designed | - | - | D | 0.76 (41.03 all threads) | - | - |
-| wait_loops | Idle / poll loops | built | DT | D | D | 0.44 | 0.53 / 0.76 off; 0.00 on (proven) | hand-named spin_waits |
+| wait_loops | Idle / poll loops | built | DT | DT | DT | 0.44 | 0.53 / 0.76 off; 0.00 on (proven) | hand-named spin_waits |
 | frame_locals (T4) | Register and stack spills (stack) | designed | D | D | - | not split | 0.17 / 0.18 | not measured |
 | o2 | Build | built | - | TJ | - | - | - | 0.13 (4.9% of 2.74 ms game) |
 | ret_switch, then local_returns (T3) | Internal returns | ret_switch built; T3 designed | D (none found) | DTJ / D | - | - | - | 0.04 (1.5%) |

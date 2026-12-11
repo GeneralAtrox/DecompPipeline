@@ -3,6 +3,8 @@ addresses (the DOL header layout: 18 file offsets at 0x00, 18 load addresses at 
 from __future__ import annotations
 
 import struct
+from bisect import bisect_left
+from functools import cached_property
 
 from .decode import decode
 
@@ -41,6 +43,23 @@ class Dol:
             raise ImageError(f"read outside the image at {a:08x}")
         base, data, _ = s
         return struct.unpack_from(">I", data, a - base)[0]
+
+    @cached_property
+    def code_pointers(self):
+        """Aligned code addresses stored in the initialized data sections."""
+        text = [(a, a + len(data)) for a, data, is_text in self.sections if is_text]
+        pointers = set()
+        for a, data, is_text in self.sections:
+            if is_text:
+                continue
+            aligned = data[-a % 4:]
+            pointers.update(w for (w,) in struct.iter_unpack(">I", aligned[:len(aligned) & ~3])
+                            if w % 4 == 0 and any(lo <= w < hi for lo, hi in text))
+        return sorted(pointers)
+
+    def code_pointers_in(self, ranges):
+        points = self.code_pointers
+        return sorted({p for lo, hi in ranges for p in points[bisect_left(points, lo):bisect_left(points, hi)]})
 
     def insn(self, a):
         i = self._cache.get(a)

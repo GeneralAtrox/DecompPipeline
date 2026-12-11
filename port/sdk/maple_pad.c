@@ -113,18 +113,7 @@ static s32 player_at(u32 port, u32 sub)
     return port % PORTS_PER_PAD == sub && p < HOST_GAME_PADS && (g_connected >> p & 1u) ? (s32)p : -1;
 }
 
-/* --vmu: socket names (A1..D2) to a mask of CARD_SOCKETS bits; "none": no card; default A1. */
-u32 maple_card_sockets(void)
-{
-    const char *s = host_arg("--vmu");
-    u32 mask = 0;
-    if (!s) return 1u;
-    for (; s[0] && s[1]; s++)
-        if (s[0] >= 'A' && s[0] <= 'D' && (s[1] == '1' || s[1] == '2'))
-            mask |= 1u << ((u32)(s[0] - 'A') * 2u + (u32)(s[1] - '1'));
-    return mask;
-}
-
+/* --vmu's sockets: maple_card_sockets (runtime/maple_bus.c, platform.h). */
 /* The card socket (0..CARD_SOCKETS-1) of a port holding a memory card; -1 otherwise. */
 static s32 card_at(u32 port)
 {

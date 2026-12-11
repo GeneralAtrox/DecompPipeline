@@ -190,6 +190,10 @@ u32 sh4_t(void) { return g_t; }
 
 void sh4_set_t(u32 v) { g_t = v & 1u; }
 
+static u32 g_fpul; /* FPUL handed over at calls and exits (tc_rt.c) */
+u32 sh4_fpul(void) { return g_fpul; }
+void sh4_set_fpul(u32 v) { g_fpul = v; }
+
 /* SR (TcSr), as tc_rt.c. */
 static u32 g_sr;
 static int g_has_sr;
@@ -314,6 +318,7 @@ void rd_sh4_reset(void)
     memset(g_gs, 0, sizeof g_gs);
     memset(g_ro, 0, sizeof g_ro);
     g_t = 0;
+    g_fpul = 0;
     memset(g_draws, 0, sizeof g_draws);
     g_sr = 0;
     g_has_sr = 0;

@@ -146,10 +146,10 @@ final class TcLive {
             return memo.get(f.getEntryPoint());
         }
 
-        // Per r4..r7: at f's returns against entry: NONE kept, {d..}, UNKNOWN (from it, offset unknown), OTHER.
+        // Per r4..r7 then r1..r3 (TcOut.NK) at f's returns against entry: NONE kept, {d..}, UNKNOWN, OTHER (TcOut.exit).
         long[][] outs(Function f) {
             of(f);
-            return outs.getOrDefault(f.getEntryPoint(), new long[][] {OTHER, OTHER, OTHER, OTHER});
+            return outs.getOrDefault(f.getEntryPoint(), new long[][] {OTHER, OTHER, OTHER, OTHER, OTHER, OTHER, OTHER});
         }
         // Per r4..r7 at entry: the bytes f stores through it, {bits of offsets 0..63, 64..127}, or null (loose).
         long[][] args(Function f) {
@@ -212,8 +212,8 @@ final class TcLive {
             Deque<Address> work = new ArrayDeque<>(List.of(f.getEntryPoint()));
             List<Set<Long>> exits = new ArrayList<>();
             for (int i = 0; i < 7; i++) exits.add(new TreeSet<>());
-            boolean[] unknown = new boolean[7], ounk = new boolean[4], oth = new boolean[4];
-            List<Set<Long>> ox = List.of(new TreeSet<>(), new TreeSet<>(), new TreeSet<>(), new TreeSet<>());
+            boolean[] unknown = new boolean[7], ounk = new boolean[TcOut.NK], oth = new boolean[TcOut.NK];
+            List<Set<Long>> ox = new ArrayList<>(); for (int k = 0; k < TcOut.NK; k++) ox.add(new TreeSet<>());
             St ret = null;  // the args' bytes over every return
             while (!work.isEmpty()) {
                 Address a = work.pop();
@@ -251,7 +251,7 @@ final class TcLive {
                         else if (s.base[8 + i] == 8 + i) exits.get(i).add(s.off[8 + i]);
                         else unknown[i] = true;
                     }
-                    TcOut.exit(s, ox, ounk, oth);  // r4..r7 (outs)
+                    TcOut.exit(s, ox, ounk, oth);  // r4..r7, r1..r3 (outs)
                     continue;
                 }
                 for (Address n : successors(ins, body)) {

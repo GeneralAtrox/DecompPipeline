@@ -17,6 +17,7 @@
 #include "sat_game.h"
 #include "bands.h"
 #include "sat_gpu.h"
+#include "sat_fcap.h"
 
 u32 sat_v1_dump_every; /* --v1dump N: the command list of every Nth vertical blank goes to the log */
 int sat_v1_ground_shadows = -1; /* 1: the game's floor shadows first; 0: the game's order; -1: not set (sat_main.c decides) */
@@ -53,7 +54,7 @@ enum { ALL, SHADOWS, REST };
 static int walk(int pass, int dump)
 {
     u32 cmd = 0, ret = 0;
-    int n = 0, called = 0;
+    int n = 0, called = 0, nd = 0;
     while (n < 20000) {
         u32 ctrl = lw(cmd), link = lw(cmd + 2u) * 8u;
         if (ctrl & 0x8000u) break;
@@ -62,6 +63,7 @@ static int walk(int pass, int dump)
         if (!(ctrl & 0x4000u)) {
             int draw = pass == ALL || (pass == SHADOWS ? (ctrl & 15u) >= 8u || ground_shadow(cmd, ctrl) : !ground_shadow(cmd, ctrl));
             if (g_hide_size && (ctrl & 15u) <= 2u && lw(cmd + 8u) == g_hide_srca && lw(cmd + 0xau) == g_hide_size) draw = 0; /* sat_v1_hide */
+            if (draw && (g_fcap_on | sat_fcap_cut)) draw = sat_fcap_v1(cmd, ctrl, n, &nd); /* the frame capture's record (sat_fcap.c) */
             if (draw) sat_v1_cmd(cmd, ctrl);
         }
         switch ((ctrl >> 12) & 3u) {
@@ -115,6 +117,7 @@ void sat_v1_draw(void)
     QueryPerformanceCounter(&t0);
     sat_perf_phase(2);
     u8 *fb = sat_v1_draw_fb(), *wfb = sat_wide_fb(fb), *to = wfb ? wfb : fb; /* wider than the screen: into its twin, then the middle back */
+    if (g_fcap_on | sat_fcap_pack_want) sat_fcap_v1_pre(fb); /* SAT_WRITE_GPUPACK, the frame capture (sat_fcap.c) */
     sat_text_begin(fb, to);
     if (sat_text_on) sat_v1_mode(1, 0, 255), (void)sat_v1_run(to);
     sat_v1_mode(0, 0, 255);
@@ -122,6 +125,7 @@ void sat_v1_draw(void)
     else if (g_v1_bands) bands_run(v1_band, to);
     else (void)sat_v1_run(to);
     if (wfb) sat_wide_back(fb);
+    if (g_fcap_on) sat_fcap_v1_post(fb);
     sat_text_end();
     sat_perf_phase(0);
     QueryPerformanceCounter(&t1);

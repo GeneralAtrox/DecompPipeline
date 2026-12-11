@@ -59,7 +59,7 @@ typedef int (*PaceIdle)(u64 deadline_us); /* something to do in the wait; 0: not
 void pace_nap_until(u64 deadline_us, int extra); /* pace.c: a short sleep toward the deadline (host_ticks at 1 MHz); extra: 1 ms at most */
 int pace_option(const char *arg, const char *value); /* pace.c: --catch-up on|off; returns the arguments used */
 void pace_next_tick(u32 hz, PaceIdle idle);      /* to the next 1/hz s boundary of the real clock; then host_tick_real */
-void pace_wait_us(u64 us);                       /* this long on the real clock */
+void pace_wait_us(u64 us);                       /* this long on the game's clock: the real one's at Game speed 100 % */
 void pace_sleep_us(u64 us);                      /* a high-resolution sleep of about this long, no spin */
 u32 host_tick_phase(int look);   /* how far into the tick the clock is, 0..65535 (65536: late) */
 void host_set_args(int argc, char **argv); /* the command line, for host_arg */
@@ -301,17 +301,25 @@ void port_set_fps_counter(int on);
 #define PORT_SPEED_CHOICES 4u /* 2x, 3x, 4x, max */
 typedef struct PortSpeedClock {
     s64 last, ahead; /* the real clock's last reading, and how far the machine's clock is ahead of it */
+    s64 rem, shown;  /* Game speed's hundredths not yet counted, and the latest time given (it never goes back off 100 %) */
 } PortSpeedClock;
 int port_speed_option(const char *arg, const char *value); /* --fast-forward-test VB+N (the speed and toggle: game_options.c) */
 void port_speed_allow(int on);
 u32 port_speed(void);
-s64 port_speed_clock(PortSpeedClock *c, s64 now, u32 speed); /* now + c->ahead, ahead grown by (speed - 1) x the time since the last read */
+s64 port_speed_clock(PortSpeedClock *c, s64 now, u32 speed); /* now + c->ahead, ahead grown by (speed - 1) x the time since the last
+                                                                 read; at speed 1 by Game speed's (P/100 - 1) x it */
 void port_speed_key(int down);                     /* host_window.cpp: Tab */
 void port_speed_pads(const HostPad *pad, u32 n);   /* input.c: the pads as the devices gave them, before the assignments */
 int port_speed_offered(void);                      /* the console has it (the menu greys it otherwise) */
 const char *port_speed_button(void);               /* the controller's button(s) for it, as the settings write them */
-const char *port_speed_label(void);                /* "Fast forward 3x" while on (the title bar), else "" */
-long port_speed_gen(void);                         /* changes when that label may have */
+const char *port_speed_label(void);                /* "Fast forward 3x" while on, "Game speed 25%" (the title bar), else "" */
+long port_speed_gen(void);                         /* changes when that label may have (and logs a new Game speed) */
+/* speed.c: Game speed (Game > Game speed, --game-speed 1..400): the game's clock in percent of the real one. Every wait
+ * in pace.c follows it, and port_speed_clock at speed 1. 100 in a check, a replay, a fixed-clock or scripted run, online,
+ * while fast forward is on and after port_speed_allow(0). */
+u32 port_game_speed(void);
+u32 port_game_speed_paced(void);                   /* the same, from a wait that follows it: the menu offers it from then on */
+int port_game_speed_arg(const char *value);        /* game_options.c's --game-speed: a preset's index, else -1 */
 
 #ifdef __cplusplus
 }

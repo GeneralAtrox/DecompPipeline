@@ -121,7 +121,7 @@ int main(int, char **)
         if (!scripted) host::rotate_logs();
         args.insert(args.end(), {"--log", (host::logs_dir() / "port.log").string()});
     }
-    if (assets && !scripted) args.insert(args.end(), {"--seconds", "0"}); // a launcher's play run: no watchdog
+    if ((assets || data) && !scripted) args.insert(args.end(), {"--seconds", "0"}); // a launcher's or Start Game.bat play run: no watchdog
     if (data) args.insert(args.end(), {"--save-dir", (host::data_dir() / "saves").string(), "--dump-dir",
                                        (host::data_dir() / "dumps").string()});
     if (!scripted) {

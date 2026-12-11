@@ -18,7 +18,7 @@ import argparse
 import sys
 
 import numpy as np
-from PIL import Image
+from dpimg import Image
 
 CHANGED_LEVEL = 8
 MAX_CHANGED = 0.1   # percent of pixels

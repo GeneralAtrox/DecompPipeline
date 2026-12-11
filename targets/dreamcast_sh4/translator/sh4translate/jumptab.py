@@ -6,7 +6,11 @@ FunctionTranslator._decide (translate.py; the bounded tables of resolve_table an
   a helper leaves in r9). Nothing in the code bounds the index, so no table came out of it and the jump went out as a
   computed tail call to the slot's address, where the original runs on inside its own body. The record gives the
   extent: the jump is a switch over the slots, and an index outside them stops the run (sled_stop) instead of
-  running whatever follows.
+  running whatever follows. The offset form (a row ending in 2): `mov rM,r0; add #imm,r0; braf r0` into a run where
+  every 2-byte step is an entry, delay-slot instructions included, and every `bra` goes back into the body (Dynamite
+  Cop's lighting routine 8c0aee40, entered at 8c0aef20 + r8: specular power by repeated fmul). The old translation
+  called the entry as a function (8c0aef2c), which ran without the routine's registers and faulted; it is a switch
+  over the run's entries too, and the run is code of the body (tr.ranges) where the census's body misses it.
 - loaded_table, width_table, bra_run: the tables the code bounds by itself (moved here from translate.py).
 - call_widths: what a call does to the bounds width_table works from.
 """
@@ -14,17 +18,19 @@ import pathlib
 
 
 def sleds_of(state):
-    """{function entry: {braf address: slots}} of the census's branch_sleds.tsv in the workspace's state folder
-    (function, braf, first slot, slots, bytes added); empty without the file (a census from before TcSled)."""
+    """{function entry: {braf address: (first slot, slots, step)}} of the census's branch_sleds.tsv in the workspace's
+    state folder (function, braf, first slot, slots, bytes added[, 2: the offset form, step 2 from any first slot]);
+    empty without the file (a census from before TcSled)."""
     out = {}
     f = pathlib.Path(state) / "branch_sleds.tsv" if state else None
     for ln in f.read_text(encoding="utf-8").splitlines() if f and f.is_file() else ():
         p = ln.split("\t")
         if len(p) >= 4:
             fn, braf, first, n = int(p[0], 16), int(p[1], 16), int(p[2], 16), int(p[3])
-            if first != braf + 4:
+            step = 2 if len(p) >= 6 and p[5] == "2" else 4
+            if step == 4 and first != braf + 4 or step == 2 and first < braf + 4:
                 raise ValueError(f"branch_sleds.tsv: the sled of the braf at {braf:08x} starts at {first:08x}")
-            out.setdefault(fn, {})[braf] = n
+            out.setdefault(fn, {})[braf] = (first, n, step)
     return out
 
 
@@ -32,15 +38,32 @@ def sled_table(tr, a):
     """The slots of the census's sled at the braf a (FunctionTranslator.sleds), or None when it recorded none there.
     Every slot is code of the body (TcSled took them into it): anything else is a census fault, reported."""
     from .translate import U32, TranslateError
-    n = tr.sleds.get(a)
-    if not n:
+    s = tr.sleds.get(a)
+    if not s:
         return None
-    out = tuple((a + 4 + 4 * k) & U32 for k in range(n))
+    first, n, step = s if isinstance(s, tuple) else (a + 4, s, 4)
+    out = tuple((first + step * k) & U32 for k in range(n))
+    if step == 2:
+        take_in(tr, first, first + 2 * n + 2)  # the last entry's bra, and its slot
     bad = [t for t in out if not (tr.local(t) and tr.img.has(t, 4))]
     if bad or tr.img.insn(a).op != "braf":
         raise TranslateError(f"the census's branch sled at {a:08x} ({n} slots) is not a braf into this body"
                              + (f": slot {bad[0]:08x} is outside it" if bad else ""))
     return out
+
+
+def take_in(tr, lo, hi):
+    """The parts of [lo, hi) the body misses, made code of the body (tr.ranges, as the catalog's own ranges are)."""
+    a = lo
+    while a < hi:
+        if tr.local(a):
+            a += 2
+            continue
+        e = a
+        while e < hi and not tr.local(e):
+            e += 2
+        tr.ranges.append((a, e))
+        a = e
 
 
 def sled_stop(tr, a):
@@ -155,3 +178,52 @@ def bra_run(tr, slots):
             return
         tr.ranges.append((a, e))
         a = e
+
+
+def extent_table(tr, a):
+    """Targets of a `jmp @rN` through an in-code word table whose index no check tr.bound can read bounds: rN is the
+    one reaching `mov.l @(r0,rX),rN` with r0 or rX a constant (mova) table address outside the body's code. The
+    compiler's range check sits blocks earlier, signed and two-sided (`cmp/gt` then `cmp/ge`/`cmp/pz`, then `sub`:
+    Ecco 8c0b010c, 8c1d23d4, 8c1ff094), or the index goes through a stack spill and reload between check and load
+    (Rune Jade 8c031e38, 8c0a350c, 8c0eafa8). The census records these as unbounded switch tables, and the jump went
+    out as a computed tail call into the function's own case code (the oracle's "makes only 0 calls; yours calls the
+    case"). The table's extent bounds it: words from the base while each is code of this body or lies between the
+    table and the next code of the body, which the census left out of the body when it could not bound the table
+    (Rune Jade's cases); that run is taken in (tr.ranges) when no other function's entry lies in it. A word past the
+    real bound is a dead case; an index the original never takes still leaves by the switch's default (the computed
+    tail call, as before). None when anything else."""
+    from .gconst import reaching_def, wide_const
+    from .translate import R, U32, fold_p0
+    i = tr.insns[a]
+    if i.op != "jmp":
+        return None
+    d = reaching_def(tr, a, R(i.m))
+    x = tr.insns.get(d) if d is not None else None
+    if x is None or d not in tr.primary or x.op != "mov.l@r0_ld":
+        return None
+    c0, cm = wide_const(tr, d, "r0"), wide_const(tr, d, R(x.m))
+    if (c0 is None) == (cm is None):
+        return None
+    base = c0 if c0 is not None else cm
+    if base & 3 or tr.local(base) or not tr.img.has(base, 4):
+        return None
+    limit = base
+    while not tr.local(limit) and limit - base < 0x4000:
+        limit += 2
+    if not tr.local(limit):
+        return None
+    out, e = [], base
+    while len(out) < 1024 and e + 4 <= limit and not any(e + j in tr.written for j in range(4)):
+        t = fold_p0(tr.img.u32(e))
+        if t & 1 or t == tr.entry or not tr.img.has(t, 2) or not (tr.local(t) or base < t < limit):
+            break
+        out.append(t)
+        e = (e + 4) & U32
+    if len(out) < 2:
+        return None
+    gap = [t for t in out if not tr.local(t)]
+    if gap:
+        if min(gap) < e or any(e <= n < limit for n in tr.entries if n != tr.entry):
+            return None
+        take_in(tr, e, limit)
+    return tuple(out)

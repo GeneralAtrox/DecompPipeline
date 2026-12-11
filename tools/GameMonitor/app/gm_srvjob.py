@@ -29,8 +29,9 @@ import gm_onboard
 import gm_remote
 
 AO = gm_onboard.KIT / "tools" / "AutoOnboard"
-SECONDS = 2900  # autoonboard.py's own bound for a stage batch (its --seconds), as on the --host route
-LIMITS = {0: 6000, 1: 9600}  # the supervisor's limit there: Onboard's stages may take two bounds; a Raw C press one pass, whose bound
+SECONDS = 2900  # autoonboard.py's own bound for a Raw C press (its --seconds); gm_chain auto-chains passes
+ONBOARD_SECONDS = 7200  # Onboard's --seconds on a dedicated server: 2 hours so multi-overlay games (e.g. MvC2) finish census in one run
+LIMITS = {0: 9000, 1: 9600}  # the supervisor's limit there: Onboard (7200s + headroom); Raw C press one pass, whose bound
 CAP = 9600  # follows its progress past this (onboard_translate: no cap, its stall rule), and so does the supervisor's (job())
 
 VERDICTS = r'''
@@ -125,7 +126,7 @@ def job(g, step, machine, disc=None):
     a = SimpleNamespace(only=None)
     ao_py = gm_hosts.R.rjoin(kit, "tools", "AutoOnboard", "autoonboard.py")
     argv = ["{py}", ao_py, "--project", rproj, "--here", "--dedicated", "--console", gm_onboard.CONS[g["console"]], "--name", g["name"],
-            "--seconds", str(SECONDS)] + ao().remote_args(a, names) + (["--coverage"] if cov else [])
+            "--seconds", str(ONBOARD_SECONDS if step == 0 else SECONDS)] + ao().remote_args(a, names) + (["--coverage"] if cov else [])
     argv += ["--partial-again", "0"] if step == 1 else []  # one slice a press; gm_chain.py starts the next
     s3 = __import__("gm_srvresults").dest(machine, g) if step == 1 else None  # "Put results in the bucket" (off by default)
     if s3:

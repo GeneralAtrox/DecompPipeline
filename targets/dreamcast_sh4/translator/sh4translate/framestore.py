@@ -234,11 +234,13 @@ def fr_after_call(t):
     A mocked callee may leave them changed: with the judge's mock_junk the oracle puts its junk there and the
     runtime's tc_call the same junk in sh4_fr (tc_strict.h tcs_scratch, by the callee's mask); without it, the values
     the function had. So such a register is handed to the runtime before the call and read back after it (Dynamite
-    Cop 8c064d9c tests fr4 after its call when the call returned 0). Another call kills them all: it reads its own."""
+    Cop 8c064d9c tests fr4 after its call when the call returned 0). A later call does not kill them: a callee that
+    preserves fr4 hands the earlier call's value on, so the runtime's copy must stay live across it."""
     from .translate import reads, writes
     if getattr(t, "_fr_after", None) is not None:
         return t._fr_after
     calls = ("bsr", "bsrf", "jsr", "bsrl")
+    cal = t.sig.callees or {}
 
     def eff(x):
         i = t.insns[x]
@@ -247,6 +249,11 @@ def fr_after_call(t):
             s = t.insns[x + 2]
             rd |= reads(s) - wr
             wr |= writes(s)
+        if i.op in calls:
+            # the float arguments the callee reads (meta callees "regs"): an earlier callee's output handed on (SA2
+            # STG13 8c501d4c: 8c50181c leaves fr5, fr7, fr9, fr11 for 8c118ca8; read stale, the mock_junk run failed)
+            d = (t.dec_used.get(x) or (None,)) if i.op in ("jsr", "bsrf") else ("const", i.ea)
+            rd |= {r for r in cal.get(d[1], ()) if r.startswith("fr")} if d[0] == "const" else set()
         return rd & SCRATCH_FR, wr & SCRATCH_FR, i.op in calls
 
     effs = {x: eff(x) for x in t.insns}
@@ -257,7 +264,7 @@ def fr_after_call(t):
         for x in sorted(t.insns, reverse=True):
             rd, wr, call = effs[x]
             out = set().union(*(live.get(y, frozenset()) for y in t.succ.get(x, ())))
-            new = frozenset(rd | (set() if call else out - wr))
+            new = frozenset(rd | (out - wr))
             if new != live[x]:
                 live[x], changed = new, True
     t._fr_after = {x: set().union(*(live.get(y, frozenset()) for y in t.succ.get(x, ())))

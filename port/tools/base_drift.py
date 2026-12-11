@@ -41,8 +41,9 @@ SOURCE = {".c", ".cpp", ".cc", ".h", ".hpp"}
 # A wait on a line carrying this comment is a test aid's or a sampler thread's, not the game's tick (base/pace.c has that)
 NOT_THE_TICK = "not the tick"
 # port/ folders that are not console kits: the base itself, tools, the image tool (imgtool: a library and command line
-# for art tools, never in a game), the renderer's shaders and generated output
-NOT_KITS = {"base", "tools", "imgtool", "build", "third_party", "vendor", "vcpkg_installed"}
+# for art tools, never in a game), the renderer's shaders and generated output, and shell (the empty game window: a
+# stand-in game on the base's native mode, base/native_game.h, where the game makes its own Direct3D device by contract)
+NOT_KITS = {"base", "tools", "imgtool", "build", "third_party", "vendor", "vcpkg_installed", "shell"}
 COMMENTS = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 
 

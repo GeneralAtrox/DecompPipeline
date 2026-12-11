@@ -16,19 +16,37 @@
 #ifndef XB_XENOS_GAMMA_H
 #define XB_XENOS_GAMMA_H
 #include <stdlib.h>
+#include <math.h>
 
-/* The shader's channels (bit m for x, y, z, w) a fetch constant turns to linear. f0 is word 0 (sign of component c at bits 2 + 2c), swz is
- * word 3's swizzle field (bits 1..12: 3 bits an output channel, 0..3 a component, 4 zero, 5 one); the kit's decode applies the swizzle, so
- * the mask is in the shader's channel order. A constant 0 or 1 is never turned */
-static __inline unsigned xenos_gamma_mask(unsigned f0, unsigned swz)
+/* 2417 treats the input as sRGB and composes it with the default display's Rec. 709 transfer. */
+static __inline unsigned xenos_ramp_point_2417(unsigned x)
+{
+    float v = (float)x / 1023.0f;
+    float linear = v <= 0.04045f ? v / 12.92f : (float)pow((v + 0.055f) / 1.055f, 2.4000000953674316);
+    float encoded = linear < 0.018f ? 4.5f * linear : 1.099f * (float)pow(linear, 0.44999998807907104) - 0.099f;
+    return (unsigned)(encoded * 1023.0 + 0.5);
+}
+
+static __inline unsigned xenos_ramp_pair_2417(unsigned pair)
+{
+    unsigned x = pair >> 22, end = x + ((pair >> 6) & 1023u);
+    unsigned base = xenos_ramp_point_2417(x), last = xenos_ramp_point_2417(end > 1023u ? 1023u : end);
+    return (base << 22) | ((last - base) << 6);
+}
+
+/* Mask of sampled lanes with the given sign mode. Word 0 has two bits per source component starting at bit 2.
+ * The fetch constant's swizzle maps those modes into shader lane order. Selects 4 and 5 supply literal 0 and 1. */
+static __inline unsigned xenos_sign_mask(unsigned f0, unsigned swz, unsigned sign)
 {
     unsigned m, mask = 0;
     for (m = 0; m < 4; m++) {
         unsigned sel = (swz >> (3u * m)) & 7u;
-        if (sel < 4u && ((f0 >> (2u + 2u * sel)) & 3u) == 3u) mask |= 1u << m;
+        if (sel < 4u && ((f0 >> (2u + 2u * sel)) & 3u) == sign) mask |= 1u << m;
     }
     return mask;
 }
+
+static __inline unsigned xenos_gamma_mask(unsigned f0, unsigned swz) { return xenos_sign_mask(f0, swz, 3u); }
 
 /* An 8-bit gamma value to linear, 0..1016/1024: the curve's slope doubles at 64, 96 and 192 (the same as shader_convert.py xb_pwl) */
 static __inline float xenos_pwl_to_linear(unsigned v)

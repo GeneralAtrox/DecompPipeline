@@ -31,6 +31,8 @@ from sha_stat import DirStat
 STAMP, COUNT, EVERY = "gen_inputs.json", "gen_inputs.count", 20
 GEN = pathlib.Path(__file__).resolve().parent / "gen_port.py"
 OWN = (STAMP, COUNT, STAMP + ".tmp")
+CACHES = ("meta_cache.json",)  # gen_gate.MetaCache: rows of the meta.json files this run read, rewritten when that set
+#   changes with nothing built changing (a stamp check after a re-prepare stopped a good build, 2026-12-08)
 # A file named by its content whose time every use refreshes (core/paths._fsca_table: state/fsca/<16 hex>.bin, kept fresh
 # for prune_unused): its time says nothing of its content, and any judge or prepare in the workspace moved it, so the stamp
 # missed on every boot that judged first. It counts by its name and size. DP_STAMP_CONTENT_NAMED=0: by time too, as before.
@@ -230,7 +232,7 @@ def due(out, run_flag):
 def outputs(out):
     out = pathlib.Path(out)
     return {p.relative_to(out).as_posix(): (p.stat().st_size, p.stat().st_mtime_ns)
-            for p in out.rglob("*") if p.is_file() and p.name not in OWN}
+            for p in out.rglob("*") if p.is_file() and p.name not in OWN + CACHES}
 
 
 def confirm(out, before):

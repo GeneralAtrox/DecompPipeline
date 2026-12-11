@@ -23,7 +23,9 @@ These are the rules nothing else enforces, each a scan of the tracked files:
 Known hits are listed in tools/merge_allow.txt (check, count, path, what). A hit past its allowance is refused, and the
 allow-list may only shrink: a merge that adds a line to it or raises a count over the base's copy is refused too.
 
-usage: py -3.12 tools/merge_check.py [--root DIR] [--base REF]   exit 0 pass, 1 refused
+usage: py -3.12 tools/merge_check.py [--root DIR] [--base REF] [--fast]   exit 0 pass, 1 refused
+       --fast  skips the landing rule: the fast tier of tools/landing_gate.py runs ASan itself and has no Route: line; the
+               full tier (and any merge to public/master) runs without it
        py -3.12 tools/merge_check.py --write-index                regenerate docs/TOOLS.md's tool list
        py -3.12 tools/merge_check.py --ratchet                    rewrite the allow-list to what is left (shrinks only)
 Run it before merging a branch to master, on the merged tree (docs/TOOLS.md "Merge check").
@@ -318,6 +320,7 @@ def main(argv=None):
     ap.add_argument("--base", default="", help="the ref whose allow-list this one may not exceed (default master)")
     ap.add_argument("--write-index", action="store_true")
     ap.add_argument("--ratchet", action="store_true")
+    ap.add_argument("--fast", action="store_true", help="skip the landing (ASan:/Route: trailer) rule, for the gate's fast tier")
     a = ap.parse_args(argv)
     root = pathlib.Path(a.root).resolve()
     if a.write_index:
@@ -333,7 +336,7 @@ def main(argv=None):
             base_ref, base_text = ref, git(root, "show", f"{ref}:{ALLOW}")
             break
     bad = refusals(counts, allow, parse_allow(base_text) if base_text is not None else None)
-    bad += landing(root, base_ref) if base_ref else []
+    bad += landing(root, base_ref) if base_ref and not a.fast else []
     for b in bad[:40]:
         print("REFUSED", b)
     if len(bad) > 40:

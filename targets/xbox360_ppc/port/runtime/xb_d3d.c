@@ -10,6 +10,13 @@
 #include <math.h>      /* ldexpf: the half floats of made shaders' fetches (xb_d3d_th.h) */
 #include "xb.h"
 #include "xb_game.h"
+#ifndef XB_D3D_FLOAT_OFFSET
+#define XB_D3D_FLOAT_OFFSET 0x780u
+#endif
+#ifndef XB_D3D_FETCH_OFFSET
+#define XB_D3D_FETCH_OFFSET 0x480u
+#endif
+#define XB_VERTEX_FETCH(stream) (XB_D3D_FETCH_OFFSET + 8u * (95u - (stream)))
 #include "host.h"              /* host_data_folder: where made shaders with no converted copy are kept (xb_d3d_th.h) */
 #include "xb_xenos_gamma.h"    /* gamma textures and the display's gamma ramp (xb_d3d_tex.h, xb_d3d_draw.h Swap) */
 #include "xb_xenos_colour.h"   /* a render target's own exponent bias (xb_d3d_th.h th_target_bias) */
@@ -31,8 +38,9 @@ static struct { u32 x, y, w, h; float zmin, zmax; } s_view;
 static int s_log_left = 3000;
 #define D3D_LOG(...) do { if (s_log_left > 0 && s_log_left--) port_log(__VA_ARGS__); } while (0)
 
-typedef struct { u32 guest; const char *kind; u32 arg[6]; u32 data, pitch; int dirty, dying; } XbRes;   /* dying: released to zero, given back by res_drain */
-static XbRes s_res[512];
+typedef struct { u32 guest; const char *kind; u32 arg[6]; u32 data, pitch, surface_base; int dirty, dying; } XbRes;   /* dying: released to zero, given back by res_drain */
+static XbRes s_res[4096];   /* Full Auto makes 339 vertex and 300-odd pixel shaders at start-up from vshaders.dat and its pair; find_res
+                                 * walks only the s_res_n made, so a game below 512 pays nothing more */
 static unsigned s_res_n;
 static SRWLOCK s_res_lock = SRWLOCK_INIT;   /* a slot taken (make_res) or given back (res_drain); find_res reads without it, guest written last */
 
@@ -46,7 +54,7 @@ static XbRes *find_res(u32 guest)
 }
 #define CB_RT_MARK 0x52544831u   /* in a kept SetRenderTarget's r5 (xb_d3d_cb.h): r6 and r7 hold the header's size and type as recorded */
 static XbHostTex *s_target_host[4];   /* the host surface bound to each slot, as SetRenderTarget chose it (a replay may find the header re-described) */
-static u32 s_target[4], s_depth, s_texture[16], s_bound_decl, s_bound_vs, s_bound_ps, s_indices;      /* the guest header bound to each render target slot */
+static u32 s_target[4], s_depth, s_texture[XB_TEX_SLOTS], s_bound_decl, s_bound_vs, s_bound_ps, s_indices;
 static u32 s_resolved_ring[16];   /* the last 16 Resolve destinations (not depth), newest at s_resolved_at - 1: Swap shows the one over the front buffer's memory */
 static unsigned s_resolved_at;
 static u32 s_last_resolved;                                                                 /* the texture the last Resolve copied into */
@@ -73,7 +81,7 @@ static void view_apply(u32 dev)
 /* The host texture standing for a guest header the game made (xb_gpu.c makes it on first use). 10 is the host's 16-bit float RGBA: the console's
  * targets hold colours over 1 (Too Human draws its scene bright and scales it down by the resolve's exponent bias), which 8-bit RGBA clipped to white */
 #include "xb_d3d_hdr.h"   /* header_decode */
-
+int xb_d3d_texture_format(u32 header) { return (int)(rd32(header + HDR_BASE) & 63u); }
 /* The host texture for a game-made header as it was described when a command buffer recorded the call naming it (type and size from
  * header_decode then): see cb_record, SetRenderTarget */
 static XbHostTex *host_tex_as(u32 guest, int depth, u32 type, u32 w, u32 h)
@@ -93,6 +101,18 @@ static XbHostTex *host_tex(u32 guest, int depth)
     for (i = 0; i < 32 && said[i] && said[i] != guest; i++) {}
     if (i < 32 && !said[i]) { said[i] = guest; port_log("d3d header %08x the game made: type %u, %ux%u%s\n", guest, type, w, h, depth ? ", depth" : ""); }
     return host_tex_as(guest, depth, type, w, h);
+}
+
+/* XB_DEPTH_RESOLVE: the host texture a Resolve of the depth surface copies into, R32_FLOAT (41) beside the header's RGBA16F one (xb_gpu_tex keeps
+ * both shapes). A k_24_8_FLOAT fetch reads the depth as a float in .x; 16-bit float lost the low bits the fog and depth of field compare */
+static XbHostTex *host_tex_zf(u32 guest)
+{
+    XbRes *r = find_res(guest);
+    u32 w, h;
+    if (r) return xb_gpu_tex(guest, r->arg[0], r->arg[1], 41, 1, 0);
+    if (!guest) return 0;
+    header_decode(guest, &w, &h);
+    return xb_gpu_tex(guest, w, h, 41, 1, 0);
 }
 
 /* A texture the game fills through a lock. The data stays in guest memory in rows of the host's choosing (the lock tells the game the pitch), so it is linear whatever
@@ -238,11 +258,11 @@ static void watch_poll(void)
 static __declspec(thread) u32 s_begin_data;
 static __declspec(thread) unsigned s_begin_prim, s_begin_n, s_begin_stride;
 static __declspec(thread) u32 s_begin_index;   /* BeginIndexedVertices (829fc6f0): its 16-bit indices, 0 for BeginVertices */
-static __declspec(thread) unsigned s_begin_icount;
+static __declspec(thread) unsigned s_begin_icount, s_begin_iwide;   /* s_begin_iwide: its indices are 32-bit (Full Auto's 82314e98 with format 1) */
 static __declspec(thread) int s_begin_pending;   /* a BeginVertices with no EndVertices call: drawn at the next Direct3D or state call (see 829fc210) */
 static __declspec(thread) u32 s_begin_decl, s_draw_decl;   /* the device's declaration slot when it began, which the game clears before that call (829a6424); given to the draw */
 
-static void stage_dump(const char *name, u32 guest, int plain)
+static void stage_dump(const char *name, u64 guest, int plain)
 {
     /* the environment read once: getenv on every stage of every draw cost 2.4 ms a gameplay frame in strlen (PERF_CALLERS, 2026-11-14) */
     static const char *s_dir, *s_at, *s_from, *s_every;
@@ -258,8 +278,8 @@ static void stage_dump(const char *name, u32 guest, int plain)
     if (!at) return;
     if (serial++ % (s_every ? atoi(s_every) | 1 : 1) && strncmp(name, "after_resolve", 13) &&
         (!from || serial - 1 < (unsigned)atoi(from))) return;   /* every Nth: a menu frame has 1,200 draws */
-    sprintf_s(path, sizeof path, "%s/stage_%03u_%s_%08x.bmp", dir, serial - 1, name, guest);
-    xb_gpu_dump(plain ? xb_gpu_tex_plain(guest, 0, 0) : host_tex(guest, 0), path);
+    sprintf_s(path, sizeof path, "%s/stage_%03u_%s_%08x.bmp", dir, serial - 1, name, (u32)guest);
+    xb_gpu_dump(plain ? xb_gpu_tex_plain(guest, 0, 0) : host_tex((u32)guest, 0), path);
 }
 
 #include "xb_d3d_tex.h"
@@ -281,7 +301,7 @@ static void unbound_diag(unsigned i)
     for (k = 0; k < 128u; k++)
         if (base && s_resolved_mem[k].base == base) break;
     if (k < 128u)
-        sprintf_s(st, sizeof st, "a Resolve's destination (into %08x, %s copy, %s since)", s_resolved_mem[k].header, s_resolved_mem[k].depth ? "depth" : "colour",
+        sprintf_s(st, sizeof st, "a Resolve's destination (into %08x, %s copy, %s since)", s_resolved_mem[k].header, s_resolved_mem[k].backing == RESOLVED_DEPTH ? "depth" : "colour",
                   s_resolved_mem[k].sum != resolved_sum(base) ? "written" : "not written");
     else
         sprintf_s(st, sizeof st, "no Resolve's destination the kit holds");
@@ -291,14 +311,19 @@ static void unbound_diag(unsigned i)
              f0 >> 31, ((f0 >> 22) & 0x1ffu) << 5, (f5 >> 9) & 3u, st);
 }
 
-static void textures_for_draw(void)
+#include "xb_d3d_tmask.h"   /* tex_slots_used: the slots a draw's shaders sample (XB_TEX_ALL=1 every one) */
+static void textures_for_draw(const XbShader *vs)
 {
     unsigned i;
-    for (i = 0; i < 16; i++) {
-        XbRes *r = s_texture[i] ? find_res(s_texture[i]) : 0;
+    const XbShader *ps = xb_shader_find(s_ps_container);
+    u32 used = tex_slots_used(vs);
+    for (i = 0; i < 16u + ((vs->vertex_texture & 1u) || (ps && ps->pixel_texture16)); i++) {
+        XbRes *r;
         XbHostTex *t = 0;
-        xb_tex_gamma[i] = 0;
+        xb_tex_gamma[i] = xb_tex_bias[i] = 0;
         xb_slot_fetch_w05[i][2] = 0;   /* set again by fetch_texture: the sampler then takes its address modes from the fetch constant */
+        if (!(used >> i & 1u)) { xb_gpu_bind_texture(i, 0, s_texture[i]); continue; }   /* no shader of the draw samples it */
+        r = s_texture[i] ? find_res(s_texture[i]) : 0;
         if (!r && s_fetch_dev) t = fetch_texture(i);
         else if (r && r->data) {
             t = xb_gpu_tex_plain(r->guest, r->arg[0], r->arg[1]);
@@ -337,14 +362,26 @@ static u32 make_res(const char *kind, const TcArgs *a, u32 target)
     for (k = 0; k < s_res_n && !r; k++)
         if (!s_res[k].kind) r = &s_res[k];
     if (!r) {
-        if (s_res_n >= sizeof s_res / sizeof *s_res) xb_stop("d3d_resources", "more than 512 resources", target);
+        if (s_res_n >= sizeof s_res / sizeof *s_res) xb_stop("d3d_resources", "more than 4096 resources", target);
         r = &s_res[s_res_n++];
     }
     r->kind = kind;
     for (i = 0; i < 6; i++) r->arg[i] = (u32)a->r[i];
     r->data = r->pitch = 0, r->dirty = r->dying = 0;
+    r->surface_base = ~0u;
+#ifdef XB_D3D_HEADERS_2417
+    if (target == 0x821cc1e8u && r->arg[4]) r->surface_base = rd32(r->arg[4]);
+#endif
     MemoryBarrier();
     r->guest = kit_get(0x40);   /* last: find_res finds it once it is whole */
+#ifdef XB_D3D_HEADERS_2417
+    /* 2417 GetDesc reads the surface format and dimensions directly from the guest header.
+     * The device's own surfaces also need these fields for viewports sized relative to the back buffer. */
+    if (target == 0x821cc1e8u || target == 0x821c9660u || target == 0x821c9620u) {
+        wr32(r->guest, (rd32(r->guest) & ~0x70000u) | 0x40000u), wr32(r->guest + 0x14u, r->arg[2] & 63u), wr32(r->guest + 0x24u, 0x200u), wr32(r->guest + 0x1cu, r->arg[4] ? (rd32(r->arg[4] + 8u) & 63u) << 20 : 0u);
+        wr32(r->guest + HDR_SIZE, ((r->arg[0] - 1u) & 0x1fffu) | ((r->arg[1] - 1u) & 0x1fffu) << 13);
+    }
+#endif
     ReleaseSRWLockExclusive(&s_res_lock);
     D3D_LOG("d3d %s %u at %08x: args %x %x %x %x %x %x\n", kind, (unsigned)(r - s_res), r->guest, r->arg[0], r->arg[1], r->arg[2], r->arg[3],
              r->arg[4], r->arg[5]);
@@ -384,6 +421,7 @@ done:
 #include "xb_d3d_vtx.h"    /* a draw's vertex layout, and its converted vertices kept */
 #include "xb_d3d_vkeep.h"   /* XB_VTX_KEEP: a palette draw converts only its palette inputs when the rest is unchanged */
 #include "xb_d3d_vconv.h"  /* the vertex conversion: the old loop (XB_VTX_OLD=1), the per-draw one, and the byte check (XB_VTX_CHECK=1) */
+#include "xb_d3d_v2417.h"  /* the per-draw conversion of a 2417 declaration's draw */
 
 /* The vertices at p go to the host: the game's vertex element k feeds the shader's fetch k (the library patches the fetch constant from the
  * declaration); each element is converted to the shader's float4 input, missing components 0,0,0,1 */
@@ -470,10 +508,31 @@ static void edram_diag_draw(void)
     for (i = 0; i < 5; i++) edram_diag_header(k[i]);
 }
 
+static void draw_constants(const XbShader *vs)
+{
+    if (s_fetch_dev) constants_for_draw(vs);   /* XB_CONST_USE: the registers the draw's shaders read (xb_d3d_cuse.h) */
+#if defined(XB_D3D_HEADERS_2417) || defined(XB_D3D_BOOL_OFFSET)
+    if (s_fetch_dev) {
+        #ifdef XB_D3D_BOOL_OFFSET
+        const u32 offset = XB_D3D_BOOL_OFFSET;
+        #else
+        const u32 offset = 0x2780u;
+        #endif
+        u32 words[8];
+        for (unsigned k = 0; k < 8; k++) words[k] = rd32(s_fetch_dev + offset + 4u * k);
+        xb_gpu_bool_constants(words);
+    }
+#endif
+}
+
 static void draw_vertices(unsigned prim, unsigned n, u32 p, u32 stride)
 {
     LONG64 t0;
+    static XbDecl empty_decl;
     XbDecl *d;
+#ifdef XB_D3D_HEADERS_2417
+    XbDecl mapped;
+#endif
     const XbShader *vs = xb_shader_find(s_vs_container);
     float *v;
     unsigned k, nat;
@@ -481,25 +540,51 @@ static void draw_vertices(unsigned prim, unsigned n, u32 p, u32 stride)
     int kept, hit = 0;
     void **vb = 0, **ib = 0;   /* where the kept vertices' host buffer stays (vcache), and a unique draw's index buffer */
     if (xb_gpu_draw_nothing()) return;   /* no pixel shader, z off: before its vertices are read */
-    if (!made_shaders_converted() || !(d = draw_decl(vs, p, stride))) return;
+    if (!made_shaders_converted()) return;
+    d = vs && !vs->n_inputs ? &empty_decl : draw_decl(vs, p, stride);
+    if (!d) return;
     nat = vs->n_inputs;
+#ifdef XB_D3D_HEADERS_2417
+    if (d != &s_from_fetch && vs->fetch_semantics[0]) {
+        mapped.n = nat;
+        for (k = 0; k < nat; k++) {
+            unsigned e;
+            for (e = 0; e < d->n; e++)
+                if (1u + (d->el[e].usage | (d->el[e].index << 4)) == vs->fetch_semantics[k]) break;
+            if (e < d->n) mapped.el[k] = d->el[e];
+            else memset(&mapped.el[k], 0, sizeof mapped.el[k]), mapped.el[k].type = 0xffu;
+        }
+        d = &mapped;
+    }
+#endif
     if (nat > d->n) xb_stop("d3d_draw", "the shader fetches more vertex inputs than the declaration has", nat);
-    if (prim != 8 && prim != 13 && prim != 4 && prim != 6 && prim != 5) xb_stop("d3d_draw", "a primitive type the host has no case for", prim);
+    if (prim != 1 && prim != 8 && prim != 13 && prim != 4 && prim != 6 && prim != 5 && prim != 3) xb_stop("d3d_draw", "a primitive type the host has no case for", prim);
     s_draw_n = n, s_draw_inputs = nat, s_draw_prim = prim, s_part_draws++, s_part_verts += n, t0 = PART_START(PART_CONVERT);
     s_vr_key = 0;
-    key = vtx_old() ? vcache_key(d, n, nat, p, stride) : vcache_key_fast(d, n, nat, p, stride);
+#ifdef XB_D3D_HEADERS_2417
+    if (vs->fetch_divisor) key = v7_key_div(d, n, nat, vs->fetch_divisor, vs->fetch_quotient);   /* a particle mesh (xb_d3d_v2417.h) */
+    else
+#endif
+        key = vtx_old() ? vcache_key(d, n, nat, p, stride) : vcache_key_fast(d, n, nat, p, stride);
+#ifdef XB_D3D_HEADERS_2417
+    if (key && !vs->fetch_divisor) key = v7_key(key, d, n, nat);   /* the declaration's other streams' bytes in the key (xb_d3d_v2417.h), else 0 */
+#endif
     if (key && s_vr_key) key = vrows_key(s_vr_key);   /* XB_VTX_REUSE: a palette draw by the rows it read (xb_d3d_vconv.h) */
     if (key && vtx_unique_on() && (prim == 4 || prim == 6)) key = vc_mix(key, 0x756e6971ull << 32 | prim) | 1u;   /* XB_VTX_UNIQUE: kept apart from a quad list's or fan's */
+    if (key && s_strip.active) {
+        /* Gathered vertices can be identical for different restart positions. */
+        key = vc_mix(vc_mix(key, 0x100000000ull | s_strip.cut), vc_span(s_strip.at, n * (s_strip.wide ? 4u : 2u))) | 1u;
+    }
     s_vu.nu = 0, s_vu.at = 0;   /* one row an entry, unless vconv_planned or the cache says it has distinct rows */
     if ((kept = key && (v = vcache_find(key, n, nat, &vb, &ib, &s_vu.nu, &s_vu.at)) != 0)) { hit = 1; goto converted; }   /* made from the same before */
     v = vtx_out(n, nat, key != 0), vkeep_begin(key, n, nat);   /* every byte is written by the conversion (xb_d3d_vconv.h vtx_out) */
     if (s_vr_key) vrows_begin(nat);
-    if (vtx_old() || d != &s_from_fetch || !vtx_convert_fast(n, nat, p, stride, v)) {   /* the per-draw plan (xb_d3d_vconv.h), else the old loop */
+    if (vtx_old() || (d == &s_from_fetch ? !vtx_convert_fast(n, nat, p, stride, v) : !vtx_convert_2417(d, n, nat, p, stride, v))) {   /* the per-draw plan, else the old loop */
         if (s_lazy.n) lazy_gather();   /* an indexed draw's vertices, read only now that they must be converted */
         vtx_convert_old(d, n, nat, p, stride, v);
     }
     if (s_vr_key && !vrows_note(nat)) key = 0;   /* rows not known before, or read outside them: not kept this time */
-    s_vc_conv += n, kept = key && vcache_keep(key, n, nat, v, &vb, &ib, s_vu.nu, s_vu.at);
+    s_vc_conv += n, kept = key && vcache_keep(key, n, nat, v, s_vu.nu, s_vu.at);
     if (!kept) *(key ? &s_vc_full : &s_vc_nokey) += n;
 converted:
     if (vtx_check_on()) vtx_check_draw(d, n, nat, p, stride, v, hit);   /* XB_VTX_CHECK=1: these bytes against a fresh conversion by the old loop */
@@ -527,12 +612,17 @@ converted:
         }
     }
     PART_END(PART_CONVERT, t0), t0 = PART_START(PART_TEXTURES);
-    textures_for_draw();
+    textures_for_draw(vs);
     PART_END(PART_TEXTURES, t0), t0 = PART_START(PART_CONSTANTS);
-    if (s_fetch_dev) constants_for_draw(vs);   /* XB_CONST_USE: the registers the draw's shaders read (xb_d3d_cuse.h) */
+    draw_constants(vs);
     PART_END(PART_CONSTANTS, t0), t0 = PART_START(PART_HOST);
     edram_diag_draw();
     mark_draw();
+    if (vs->memexport) {
+        if (prim == 5 || prim == 13 || s_strip.active)
+            xb_stop("d3d_memexport", "vertex exports require an unexpanded primitive", prim);
+        xb_gpu_memexport_indices(s_vfirst, s_vindex);
+    }
     if (prim == 13) {   /* a quad list (first stop the UI library), two triangles each: the host has no quads */
         unsigned q, nq = n / 4, sz = nat * 4;
         float *t = (float *)malloc((size_t)nq * 6 * sz * sizeof(float));
@@ -551,6 +641,10 @@ converted:
         }
         if (nf) xb_gpu_draw(4, nf * 3, nat, t);
         free(t);
+    } else if (s_strip.active) {
+        u32 count;
+        const u32 *tri = strip_triangles(n, s_vu.nu ? s_vu.at : 0, &count);
+        if (count) xb_gpu_draw_indexed(4, s_vu.nu ? s_vu.nu : n, nat, v, count, tri, kept && xb_draw_fast() ? vb : 0, kept && xb_draw_fast() ? ib : 0);
     } else if (s_vu.nu)   /* XB_VTX_UNIQUE: the distinct rows, each entry by its row's index */
         xb_gpu_draw_indexed(prim, s_vu.nu, nat, v, n, s_vu.at, kept && xb_draw_fast() ? vb : 0, kept && xb_draw_fast() ? ib : 0);
     else
@@ -560,58 +654,18 @@ converted:
     if (!kept) vtx_out_done(v);
 }
 
-/* XB_DIAG_RESOLVE=1, a diagnostic: a frame's copies in order (R Resolve, E EndTiling: flags/predication, the game's two callers), logged with their
- * source and destination headers whenever the order differs from the last one logged, at most 3000 lines. It lists, by frame, where a run's copy
- * order changes, so a stretch before the scene marker (which is only known once it is drawn) is covered too */
-static u32 s_predication;   /* SetPredication's tile mask (xb_d3d_draw.h) */
-static void resolve_sig(char kind, u32 fl, u32 src, u32 dst)
-{
-    static int on = -1;
-    static char key[1024], last[1024], full[2048];
-    static unsigned frame = ~0u, nk, nf, lines;
-    if (on < 0) on = getenv("XB_DIAG_RESOLVE") != NULL;
-    if (!on) return;
-    if (s_frame != frame) {
-        if (frame != ~0u && strcmp(key, last) && lines < 3000u) lines++, strcpy(last, key), port_log("diag resolve frame %u:%s\n", frame, full);
-        frame = s_frame, nk = nf = 0, key[0] = full[0] = 0;
-    }
-    if (nk < sizeof key - 48u) nk += (unsigned)sprintf(key + nk, " %c%x/%x@%08x,%08x", kind, fl, s_predication & 0xffffu, lib_up(0), lib_up(1));
-    if (nf < sizeof full - 80u) nf += (unsigned)sprintf(full + nf, " %c%x/%x %08x>%08x @%08x,%08x", kind, fl, s_predication & 0xffffu, src, dst, lib_up(0), lib_up(1));
-}
-
+#include "xb_d3d_resolve.h"
 #include "xb_d3d_edram.h"   /* XB_EDRAM: colour targets keyed by their EDRAM tiles */
 #include "xb_d3d_res.h"
 #include "xb_d3d_draw.h"
 #include "xb_d3d_cb.h"
-
-/* A BeginVertices of this thread with no EndVertices: its vertices are written now (829fc210) */
-static void begin_flush(void)
-{
-    s_begin_pending = 0;
-    s_draw_decl = s_begin_decl;
-    if (s_begin_index) {   /* the vertices gathered in index order, as DrawIndexedVertices does; an index past the vertices reads the first */
-        static __declspec(thread) u32 gather, room;
-        unsigned i, k, n = s_begin_icount, st = s_begin_stride;
-        if (n * st > room) {   /* at least doubled: each one outgrown stays in xb_alloc's memory for good, so 64 KB steps left a trail of them */
-            u32 want = (n * st + 0xffffu) & ~0xffffu;
-            room = want > 2u * room ? want : 2u * room, gather = xb_alloc(room);
-        }
-        for (i = 0; i < n; i++) {
-            u32 idx = rd16(s_begin_index + 2u * i);
-            if (idx >= s_begin_n) idx = 0;
-            for (k = 0; k < st; k += 4) wr32(gather + i * st + k, rd32(s_begin_data + idx * st + k));
-        }
-        s_begin_index = 0;
-        draw_vertices(s_begin_prim, n, gather, st);
-    } else
-        draw_vertices(s_begin_prim, s_begin_n, s_begin_data, s_begin_stride);
-    s_draw_decl = 0;
-}
+#include "xb_d3d_old.h"   /* entries of older XDK builds (Full Auto) */
 
 /* The device fields a draw entry reads, on the thread that draws: its fetch constants and constants (a replayed draw's copy, t_snap, else the device) and
  * its depth-control, colour mask, colour control and mode control words (a replayed call's as recorded, t_dc / t_dw, else the device's now) */
 static void draw_entry_state(u32 dev)
 {
+    recover_target(dev, 0);
     s_fetch_dev = t_snap ? t_snap : dev, s_snap_mask = t_snap ? tc_base + t_snap + CB_SNAP_AT + CB_SNAP_SIZE : 0;   /* t_snap: a replayed draw's copy (cb_snap) */
 #ifdef XB_DEV_DEPTHCONTROL
     xb_gpu_depth_word(t_dc_on ? t_dc : rd32(dev + XB_DEV_DEPTHCONTROL));
@@ -642,10 +696,27 @@ static int lib_entry(u32 target, const TcArgs *a, u64 *r3, f64 *f1)
     u32 entry = target;
     (void)f1;
     target = lib_call(target);
+#ifdef XB_D3D_STATES_3529
+    if (!target && (query_call_3529(entry) || entry == 0x82464818u || entry == 0x82464490u ||
+                    entry == 0x824679c0u)) target = entry;
+#endif
     if (target == 0x821e5990) return xb_xact_create(a, r3);
     if (target == 0x82264068) return xb_xaudio2_create(a, r3);
     if (target >= XB_XACT_BASE && target < XB_XACT_BASE + (XB_CLASS_RS << 10)) return xb_xact_call(target, a, r3);
+    old_constants_flush();
+#ifdef XB_D3D_STATES_3529
+    if (t_replay && entry == CB_DRAW_UP_3529) return entry_old(entry, a, r3);
+    if (s_begin_pending && !record_immediate_3529()) {
+        begin_flush();
+        if (s_begin_live_device) s_fetch_dev = s_begin_live_device, s_begin_live_device = 0;
+    }
+#else
     if (s_begin_pending) begin_flush();   /* this thread's BeginVertices, before anything of this call changes what it draws with */
+#endif
+#ifdef XB_D3D_STATES_3529
+    if (target == 0x82743a40u && t_rec) return cb_record(entry, target, a, (u32)a->r[0], r3);
+    if (!t_rec && (target == 0x82143720u || target == 0x821d24b0u)) targets_3529(t_snap ? t_snap : (u32)a->r[0]);
+#endif
     if (target == 0x82743190 || target == 0x82743650 || target == 0x82743a40) return cb_entry(target, a, r3);
     /* Too Human sets stream 0 and the vertex declaration inline too (829a62cc), into the device fields its SetStreamSource 8274e658 and SetVertexDeclaration
      * 82758b08 store: the device is what holds them, so those calls write the same fields and each of its draws is first given them as calls, made or
@@ -657,12 +728,22 @@ static int lib_entry(u32 target, const TcArgs *a, u64 *r3, f64 *f1)
      * them back itself (an inline GetRenderTarget): with the slots left empty it restored render target 0 to none and Resolve (8275e9e0) had no source.
      * Written when the call is made or recorded, as the library's setter writes them, never at a command buffer's run: the device's fields are the
      * recorder's (until 2026-11-13 they were written only at the run, on the render thread, while the game recorded the next buffer and read them) */
-    if (entry == 0x8274e890u && !t_replay) wr32((u32)a->r[0] + 0x3098u + 4u * ((u32)a->r[1] & 3u), (u32)a->r[2]);
-    if (entry == 0x8274ebf0u && !t_replay) wr32((u32)a->r[0] + 0x30a8u, (u32)a->r[1]);
-    if (t_rec && cb_record(entry, target, a, r3)) return 1;
+#ifdef XB_DEV_RT_SLOTS   /* xb_game.h: the device's render target slots (Too Human and Soulcalibur IV +0x3098, depth 0x10 past them) */
+    if (target == 0x821ca348u && !t_replay) wr32((u32)a->r[0] + XB_DEV_RT_SLOTS + 4u * ((u32)a->r[1] & 3u), (u32)a->r[2]);
+    if (target == 0x821ca070u && !t_replay) wr32((u32)a->r[0] + XB_DEV_RT_SLOTS + 0x10u, (u32)a->r[1]);
+#endif
+    if (t_rec && cb_record(entry, target, a, (u32)a->r[0], r3)) {
+#ifdef XB_D3D_STATES_3529
+        if (target == 0x8245f160u || target == 0x8245f5d8u) memset(tc_base + (u32)a->r[0], 0, 40);
+#endif
+        return 1;
+    }
     /* From here the call draws or sets on this thread. A draw's device copy and words: a recorded draw's are taken when it is recorded (CbCall), so the
      * recording thread leaves the drawing thread's alone (until 2026-11-13 it set the host's words at each draw it recorded) */
-    if (entry == 0x829fcfc0u || entry == 0x829fcbd0u || entry == 0x829fc210u || entry == 0x829fc6f0u) draw_entry_state((u32)a->r[0]);
+    /* Mapped DrawVertices entries use the device's fetches, including sampler writes inlined by the title.
+     * The original 821d18f0 entry uses the kit's SetTexture and constant setters. */
+    if ((target == 0x821d18f0u && entry != target) || target == 0x829fcfc0u || target == 0x829fc210u || target == 0x829fc6f0u)
+        draw_entry_state((u32)a->r[0]);
     if (target >= XB_XACT_BASE + (XB_CLASS_RS << 10) && target < XB_XACT_BASE + 0x2000) return xb_state_call(target, a, r3);
-    return entry_res(target, a, r3) || entry_draw(target, a, r3) || xb_state_row_call(entry, a, r3);
+    return entry_res(target, a, r3) || entry_draw(target, a, r3) || entry_old(target, a, r3) || xb_state_row_call(entry, a, r3);
 }

@@ -37,7 +37,7 @@ static struct { volatile LONG entry; volatile LONG64 ticks, calls; LONG64 ticks_
 static volatile LONG s_entry_now;
 static volatile LONG64 s_entry_t0;
 
-int xb_lib_entry(u32 target, const TcArgs *a, u64 *r3, f64 *f1)
+static int timed_lib_entry(u32 target, const TcArgs *a, u64 *r3, f64 *f1)
 {
     LARGE_INTEGER t0, t1;
     int r;
@@ -66,6 +66,18 @@ int xb_lib_entry(u32 target, const TcArgs *a, u64 *r3, f64 *f1)
     InterlockedAdd64(&s_time[h].ticks, t1.QuadPart - t0.QuadPart);
     InterlockedIncrement64(&s_time[h].calls);
     return r;
+}
+
+int xb_lib_entry(u32 target, const TcArgs *a, u64 *r3, f64 *f1)
+{
+#ifdef XB_D3D_STATES_3529
+    gfx_lock();
+#endif
+    int handled = timed_lib_entry(target, a, r3, f1);
+#ifdef XB_D3D_STATES_3529
+    gfx_unlock();
+#endif
+    return handled;
 }
 
 void xb_d3d_times_since(void)

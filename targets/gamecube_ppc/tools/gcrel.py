@@ -120,15 +120,14 @@ class Cursor:
                 a = align_up(hi, align)
                 self.jumped = True
         if a + size > min([lo for lo, _ in self.windows if lo >= a] + [self.top]):
-            raise LinkError(f"{what}: {size} bytes do not fit below 0x{self.top:08x} (MEM1 is 24 MB; link fewer "
-                            f"modules: --rels)")
+            raise LinkError(f"{what}: {size} bytes do not fit below 0x{self.top:08x}. Select fewer REL modules.")
         self.at = a + size
         return a
 
 
-def place(dol, rels, windows):
+def place(dol, rels, windows, start=None, end=RAM[1]):
     """{(module id, section index): address} and the code / data runs [(start, [(address, bytes)])]."""
-    cur = Cursor(align_up(main_end(dol), 32), windows)
+    cur = Cursor(align_up(main_end(dol), 32) if start is None else start, windows, end)
     addr, runs = {}, {"text": [], "data": []}
     for kind, want in (("text", lambda s: s[3]), ("data", lambda s: not s[3] and not s[4]), ("bss", lambda s: s[4])):
         cur.jumped = True  # each kind starts a run of its own
@@ -263,7 +262,7 @@ def writable(r):
     return ([max(data, key=lambda s: s[0])] if data else []) + [s for s in r.sections if s[4]]
 
 
-def link(dol, modules, windows):
+def link(dol, modules, windows, *, start=None, end=RAM[1]):
     """(linked DOL bytes, link record) of main.dol and [(name, REL bytes)]."""
     rels = sorted((Rel(b, name) for name, b in modules), key=lambda r: r.id)
     seen = {}
@@ -271,7 +270,7 @@ def link(dol, modules, windows):
         if r.id == 0 or r.id in seen:
             raise LinkError(f"{r.name}: module id {r.id} is {'main.dol' if r.id == 0 else seen[r.id]}'s")
         seen[r.id] = r.name
-    addr, runs = place(dol, rels, windows)
+    addr, runs = place(dol, rels, windows, start, end)
     stats, seeds = relocate(rels, addr, runs)
     out, placed = write_dol(dol, runs)
     for r in rels:

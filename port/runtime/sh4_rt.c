@@ -11,6 +11,7 @@
 #include "work_count.h"
 #include "sh4_vec.h"
 #include "platform.h"
+#include "sh4_context.h"
 
 #define MODE_FR 0x00200000u
 #define MODE_SZ 0x00100000u
@@ -21,7 +22,9 @@ u32 port_sh4_fr[16]; /* tx/tc_rt.h reads and writes these inline */
 static u32 g_mode;  /* FPSCR.FR | SZ | PR in their FPSCR bit positions */
 static u32 g_fpscr = 0x00040001u; /* FPSCR's other fields: sh4_rt_set_fpu_mode's DN=1, RM=1 until sh4_lds_fpscr */
 u32 port_sh4_gs[7]; /* r8..r14 */
+u32 port_sh4_fpul; /* FPUL handed over at calls and exits (tc_rt_inline.h sh4_fpul) */
 u32 port_sh4_ro[4]; /* r4..r7 as the last tc_call passed them, or as a translated callee handed one back (TcOut) */
+u32 port_sh4_lo[4]; /* r0..r3 as a translated function handed them over */
 static u32 g_t; /* T: as a translated caller handed it over, or as a translated callee handed it back (TcTflag) */
 extern const unsigned int port_fsca_sin[2][65536]; /* fsca: gen fsca_table.c (core/fsca.py): [0] nearest, [1] to zero */
 
@@ -168,12 +171,16 @@ void sh4_fipr_fv(int m, int n)
     _mm_store_ss((f32 *)(port_sh4_fr + n + 3), sh4v_fipr_ss((const f32 *)(port_sh4_fr + m), (const f32 *)(port_sh4_fr + n)));
 }
 
-u32 sh4_r(int i) { return (i >= 8 && i < 15) ? port_sh4_gs[i - 8] : (i >= 4 && i < 8) ? port_sh4_ro[i - 4] : 0; }
+u32 sh4_r(int i)
+{
+    return (i >= 8 && i < 15) ? port_sh4_gs[i - 8] : (i >= 4 && i < 8) ? port_sh4_ro[i - 4] : (i >= 0 && i < 4) ? port_sh4_lo[i] : 0;
+}
 
 void sh4_set_r(int i, u32 v)
 {
     if (i >= 8 && i < 15) port_sh4_gs[i - 8] = v;
     if (i >= 4 && i < 8) port_sh4_ro[i - 4] = v;
+    if (i >= 0 && i < 4) port_sh4_lo[i] = v;
 }
 
 u32 sh4_t(void) { return g_t; }
@@ -185,19 +192,24 @@ static u32 g_sr = 0x400000f0u;
 
 u32 sh4_stc_sr(void) { return g_sr; }
 
-void sh4_ldc_sr(u32 v) { g_sr = v & 0x700083f3u; }
+void sh4_ldc_sr(u32 v)
+{
+    g_sr = v & 0x700083f3u;
+    holly_g2_irq(); /* a completed DMA can be pending while the SDK masks interrupts */
+}
 
 /* Listed hardware (rd_rt.h, project.json "hw_ops"): each register's value on a retail Dreamcast, as
  * targets/dreamcast_sh4/target.json "hw_reads" (tests/test_hw_ops.py checks they agree). GBR is a word. */
+static u32 g_intevt;
 static const struct { u32 reg, value; } k_hw[] = {
     {0xa05f689cu, 0x0000000bu}, /* SB_SBREV, the system bus revision */
     {0xff000024u, 0x00000000u}, /* CCN EXPEVT, the last exception code (0 after a power-on reset) */
-    {0xff000028u, 0x00000000u}, /* CCN INTEVT, the last interrupt code (0 until the first interrupt) */
 };
 static u32 g_gbr;
 
 u32 tc_hw_read32(u32 reg)
 {
+    if (reg == 0xff000028u) return g_intevt; /* CCN INTEVT */
     for (size_t i = 0; i < sizeof k_hw / sizeof k_hw[0]; i++)
         if (k_hw[i].reg == reg) return k_hw[i].value;
     port_log("tc_hw_read32: %08x is no listed hardware register\n", reg);
@@ -224,6 +236,24 @@ void sh4_ocbp(u32 addr) { (void)addr; }
 
 void sh4_ocbwb(u32 addr) { (void)addr; }
 
+/* pref @Rn where the translated function models no store queue (translate.py: the pointer came from its caller,
+ * a drawer's vertices through an argument): a store-queue window address sends its queue as tx_sqfast.py's sq_pref
+ * does, to the area QACR names (4: the TA, port_sq_away), else to its RAM block; any other address is a prefetch. */
+extern u8 port_sq_hw[64]; /* guest_mem.c */
+void sh4_pref(u32 addr)
+{
+    u32 k = (addr >> 5) & 1u, qa, to = GUEST_RAM_BASE | (addr & 0x00ffffe0u), block[8];
+    if (addr - GUEST_SQ_BASE >= 0x04000000u) return;
+    qa = *(volatile u32 *)(uintptr_t)(GUEST_P4_QACR0 + k * 4u);
+#ifdef PORT_SQ_QUEUE_ONLY /* the window's stores are only in the hardware queue (tx/tc_rt_inline.h) */
+    memcpy(block, port_sq_hw + k * 32u, sizeof block);
+    if (((qa >> 2) & 7u) == 3u) memcpy((void *)(uintptr_t)to, block, sizeof block);
+#else /* the window's stores landed in the RAM it mirrors */
+    memcpy(block, (const void *)(uintptr_t)to, sizeof block);
+#endif
+    if (((qa >> 2) & 7u) != 3u) port_sq_away(addr, qa, block);
+}
+
 /* trapa #imm (translate.py): a library's assert or debugger break. With no debugger the handler returns to the next
  * instruction, so the game goes on; a TRAPA line per address (up to 32 addresses) says where. */
 void sh4_trapa(u32 imm, u32 addr)
@@ -240,8 +270,7 @@ u32 sh4_stc_gbr(void) { return g_gbr; }
 
 /* VBR (tc_rt.h): where IP.BIN's bootstrap leaves it (RAM base + 0xf400, the word it also puts in r15: its ldc r0,vbr
  * just before it calls the game, on the TC, PS2, HT and PenPen discs) until the game's own ldc vbr. The port takes no
- * exception through it, so it is only the base a library copies its handlers to (Katana's syInit: VBR + 0x100, 0x400,
- * 0x600). */
+ * CPU exception through it. The SDK stores its interrupt dispatcher addresses in its own table at VBR. */
 static u32 g_vbr = GUEST_RAM_BASE + 0xf400u;
 
 u32 sh4_stc_vbr(void) { return g_vbr; }
@@ -274,6 +303,60 @@ void sh4_lds_fpscr(u32 v)
 }
 
 void sh4_ldc_gbr(u32 v) { g_gbr = v; }
+
+void sh4_context_save(Sh4Context *c)
+{
+    memcpy(c->fr, port_sh4_fr, sizeof c->fr);
+    memcpy(c->xf, port_sh4_xf, sizeof c->xf);
+    memcpy(c->gs, port_sh4_gs, sizeof c->gs);
+    memcpy(c->ro, port_sh4_ro, sizeof c->ro);
+    memcpy(c->lo, port_sh4_lo, sizeof c->lo);
+    c->t = g_t, c->gbr = g_gbr, c->sr = g_sr, c->fpscr = sh4_sts_fpscr();
+}
+
+void sh4_context_load(const Sh4Context *c)
+{
+    memcpy(port_sh4_fr, c->fr, sizeof c->fr);
+    memcpy(port_sh4_xf, c->xf, sizeof c->xf);
+    memcpy(port_sh4_gs, c->gs, sizeof c->gs);
+    memcpy(port_sh4_ro, c->ro, sizeof c->ro);
+    memcpy(port_sh4_lo, c->lo, sizeof c->lo);
+    g_t = c->t, g_gbr = c->gbr, g_sr = c->sr;
+    if (sh4_sts_fpscr() != c->fpscr) sh4_lds_fpscr(c->fpscr);
+}
+
+/* Run the SDK's C dispatcher, leaving the interrupted guest's registers as they were. */
+static void dispatch_irq(u32 event, u32 vector_offset, int pass_event)
+{
+    u32 vector = guest_fold(g_vbr) + vector_offset;
+    if (vector - GUEST_RAM_BASE > GUEST_RAM_SIZE - sizeof(u32)) return;
+    u32 target = *(const u32 *)(uintptr_t)vector;
+    PortCodeFn fn = guest_is_ram(target) ? port_code_function(target) : NULL;
+    if (!fn) return;
+    Sh4Context context;
+    u32 intevt = g_intevt;
+    sh4_context_save(&context);
+    g_intevt = event;
+    if (pass_event) {
+        /* The SDK interrupt dispatcher receives the interrupt event in guest r4. */
+        port_sh4_ro[0] = event;
+        ((void (*)(u32))fn)(event);
+    } else {
+        fn(); /* Maple's vblank bridge keeps its original vector call and signals through INTEVT. */
+    }
+    g_intevt = intevt;
+    sh4_context_load(&context);
+}
+
+void port_sh4_irq(u32 event, u32 vector_offset)
+{
+    dispatch_irq(event, vector_offset, 0);
+}
+
+void port_sh4_irq_event(u32 event, u32 vector_offset)
+{
+    dispatch_irq(event, vector_offset, 1);
+}
 
 /* The register state an in-between frame (frame_extra.c) must leave as it found it. */
 void sh4_rt_extra_state(void)

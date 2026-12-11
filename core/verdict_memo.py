@@ -125,6 +125,9 @@ def stamp_now():
     h = hashlib.sha256()
     _code(h, "core", sorted((paths.TOOL / "core").glob("*.py")))
     _code(h, "target", _target_files())
+    if os.name != "nt" and paths.TARGET.name == "gamecube_ppc":
+        platform = paths.TOOL / "targets" / "dreamcast_sh4" / "runtime"
+        _code(h, "platform", [platform / "tc_plat.h", platform / "tc_plat_posix.h"])
     _files(h, "state", [paths.STATE / ret_reg.LIST, paths.CODE_RANGES, paths.MSVC_ENV])
     h.update(json.dumps(paths.config(), sort_keys=True, default=str).encode())
     h.update(f"env DP_JUNK_FIT_ONLY {os.environ.get('DP_JUNK_FIT_ONLY', '')}\n".encode())  # core/junk_fit

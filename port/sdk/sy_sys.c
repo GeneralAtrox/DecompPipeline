@@ -9,6 +9,7 @@
  * the registry's (the Sy_* ones are registry names for library functions with no SDK name); port/tools/sdk_auto.py
  * adds the module to a game whose registry names one of them and whose game.json has "console". */
 #include "platform.h"
+#include "port_config.h"
 
 #if !defined(PORT_CONSOLE_COUNTRY) || !defined(PORT_CONSOLE_LANGUAGE) || !defined(PORT_CONSOLE_BROADCAST)
 #error "sdk/sy_sys.c needs game.json \"console\": {\"country\", \"language\", \"broadcast\"}"
@@ -34,7 +35,9 @@ s32 syCblCheck(void) { return CBL_VGA; }
 
 void syHwInit(void) {}
 
+#ifndef PORT_GUEST_INIT_syHwInit2
 void syHwInit2(void) {}
+#endif
 
 void syHwFinish(void) {}
 

@@ -59,6 +59,13 @@ public class TcOverride extends GhidraScript {
             // its target joins the caller's body again (8c022e04's `bra 8c023030` at 8c022eba).
             for (Reference r : getReferencesTo(a)) {
                 Instruction in = getInstructionAt(r.getFromAddress());
+                if (in != null && r.getReferenceType() == RefType.COMPUTED_JUMP) {
+                    // a computed jump into the false entry (TcSled's run, Dynamite Cop 8c0aef2c from the braf at
+                    // 8c0aeece): its function's body takes the code back before TcOrphans can make it a function
+                    Function f = fm.getFunctionContaining(in.getAddress());
+                    if (f != null && refit.add(f)) n++;
+                    continue;
+                }
                 if (in == null || in.getFlowOverride() == FlowOverride.NONE) continue;
                 in.setFlowOverride(FlowOverride.NONE);
                 Function f = fm.getFunctionContaining(in.getAddress());

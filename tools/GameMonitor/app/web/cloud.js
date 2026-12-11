@@ -40,7 +40,7 @@ function settingsForm(n, c) {
 function bucketForm(n, c) {
   const f = S.cbk[n] || (S.cbk[n] = {bucket: c.disc_bucket || "", prefix: c.disc_prefix || ""});
   const inp = (k, ph, w) => `<input data-cbk="${esc(n)}|${k}" value="${esc(f[k])}" placeholder="${esc(ph)}" style="width:${w}px">`;
-  return `<div style="margin-top:8px"><b>Disc bucket</b> (optional)<div style="margin-top:4px">Bucket ${inp("bucket", "my-discs-123456789012", 250)} Folder in it ${inp("prefix", "dreamcast", 110)}</div>
+  return `<div style="margin-top:8px"><b>Disc bucket</b> (optional)<div style="margin-top:4px">Bucket ${inp("bucket", "phangrade-discs-123456789012", 250)} Folder in it ${inp("prefix", "dreamcast", 110)}</div>
     <div class="mu">When it holds a game's disc, the server downloads it itself (much faster than sending it from this laptop); when it does not, the disc is sent from this laptop as before. No keys: the server uses its own AWS role. Leave the bucket empty to turn it off.</div>
     <div class="row" style="margin-top:4px"><button class="b sm"${at("cbsave", {n})}>Save</button></div></div>`;
 }
@@ -91,19 +91,21 @@ function queueBox(x, h, c) {
     <span class="badge ${QBADGE[i.state] || "nt"}">${esc(i.state)}</span>
     <span class="mu">${esc(i.line || i.say)}</span>${i.cost != null ? `<span class="mu">(${usd(i.cost)})</span>` : ""}</div>
     <div class="qrow-r">${cov(i)}${["waiting", "done", "failed"].includes(i.state) && !i.keep ? `<button class="lk"${at("cqrm", {n: x.name, g: i.gid})}>Remove</button>` : ""}</div></div>`;
+  const todo = q.items.filter(i => i.state !== "done"), done = q.items.filter(i => i.state === "done");
   const hideStale = !q.on && q.left > 0 && /^Every game in the queue is finished/i.test(q.line || "");
   const statusBits = [hideStale ? "" : shortLine(q.line, q.items), q.scale].filter(Boolean);
   return `${statusBits.length ? `<div class="${q.on ? "note" : "mu"}" style="margin:4px 0">${statusBits.map(t => `<div>${esc(t)}</div>`).join("")}</div>` : ""}
     ${shortEst(q.estimate)}
     <div class="row" style="justify-content:space-between;margin:8px 0 4px">
-      <div class="row"><b>Queue (${q.items.length})</b>${q.safety ? `<span class="mu" style="font-size:12px">· ${esc(q.safety)}</span>` : ""}</div>
+      <div class="row"><b>Queue (${todo.length} left)</b>${done.length ? `<span class="mu" style="font-size:12px">· ${done.length} done</span>` : ""}${q.safety ? `<span class="mu" style="font-size:12px">· ${esc(q.safety)}</span>` : ""}</div>
       <div class="row">
         <select data-cq="${esc(x.name)}" style="max-width:220px;padding:3px 8px">${games.map(g => `<option value="${esc(g.gid)}"${g.gid === pick ? " selected" : ""}>${esc(g.name)} (${esc(g.console)})</option>`).join("")}</select>
         <button class="b sm"${games.length ? at("cqadd", {n: x.name}) : " disabled"}>+ Add game</button>
         ${typeof batchBox === "function" ? batchBox(x, q) : ""}
       </div>
     </div>
-    ${q.items.length ? `<div class="qlist">${q.items.map(row).join("")}</div>` : `<div class="mu" style="margin:6px 0">Queue is empty. Add games above.</div>`}`;
+    ${todo.length ? `<div class="qlist">${todo.map(row).join("")}</div>` : `<div class="mu" style="margin:6px 0">${done.length ? "All queued games finished." : "Queue is empty. Add games above."}</div>`}
+    ${done.length ? `<details style="margin-top:4px"><summary class="mu" style="cursor:pointer;font-size:12px">Completed (${done.length})</summary><div class="qlist">${done.map(row).join("")}</div></details>` : ""}`;
 }
 
 function queueSettings(n, q) {  // Games at the same time; results to the bucket (gm_srvresults.py)

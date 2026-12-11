@@ -104,7 +104,7 @@ static const char sat_gpu_hlsl[] =
     /* sat_vdp1.c outside(): a line whose box is past the system clip's edge, or outside the user clip, draws nothing */
     "bool cull(Cmd c, int2 L, int2 R) { int x0 = min(L.x, R.x), x1 = max(L.x, R.x), y0 = min(L.y, R.y), y1 = max(L.y, R.y);\n"
     "  if (x1 < 0 || y1 < 0 || satx(x0) > c.sysx || saty(y0) > c.sysy) return true;\n"
-    "  return ((c.pmod >> 9) & 3u) == 1u && (satx(x1) < c.ux0 || saty(y1) < c.uy0 || satx(x0) > c.ux1 || saty(y0) > c.uy1); }\n"
+    "  return ((c.pmod >> 9) & 3u) == 2u && (satx(x1) < c.ux0 || saty(y1) < c.uy0 || satx(x0) > c.ux1 || saty(y0) > c.uy1); }\n"
     "bool hit(Cmd c, int i, int2 P, out uint col, out uint g) {\n"
     "  int2 L, R; lr(c, i, L, R); col = c.colr & 0xffffu; g = 0x8210u; if (cull(c, L, R)) return false;\n"
     "  bool gour = (c.flags & 4u) != 0; uint gl = 0, gr = 0;\n"
@@ -126,7 +126,7 @@ static const char sat_gpu_hlsl[] =
     "uint ps_v1(VO vi) : SV_Target {\n"
     "  Cmd c = cmds[vi.id]; int X = (int)vi.pos.x, Y = (int)vi.pos.y, sx = satx(X), sy = saty(Y); uint cc = c.pmod & 7u, clipm = (c.pmod >> 9) & 3u;\n"
     "  if (sx > c.sysx || sy > c.sysy) discard;\n"
-    "  if (clipm & 1u) { bool inside = sx >= c.ux0 && sx <= c.ux1 && sy >= c.uy0 && sy <= c.uy1; if ((clipm & 2u) ? inside : !inside) discard; }\n"
+    "  if (clipm & 2u) { bool inside = sx >= c.ux0 && sx <= c.ux1 && sy >= c.uy0 && sy <= c.uy1; if ((clipm & 1u) ? inside : !inside) discard; }\n"
     "  if ((c.pmod & 0x100u) && ((kmisc.z & 1) && c.kind != 2 ? ((X - kmap.x * kmisc.y / kmap.y) ^ Y) & 1 : ((sx - kmisc.y) ^ sy) & 1)) discard;\n"
     "  bool rd = cc == 1u || cc == 3u || cc == 7u; uint res = rd ? dstt.Load(int3(X, Y, 0)) : 0u, col, g; bool any = false;\n"
     "  if (c.kind == 2) {\n" /* a line, at the Saturn dot */
@@ -195,7 +195,9 @@ static const char sat_gpu_hlsl[] =
     "Texture2D<uint> rot : register(t9); Texture2D<uint> tmap : register(t10); ByteAddressBuffer tb : register(t11);\n"
     "cbuffer V : register(b2) { int4 vg; int4 vr; int4 va; int4 vb; int4 vf; };\n" /* ww h ox plant; ccctl clofen clofsl gen; act; act4 nact wintab winon; flags bm */
     "uint vb2(uint a) { a &= 0x7ffffu; return (v2ram.Load(a & ~3u) >> ((a & 3u) * 8u)) & 255u; }\n"
-    "uint vw2(uint a) { return (vb2(a) << 8) | vb2(a + 1u); }\n"
+    /* a word from one Load, as ps_v1's rw (every caller's address is even): two vb2 calls compiled (d3dcompiler_47) to the
+     * even dot's low byte for odd dots of 2048-colour and RGB cells (sat_gpu_oracle.py --gpu, scene probe_cell_16bit) */
+    "uint vw2(uint a) { a &= 0x7fffeu; uint d = v2ram.Load(a & ~3u), h = (a & 2u) != 0u ? d >> 16 : d & 0xffffu; return ((h & 0xffu) << 8) | (h >> 8); }\n"
     "uint vl2(uint a) { return (vw2(a) << 16) | vw2(a + 2u); }\n"
     "uint plu(uint n, uint k) { return plb.Load((n * 45u + k) * 4u); }\n" /* SatPlane's words: on 0, bitmap 1, charpx 2, pn1w 3, cnsm 4, cc 5, tpon 6, prio 7, ccen 8, ccratio 9, plw 10, plh 11, bmw 12, bmh 13, craoff 14, splt 15, scn 16, bmpal 17, maps 18, sfpr 19, sfcc 20, sfcode 21, pnsf 22, bmsf 23, map 24-39, bmbase 40 */
     "int pli(uint n, uint k) { return (int)plu(n, k); }\n"
@@ -214,7 +216,7 @@ static const char sat_gpu_hlsl[] =
     "    if (cs == 16u) chn = cn ? (((pn & 0xfffu) << 2) | (scn & 3u) | ((scn & 0x10u) << 10)) : (((pn & 0x3ffu) << 2) | (scn & 3u) | ((scn & 0x1cu) << 10));\n"
     "    pal = pli(n, 5u) == 1 ? ((pn >> 12) & 7u) << 4 : ((pn >> 12) & 15u) | (plu(n, 15u) << 4); }\n"
     "  else { pn = (vw2(a) << 16) | vw2(a + 2u); chn = pn & 0x7fffu; pal = (pn >> 16) & 0x7fu; vfl = pn >> 31; hf = (pn >> 30) & 1u;\n"
-    "    sf = ((pn >> 29) & 1u) | ((pn >> 27) & 2u); if (cs == 16u) chn <<= 2; } }\n"
+    "    sf = ((pn >> 29) & 1u) | ((pn >> 27) & 2u); } }\n"
     /* Clearer text's tag for a cell's name (sat_text_v2.c name_get, the same table and probe) */
     "uint ttag(uint n, uint chn, uint pal, uint hf, uint vfl) {\n"
     "  uint key = (chn & 0x1ffffu) | ((pal & 0x7fu) << 17) | (hf << 24) | (vfl << 25) | (n << 26), s = (key * 2654435761u) >> 20;\n"

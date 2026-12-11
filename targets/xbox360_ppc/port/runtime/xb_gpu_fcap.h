@@ -1,5 +1,5 @@
 /* The Xbox 360 kit's records for the frame capture (port/base/frame_capture.h): included at the end of xb_gpu.c, so it sees the bound state.
- * Each draw (drawn, or left with its reason), clear, resolve (with a picture of the source target) and present of the recorded frame, in order.
+ * Each draw (drawn, or left with its reason), clear, resolve (with pictures and destination stats) and present of the recorded frame, in order.
  * Off, every entry point returns at its test of g_fcap_on. */
 #include "frame_capture.h"
 static unsigned s_fcap_after;   /* the chosen draw being recorded (XB_FCAP_DRAWS / XB_FCAP_PS), ~0u none: set below */
@@ -30,86 +30,7 @@ static const char *fcap_guest_fmt(int f)
     return f >= 0 && f < (int)(sizeof name / sizeof *name) ? name[f] : "?";
 }
 
-/* A host texture as a PNG at most 640 wide (each n-th texel), colour clamped as the screen shows it; *alpha_mean the mean alpha 0..1. 1 if written */
-static int fcap_tex_png(XbHostTex *t, const char *name, double *alpha_mean)
-{
-    unsigned w, h, ow, oh, x, y, step;
-    int half;
-    unsigned char *p, *o;
-    double asum = 0;
-    *alpha_mean = -1;
-    if (!t || !t->tex || t->depth) return 0;
-    p = tex_read(t->tex, 1, &w, &h, &half);
-    if (!p) return 0;
-    step = (w + 639) / 640;
-    ow = w / step, oh = h / step;
-    o = (unsigned char *)malloc((size_t)ow * oh * 4);
-    if (!o) {
-        free(p);
-        return 0;
-    }
-    for (y = 0; y < oh; y++)
-        for (x = 0; x < ow; x++) {
-            size_t k = (size_t)y * step * w + (size_t)x * step;
-            unsigned c;
-            for (c = 0; c < 4; c++) o[((size_t)y * ow + x) * 4 + c] = (unsigned char)px_chan(p, k, c, half);
-            asum += o[((size_t)y * ow + x) * 4 + 3];
-        }
-    *alpha_mean = ow && oh ? asum / 255.0 / ((double)ow * oh) : -1;
-    x = (unsigned)fcap_png(name, ow, oh, o, ow * 4);
-    free(o), free(p);
-    return (int)x;
-}
-
-/* A chosen draw's bound texture (XB_FCAP_DRAWS / XB_FCAP_PS): the host copy's level 0 read back whole, any format, its bytes hashed (FNV-1a 64) and
- * its mean colour 0..1 (8-bit and 16-bit float texels; BC1 to BC3 by each block's two end colours; otherwise -1) */
-static void fcap_tex_stats(XbHostTex *t, unsigned long long *hash, double mean[4])
-{
-    D3D11_TEXTURE2D_DESC d;
-    D3D11_MAPPED_SUBRESOURCE m;
-    ID3D11Texture2D *st = 0;
-    unsigned long long h = 1469598103934665603ull;
-    double sum[4] = {0, 0, 0, 0}, cnt = 0;
-    unsigned y, x, rows, rowbytes, bc = 0, c;
-    *hash = 0, mean[0] = mean[1] = mean[2] = mean[3] = -1;
-    if (!t || !t->tex) return;
-    ID3D11Texture2D_GetDesc(t->tex, &d);
-    if (d.SampleDesc.Count != 1) return;
-    switch (d.Format) {
-    case DXGI_FORMAT_BC1_UNORM: case DXGI_FORMAT_BC1_UNORM_SRGB: bc = 8; break;
-    case DXGI_FORMAT_BC2_UNORM: case DXGI_FORMAT_BC2_UNORM_SRGB: case DXGI_FORMAT_BC3_UNORM: case DXGI_FORMAT_BC3_UNORM_SRGB: bc = 16; break;
-    default: break;
-    }
-    rows = bc ? (d.Height + 3) / 4 : d.Height;
-    rowbytes = bc ? (d.Width + 3) / 4 * bc : d.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ? d.Width * 8 : d.Width * 4;
-    d.MipLevels = 1, d.ArraySize = 1, d.Usage = D3D11_USAGE_STAGING, d.BindFlags = 0, d.CPUAccessFlags = D3D11_CPU_ACCESS_READ, d.MiscFlags = 0;
-    if (FAILED(ID3D11Device_CreateTexture2D(s_dev, &d, 0, &st))) return;
-    ID3D11DeviceContext_CopySubresourceRegion(s_ctx, (ID3D11Resource *)st, 0, 0, 0, 0, (ID3D11Resource *)t->tex, 0, 0);
-    if (SUCCEEDED(ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)st, 0, D3D11_MAP_READ, 0, &m))) {
-        if (rowbytes > m.RowPitch) rowbytes = m.RowPitch;
-        for (y = 0; y < rows; y++) {
-            const unsigned char *r = (const unsigned char *)m.pData + (size_t)y * m.RowPitch;
-            for (x = 0; x < rowbytes; x++) h = (h ^ r[x]) * 1099511628211ull;
-            if (bc)
-                for (x = 0; x + bc <= rowbytes; x += bc) {
-                    const unsigned char *b = r + x + (bc == 16 ? 8 : 0);
-                    unsigned e;
-                    for (e = 0; e < 2; e++) {
-                        unsigned v = b[2 * e] | b[2 * e + 1] << 8;
-                        sum[0] += ((v >> 11) & 31) / 31.0, sum[1] += ((v >> 5) & 63) / 63.0, sum[2] += (v & 31) / 31.0, sum[3] += 1, cnt++;
-                    }
-                }
-            else if (d.Format == DXGI_FORMAT_R8G8B8A8_UNORM || d.Format == DXGI_FORMAT_R16G16B16A16_FLOAT)
-                for (x = 0; x < d.Width; x++, cnt++)
-                    for (c = 0; c < 4; c++) sum[c] += px_chan(r, x, c, d.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) / 255.0;
-        }
-        ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)st, 0);
-        *hash = h;
-        if (cnt)
-            for (c = 0; c < 4; c++) mean[c] = sum[c] / cnt;
-    }
-    ID3D11Texture2D_Release(st);
-}
+#include "xb_gpu_fcap_img.h"
 
 static void fcap_tex_list(char *s, size_t cap)
 {
@@ -120,7 +41,7 @@ static void fcap_tex_list(char *s, size_t cap)
         XbHostTex *t = s_tex[i];
         int n;
         if (!t) continue;
-        n = sprintf_s(s + at, cap - (size_t)at, "%s{\"slot\":%u,\"id\":%u,\"guest\":\"%08x\",\"w\":%u,\"h\":%u,\"guest_fmt\":\"%s\",\"source\":\"%s\",\"cube\":%d,\"depth\":%d,\"exp_adjust\":%d,\"fetch_w0\":\"%08x\",\"fetch_w5\":\"%08x\",\"clamp_xyz\":[%u,%u,%u],\"host_ss_addr_uv\":[%u,%u],\"host_ss_filter\":[%u,%u]}",
+        n = _snprintf_s(s + at, cap - (size_t)at, _TRUNCATE, "%s{\"slot\":%u,\"id\":%u,\"guest\":\"%08x\",\"w\":%u,\"h\":%u,\"guest_fmt\":\"%s\",\"source\":\"%s\",\"cube\":%d,\"depth\":%d,\"exp_adjust\":%d,\"fetch_w0\":\"%08x\",\"fetch_w5\":\"%08x\",\"clamp_xyz\":[%u,%u,%u],\"host_ss_addr_uv\":[%u,%u],\"host_ss_filter\":[%u,%u]}",
                       at ? "," : "", i, fcap_id(t), s_tex_guest[i], t->w, t->h, fcap_guest_fmt((int)(xb_slot_fetch[i][0] & 63u)),
                       xb_slot_fetch[i][3] == 2 ? "resolve" : xb_slot_fetch[i][3] == 1 ? "decoded" : "?", t->cube, t->depth,
                       (int)((xb_slot_fetch[i][2] >> 13) & 63u) - (int)((xb_slot_fetch[i][2] >> 13) & 32u) * 2,
@@ -133,7 +54,7 @@ static void fcap_tex_list(char *s, size_t cap)
             double mn[4];
             fcap_tex_stats(t, &hh, mn);
             at--;   /* over the closing brace */
-            n = sprintf_s(s + at, cap - (size_t)at, ",\"hash\":\"%016llx\",\"mean\":[%.4f,%.4f,%.4f,%.4f]}", hh, mn[0], mn[1], mn[2], mn[3]);
+            n = _snprintf_s(s + at, cap - (size_t)at, _TRUNCATE, ",\"hash\":\"%016llx\",\"mean\":[%.4f,%.4f,%.4f,%.4f]}", hh, mn[0], mn[1], mn[2], mn[3]);
             if (n < 0) break;
             at += n;
         }
@@ -153,12 +74,14 @@ void xb_fcap_draw(unsigned prim, unsigned nverts, unsigned nattr, const char *wh
 {
     const XbShader *vsd, *psd;
     XbHostTex *dz;
-    char tex[4096];
+    char tex[16384];   /* a chosen draw adds each texture's hash and mean: ten slots passed 4096 and sprintf_s stopped the game */
     const float *vc = s_const[0], *pc = s_const[1];
     D3D11_RECT sc[1] = {{0, 0, 0, 0}};
-    UINT nsc = 1;
+    D3D11_VIEWPORT host_vp = {0};
+    UINT nsc = 1, nvp = 1;
     int sc_on = 0;
-    char rsl[1600];
+    char rsl[1600], uh[64];
+    int uat;
     if (!g_fcap_on) return;
     {   /* the scissor the host rasterises with (its enable and rectangle), and every guest render state not 0 as index:value, the guest's scissor
          * test and rectangle among them (the kit has no case for them) */
@@ -173,29 +96,37 @@ void xb_fcap_draw(unsigned prim, unsigned nverts, unsigned nattr, const char *wh
             ID3D11RasterizerState_Release(rs);
         }
         ID3D11DeviceContext_RSGetScissorRects(s_ctx, &nsc, sc);
+        ID3D11DeviceContext_RSGetViewports(s_ctx, &nvp, &host_vp);
         rsl[0] = 0;
         for (i = 0; i < XB_RS_COUNT && at < (int)sizeof rsl - 24; i++)
             if (xb_rs(i * 4)) at += sprintf_s(rsl + at, sizeof rsl - (size_t)at, "%s%u:%x", at ? " " : "", i * 4, xb_rs(i * 4));
     }
     vsd = xb_shader_find(s_vs_addr), psd = s_ps_addr ? xb_shader_find(s_ps_addr) : 0;
+    /* each bound shader's ucode_hash (shaders.json, the .xtr's shader hash), so xb_gpu_pack.py and xb_xtr_diff.py compare programs */
+    uat = sprintf_s(uh, sizeof uh, "\"ucode_hash\":{");
+    if (vsd) uat += sprintf_s(uh + uat, sizeof uh - (size_t)uat, "\"vs\":\"%08x\"", vsd->ucode_hash);
+    if (psd) uat += sprintf_s(uh + uat, sizeof uh - (size_t)uat, "%s\"ps\":\"%08x\"", vsd ? "," : "", psd->ucode_hash);
+    sprintf_s(uh + uat, sizeof uh - (size_t)uat, "},");
     dz = depth_tex();
     fcap_tex_list(tex, sizeof tex);
     fcap_rec("\"k\":\"draw\",\"drawn\":%s,\"why\":\"%s\",\"prim\":%u,\"verts\":%u,\"attrs\":%u,\"vs\":\"%08x\",\"ps\":\"%08x\",\"vs_converted\":%d,\"ps_converted\":%d,"
              "\"vs_bytecode\":%d,\"ps_bytecode\":%d,\"vs_refused\":\"%s\",\"ps_refused\":\"%s\","
-             "\"blend\":{\"on\":%u,\"rs72\":\"%x\",\"rs76\":\"%x\",\"rs80\":\"%x\",\"rs64\":\"%x\",\"rs84\":\"%x\",\"rs88\":\"%x\",\"rs92\":\"%x\"},\"write_mask\":\"%x\","
+             "%s\"blend\":{\"on\":%u,\"rs72\":\"%x\",\"rs76\":\"%x\",\"rs80\":\"%x\",\"rs64\":\"%x\",\"rs84\":\"%x\",\"rs88\":\"%x\",\"rs92\":\"%x\"},\"write_mask\":\"%x\","
              "\"alpha_test\":{\"on\":%u,\"ref\":%u,\"func\":%u},\"z\":{\"on\":%u,\"func\":%u,\"write\":%u},\"stencil\":{\"on\":%u,\"two_sided\":%u,\"ops\":[%u,%u,%u,%u],\"ref\":%u,\"mask\":\"%x\",\"write\":\"%x\",\"ccw\":[%u,%u,%u,%u]},\"depth_word\":\"%x\",\"colour_mask_word\":\"%x\",\"colour_control_word\":\"%x\",\"mode_control_word\":\"%x\",\"cull\":\"%x\",\"rs304\":\"%x\","
              "\"rt0\":{\"id\":%u,\"w\":%u,\"h\":%u,\"guest_fmt\":%d,\"exp_bias\":%d,\"clamp\":%g},\"rt1\":%u,\"depth\":{\"id\":%u,\"w\":%u,\"h\":%u,\"host_on\":%d},"
-             "\"viewport\":[%g,%g,%g,%g,%g,%g],\"textures\":[%s],\"stream0\":{\"kit\":\"%08x\",\"device\":\"%08x\",\"device_bytes\":%u,\"stride\":%u,\"fetch_stride\":%u,\"streams0_9\":\"%08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\"},"
+             "\"viewport\":[%g,%g,%g,%g,%g,%g],\"host_viewport\":[%g,%g,%g,%g,%g,%g],\"textures\":[%s],\"stream0\":{\"kit\":\"%08x\",\"device\":\"%08x\",\"device_bytes\":%u,\"stride\":%u,\"fetch_stride\":%u,\"streams0_9\":\"%08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\"},"
              "\"scissor\":{\"host_on\":%d,\"host_rect\":[%ld,%ld,%ld,%ld],\"guest_states\":\"%s\"},\"vs_c0_3\":[%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g],\"ps_c0_3\":[%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g,%g]",
              why ? "false" : "true", why ? why : "", prim, nverts, nattr, s_vs_addr, s_ps_addr, vsd && vsd->hlsl, psd && psd->hlsl, vsd && vsd->code_len, psd && psd->code_len,
-             vsd && vsd->why ? vsd->why : vsd ? "" : "not in the table", psd && psd->why ? psd->why : (s_ps_addr && !psd) ? "not in the table" : "",
+             vsd && vsd->why ? vsd->why : vsd ? "" : "not in the table", psd && psd->why ? psd->why : (s_ps_addr && !psd) ? "not in the table" : "", uh,
              xb_rs(60), xb_rs(72), xb_rs(76), xb_rs(80), xb_rs(64), xb_rs(84), xb_rs(88), xb_rs(92), xb_rs(212),
              xb_rs(96), xb_rs(100), xb_rs(104), xb_rs(40), xb_rs(44), xb_rs(48),
              xb_rs(108), xb_rs(112), xb_rs(116), xb_rs(120), xb_rs(124), xb_rs(128), xb_rs(132), xb_rs(136), xb_rs(140), xb_rs(144), xb_rs(148), xb_rs(152), xb_rs(156),
              s_dc_known ? s_dc : 0xffffffffu, s_dw_known ? s_dw[0] : 0xffffffffu, s_dw_known ? s_dw[1] : 0xffffffffu, s_dw_known ? s_dw[2] : 0xffffffffu, xb_rs(56), xb_rs(304),
              fcap_id(s_target[0]), s_target[0] ? s_target[0]->w : 0, s_target[0] ? s_target[0]->h : 0, s_target_fmt[0], s_target_bias[0], (double)target_clamp_mode(),
              fcap_id(s_target[1]), fcap_id(dz), dz ? dz->w : 0, dz ? dz->h : 0, xb_depth_on(),
-             (double)s_vp.x, (double)s_vp.y, (double)s_vp.w, (double)s_vp.h, (double)s_vp.zmin, (double)s_vp.zmax, tex,
+             (double)s_vp.x, (double)s_vp.y, (double)s_vp.w, (double)s_vp.h, (double)s_vp.zmin, (double)s_vp.zmax,
+             (double)host_vp.TopLeftX, (double)host_vp.TopLeftY, (double)host_vp.Width, (double)host_vp.Height,
+             (double)host_vp.MinDepth, (double)host_vp.MaxDepth, tex,
              s_fcap_s0[0], s_fcap_s0[1], s_fcap_s0[2], s_fcap_s0[3], s_fcap_s0[4], s_fcap_slots[0], s_fcap_slots[1], s_fcap_slots[2], s_fcap_slots[3], s_fcap_slots[4],
              s_fcap_slots[5], s_fcap_slots[6], s_fcap_slots[7], s_fcap_slots[8], s_fcap_slots[9], s_fcap_slots[10], s_fcap_slots[11], s_fcap_slots[12], s_fcap_slots[13], s_fcap_slots[14],
              s_fcap_slots[15], s_fcap_slots[16], s_fcap_slots[17], s_fcap_slots[18], s_fcap_slots[19],
@@ -210,7 +141,7 @@ void xb_fcap_draw(unsigned prim, unsigned nverts, unsigned nattr, const char *wh
 /* XB_FCAP_DRAWS=a[-b][,...] (bring-up): for those records of the captured frame (the numbers frame_capture_view.py prints), the draw's
  * converted vertices and its vertex constants as draw_<n>.bin, and render target 0 after it as after_<n>.png: which draws make a shape and what
  * their vertices hold. draw_<n>.bin: the words "XBDV", vertices, inputs; then vertices * inputs float4s (the shader's inputs in its fetch order),
- * the 256 vertex constants, the viewport (x, y, w, h, zmin, zmax) and the game's size, then the 256 pixel constants */
+ * the 256 vertex constants, the viewport (x, y, w, h, zmin, zmax) and the game's size, then the 256 pixel constants, then the eight boolean constant words */
 static unsigned s_fcap_after = ~0u;
 
 static int fcap_chosen(unsigned n)
@@ -231,13 +162,66 @@ static int fcap_chosen(unsigned n)
     }
     for (i = 0; i < k; i++)
         if (n >= lo[i] && n <= hi[i]) return 1;
-    {   /* XB_FCAP_PS=key: every draw with that pixel shader as well (P1: Too Human's post pass fea9caac, wherever its records fall) */
-        static int got_ps;
-        static u32 ps;
-        if (!got_ps) { const char *e = getenv("XB_FCAP_PS"); got_ps = 1; ps = e ? (u32)strtoul(e, 0, 16) : 0; }
-        if (ps && s_ps_addr == ps) return 1;
+    {   /* XB_FCAP_PS=key[,key..] (up to 8): every draw with one of those pixel shaders as well (P1: Too Human's post pass fea9caac, wherever its
+         * records fall; a draw's number moves from run to run) */
+        static int got_ps, nps;
+        static u32 ps[8];
+        if (!got_ps) {
+            const char *e = getenv("XB_FCAP_PS");
+            char *end;
+            got_ps = 1;
+            while (e && *e && nps < 8) {
+                ps[nps] = (u32)strtoul(e, &end, 16);
+                if (end == e) break;
+                if (ps[nps]) nps++;
+                e = *end == ',' ? end + 1 : end;
+            }
+        }
+        for (i = 0; i < (unsigned)nps; i++)
+            if (s_ps_addr == ps[i]) return 1;
     }
     return 0;
+}
+
+/* XB_FCAP_TEX_SLOTS=10,3 (a developer check): for each chosen draw, each listed slot's fetch words, its guest bytes and the host copy, to decode a
+ * texel by hand against the kit's decode. tex_<n>_s<slot>.bin: "XBTG", words 0 1 2 3 5, source (1 decoded, 2 resolve), guest bytes count, host w, h,
+ * half, the host DXGI format, then the guest bytes as read (big-endian words, each stored as its value), then the host level 0 as read back */
+static void fcap_tex_guest(unsigned n)
+{
+    const char *e = getenv("XB_FCAP_TEX_SLOTS");
+    char name[48];
+    while (e && *e) {
+        unsigned i = (unsigned)atoi(e), w, h, tw = 0, th = 0, bw, bpb, rowb, rows, gsz, k, f1, f2, fmt;
+        int half = 0;
+        unsigned char *hp = 0;
+        u32 *b;
+        size_t hsz;
+        while (*e && *e != ',') e++;
+        if (*e) e++;
+        if (i >= 16) continue;
+        f1 = xb_slot_fetch[i][0], f2 = xb_slot_fetch[i][1], fmt = f1 & 63;
+        w = (f2 & 0x1fff) + 1, h = ((f2 >> 13) & 0x1fff) + 1;
+        bw = fmt == 18 || fmt == 19 || fmt == 20 || fmt == 49 ? 4 : 1;
+        bpb = fmt == 2 ? 1 : fmt == 3 || fmt == 4 || fmt == 10 || fmt == 15 ? 2 : fmt == 6 || fmt == 7 ? 4 : fmt == 18 ? 8 : bw == 4 ? 16 : 4;
+        rowb = ((((xb_slot_fetch_w05[i][0] >> 22) & 0x1ff) << 5) > w ? (((xb_slot_fetch_w05[i][0] >> 22) & 0x1ff) << 5) : w);
+        rowb = (rowb / bw + 31) & ~31u, rows = ((h + bw - 1) / bw + 31) & ~31u;
+        gsz = rowb * rows * bpb;
+        if (gsz > (32u << 20) || !(f1 & ~0xfffu)) gsz = 0;
+        DXGI_FORMAT host_fmt = DXGI_FORMAT_UNKNOWN;
+        if (s_tex[i] && s_tex[i]->tex && !s_tex[i]->depth) hp = tex_read(s_tex[i]->tex, 1, &tw, &th, &half, &host_fmt);
+        hsz = hp ? (size_t)tw * th * (half ? 8 : 4) : 0;
+        if (!(b = (u32 *)malloc(48 + gsz + hsz))) {
+            free(hp);
+            continue;
+        }
+        b[0] = 0x47544258u, b[1] = xb_slot_fetch_w05[i][0], b[2] = f1, b[3] = f2, b[4] = xb_slot_fetch[i][2], b[5] = xb_slot_fetch_w05[i][1];
+        b[6] = xb_slot_fetch[i][3], b[7] = gsz, b[8] = tw, b[9] = th, b[10] = (u32)half, b[11] = (u32)host_fmt;   /* word 11: the host's DXGI format (41 R32F) */
+        for (k = 0; k < gsz / 4; k++) b[12 + k] = rd32(((f1 & ~0xfffu) | 0x20000000u) + 4 * k);
+        if (hp) memcpy((unsigned char *)(b + 12) + gsz, hp, hsz);
+        sprintf_s(name, sizeof name, "tex_%u_s%u.bin", n, i);
+        fcap_blob(name, b, 48 + gsz + hsz);
+        free(b), free(hp);
+    }
 }
 
 static void fcap_draw_data(unsigned nverts, unsigned nattr, const float *vdata)
@@ -249,7 +233,7 @@ static void fcap_draw_data(unsigned nverts, unsigned nattr, const float *vdata)
     s_fcap_after = ~0u;
     if (!g_fcap_on || !fcap_chosen(n = fcap_next())) return;
     s_fcap_after = n;
-    sz = 12 + (size_t)nverts * nattr * 16 + 256 * 16 + 8 * 4 + 256 * 16;   /* the pixel constants last */
+    sz = 12 + (size_t)nverts * nattr * 16 + 256 * 16 + 8 * 4 + 256 * 16 + sizeof s_bool_const;
     if (!(b = (u32 *)malloc(sz))) return;
     b[0] = 0x56444258u, b[1] = nverts, b[2] = nattr;   /* "XBDV" */
     memcpy(b + 3, vdata, (size_t)nverts * nattr * 16);
@@ -258,9 +242,19 @@ static void fcap_draw_data(unsigned nverts, unsigned nattr, const float *vdata)
         float *f = (float *)(b + 3 + (size_t)nverts * nattr * 4 + 1024);
         f[0] = s_vp.x, f[1] = s_vp.y, f[2] = s_vp.w, f[3] = s_vp.h, f[4] = s_vp.zmin, f[5] = s_vp.zmax, f[6] = (float)s_game_w, f[7] = (float)s_game_h;
         memcpy(f + 8, s_const[1], 256 * 16);
+        memcpy(f + 8 + 1024, s_bool_const, sizeof s_bool_const);
     }
     sprintf_s(name, sizeof name, "draw_%u.bin", n);
     fcap_blob(name, b, sz);
+    fcap_tex_guest(n);
+    {   /* XB_FCAP_BEFORE=1: the target before the draw too (before_<n>.png), so one run shows what the draw itself paints */
+        const char *e = getenv("XB_FCAP_BEFORE");
+        double am;
+        if (e && e[0] == '1') {
+            sprintf_s(name, sizeof name, "before_%u", n);
+            fcap_tex_png(s_target[0], name, &am);
+        }
+    }
     free(b);
 }
 
@@ -296,18 +290,26 @@ static void fcap_clear(const char *kind, u32 flags, const float *rgba, float z, 
              s_target[0] ? s_target[0]->w : 0, s_target[0] ? s_target[0]->h : 0, fcap_id(s_depth));
 }
 
-static void fcap_resolve(XbHostTex *src, XbHostTex *dst, int exp_bias)
+static void fcap_resolve(XbHostTex *src, XbHostTex *dst, int exp_bias, u32 dst_guest, XbResolveMode mode)
 {
-    char name[48];
-    double am = -1;
-    int png;
     static unsigned n;
-    if (!g_fcap_on) return;
-    sprintf_s(name, sizeof name, "resolve_%03u_src%u", n++, fcap_id(src));
-    png = fcap_tex_png(src, name, &am);
-    fcap_rec("\"k\":\"resolve\",\"done\":true,\"src\":{\"id\":%u,\"w\":%u,\"h\":%u,\"depth\":%d},\"dst\":{\"id\":%u,\"w\":%u,\"h\":%u},\"exp_bias\":%d,"
-             "\"picture\":\"%s\",\"src_alpha_mean\":%.3f",
-             fcap_id(src), src ? src->w : 0, src ? src->h : 0, src ? src->depth : 0, fcap_id(dst), dst ? dst->w : 0, dst ? dst->h : 0, exp_bias, png ? name : "", am);
+    char src_name[48], dst_name[48];
+    double am;
+    unsigned src_id = fcap_id(src), dst_id = fcap_id(dst);
+    int src_png, guest_fmt = dst_guest ? xb_d3d_texture_format(dst_guest) : -1;
+    FcapResolveStats stats;
+    sprintf_s(dst_name, sizeof dst_name, "resolve_%03u_dst%u_%d", n, dst_id, guest_fmt);
+    sprintf_s(src_name, sizeof src_name, "resolve_%03u_src%u", n++, src_id);
+    stats = fcap_resolve_image(dst, guest_fmt, dst_name);
+    src_png = fcap_tex_png(src, src_name, &am);
+    fcap_rec("\"k\":\"resolve\",\"kind\":\"resolve\",\"done\":true,\"how\":\"%s\",\"src\":{\"id\":%u,\"w\":%u,\"h\":%u,\"depth\":%d},"
+             "\"dst\":{\"id\":%u,\"w\":%u,\"h\":%u},\"dst_fmt\":%d,\"dst_host_fmt\":%u,\"exp_bias\":%d,"
+             "\"picture\":\"%s\",\"src_alpha_mean\":%.3f,\"dst_picture\":\"%s\",\"readback\":%s,"
+             "\"min\":%.9g,\"max\":%.9g,\"mean\":%.9g,\"pct_zero\":%.9g,\"pct_over_1\":%.9g,\"nan_inf\":%zu",
+             (mode & XB_RESOLVE_TILED) ? "EndTiling" : dst_guest ? "Resolve" : "copy", src_id, src->w, src->h, src->depth,
+             dst_id, dst->w, dst->h, guest_fmt, (unsigned)stats.host_fmt, exp_bias, src_png ? src_name : "", am,
+             stats.png ? dst_name : "", stats.readback ? "true" : "false", stats.min, stats.max, stats.mean,
+             stats.pct_zero, stats.pct_over_1, stats.nan_inf);
 }
 
 static void fcap_present(XbHostTex *src)

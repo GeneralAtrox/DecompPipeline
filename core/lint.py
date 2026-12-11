@@ -42,6 +42,7 @@ def strip_comments(src):
 
 MAX_C = 120000  # bytes of work.c (60 KB until 2026-12-03, a size an agent could Read in one go; the user raised it:
 #                  Dynamite Cop 8c085b9e is 64.9 KB in the translator's compact form and readable C is no longer a stage)
+MAX_TRUSTED = 240000  # the translator's own output (dp_judge, trusted): nobody reads it, its fit() bounds it
 TOO_BIG = f"work.c is larger than {MAX_C // 1000} KB"
 
 
@@ -54,11 +55,11 @@ def module_unit(meta, not_entry):
                for lo, hi in meta.get("blocks") or () for a in pieces)
 
 
-def lint(src, meta, not_entry=()):
+def lint(src, meta, not_entry=(), trusted=False):
     """not_entry: project.json catalog_overrides "not_entry" (core/check); a module unit may pass MAX_C."""
     errors = []
-    if len(src) > MAX_C and not module_unit(meta, not_entry):
-        errors.append(TOO_BIG)
+    if len(src) > (MAX_TRUSTED if trusted else MAX_C) and not module_unit(meta, not_entry):
+        errors.append(f"work.c is larger than {MAX_TRUSTED // 1000} KB" if trusted else TOO_BIG)
     code = strip_comments(src)
     lines = code.splitlines()
     includes = 0

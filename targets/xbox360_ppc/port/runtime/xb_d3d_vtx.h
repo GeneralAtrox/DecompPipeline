@@ -132,7 +132,7 @@ static void vfetch_row_check(unsigned k, u32 idx, u32 at, unsigned i)
     for (j = 0; j < 16 && s_vchk[j].vs && s_vchk[j].vs != s_vs_container; j++) {}
     if (j == 16) return;
     s_vchk[j].vs = s_vs_container;
-    base = s_fetch_dev ? rd32(s_fetch_dev + 8u * (0xefu - s_from_stream[k])) & 0x1ffffffcu : 0;
+    base = s_fetch_dev ? rd32(s_fetch_dev + XB_VERTEX_FETCH(s_from_stream[k])) & 0x1ffffffcu : 0;
     if (base != s_vchk[j].base) s_vchk[j].bases++, s_vchk[j].base = base;
     if (idx > s_vchk[j].top) s_vchk[j].top = idx;
     s_vchk[j].rows++;
@@ -155,7 +155,7 @@ static void vfetch_row_check(unsigned k, u32 idx, u32 at, unsigned i)
         if (said < 24 && guest_readable(e - 16u, 64u)) {   /* what a bad row holds: the 12 words of its element, the 4 before it, the fetch constant's two words and the index source's */
             said++;
             port_log("vfetch check bad row: shader %08x fetch %u frame %u index %u at %08x (element %08x, palette %08x), constant %08x %08x; before %08x %08x %08x %08x | %08x %08x %08x %08x | %08x %08x %08x %08x | %08x %08x %08x %08x; index from fetch %u word %08x %08x\n",
-                     s_vs_container, k, s_frame, idx, at, e, base, s_fetch_dev ? rd32(s_fetch_dev + 8u * (0xefu - s_from_stream[k])) : 0, s_fetch_dev ? rd32(s_fetch_dev + 8u * (0xefu - s_from_stream[k]) + 4u) : 0,
+                     s_vs_container, k, s_frame, idx, at, e, base, s_fetch_dev ? rd32(s_fetch_dev + XB_VERTEX_FETCH(s_from_stream[k])) : 0, s_fetch_dev ? rd32(s_fetch_dev + XB_VERTEX_FETCH(s_from_stream[k]) + 4u) : 0,
                      rd32(e - 16), rd32(e - 12), rd32(e - 8), rd32(e - 4), rd32(e), rd32(e + 4), rd32(e + 8), rd32(e + 12), rd32(e + 16), rd32(e + 20), rd32(e + 24), rd32(e + 28),
                      rd32(e + 32), rd32(e + 36), rd32(e + 40), rd32(e + 44), (s & 0x100u) ? 0u : s - 1u, (s & 0x100u) ? 0u : s_from_w1[s - 1u], (s & 0x100u) ? 0u : s_from_w2[s - 1u]);
         }
@@ -178,7 +178,7 @@ static u32 stream_indexed(unsigned k, const float *row, unsigned i)
     if ((u32)x < s_ix_reach[k]) at = s_ix_base[k] + (u32)x * ((s_from_w2[k] & 255u) * 4u) + s_from_fetch.el[k].offset;
     else at = stream_element(s_from_stream[k], (u32)x, s_from_fetch.el[k].offset, s_from_w2[k]);
     if (s_ix_track) {
-        if (!at) s_ix_absent |= s_fetch_dev && (rd32(s_fetch_dev + 8u * (0xefu - s_from_stream[k])) & 0x1ffffffcu);   /* a palette row not committed (no palette: absent, as the key says) */
+        if (!at) s_ix_absent |= s_fetch_dev && (rd32(s_fetch_dev + XB_VERTEX_FETCH(s_from_stream[k])) & 0x1ffffffcu);   /* a palette row not committed (no palette: absent, as the key says) */
         else {
             if ((u32)x < s_ix_lo[k]) s_ix_lo[k] = (u32)x;
             if ((u32)x > s_ix_hi[k]) s_ix_hi[k] = (u32)x;
@@ -200,8 +200,8 @@ static u32 stream_indexed(unsigned k, const float *row, unsigned i)
         memcpy(&fa, &a, 4), memcpy(&fb, &b, 4), memcpy(&fc, &c, 4), memcpy(&fe, &e, 4);
         port_log("d3d indexed fetch %u of %08x at frame %u: index %g (fetch %u %g %g %g %g, its word %08x), element %08x: %g %g %g %g; stream %u constant %08x %08x, %u vertices\n", k, s_vs_container, s_frame, x,
                  (s & 0x100u) ? 0u : s - 1u, src ? src[0] : 0.0f, src ? src[1] : 0.0f, src ? src[2] : 0.0f, src ? src[3] : 0.0f,
-                 (s & 0x100u) ? 0u : s_from_w1[s - 1u], at, fa, fb, fc, fe, s_from_stream[k], rd32(s_fetch_dev + 8u * (0xefu - s_from_stream[k])),
-                 rd32(s_fetch_dev + 8u * (0xefu - s_from_stream[k]) + 4u), s_draw_n);
+                 (s & 0x100u) ? 0u : s_from_w1[s - 1u], at, fa, fb, fc, fe, s_from_stream[k], rd32(s_fetch_dev + XB_VERTEX_FETCH(s_from_stream[k])),
+                 rd32(s_fetch_dev + XB_VERTEX_FETCH(s_from_stream[k]) + 4u), s_draw_n);
         said++;
     }
     return at;
@@ -245,6 +245,10 @@ static int from_fetch_same(const XbShader *vs, u32 code)
     return 0;
 }
 
+#ifdef XB_D3D_STATES_3529
+static __declspec(thread) u32 s_patched_fetch_code;
+#endif
+
 static XbDecl *draw_decl(const XbShader *vs, u32 p, u32 stride)
 {
     XbDecl *d = 0;
@@ -261,8 +265,11 @@ static XbDecl *draw_decl(const XbShader *vs, u32 p, u32 stride)
                 g ? rd32(g) : 0, g ? rd32(g + 4) : 0, g ? rd32(g + 8) : 0, g ? rd32(g + 12) : 0, g ? rd32(g + 16) : 0, g ? rd32(g + 20) : 0, g ? rd32(g + 24) : 0, g ? rd32(g + 28) : 0,
                 g ? rd32(g + 32) : 0, g ? rd32(g + 36) : 0, g ? rd32(g + 40) : 0, g ? rd32(g + 44) : 0, g ? rd32(g + 48) : 0, g ? rd32(g + 52) : 0, g ? rd32(g + 56) : 0, g ? rd32(g + 60) : 0);
     }
-    if (!d && vs && vs->fetch[0]) {   /* no declaration (Too Human binds none): the vertex fetches the game patched in the shader's microcode */
+    if (!d && vs && vs->fetch[0] && !find_res(s_bound_vs)) {   /* no declaration (Too Human binds none): the vertex fetches the game patched in the shader's microcode */
         u32 code = rd32(s_bound_vs + 0x20);
+#ifdef XB_D3D_STATES_3529
+        if (s_patched_fetch_code) code = s_patched_fetch_code;
+#endif
         d = &s_from_fetch;
         if (from_fetch_same(vs, code)) return d;   /* filled from the same words at the last draw */
         for (d->n = 0; d->n < vs->n_inputs && d->n < 32; d->n++) {
@@ -305,7 +312,7 @@ static XbDecl *draw_decl(const XbShader *vs, u32 p, u32 stride)
  * frames may be given up for a new one; past 512 MB nothing more is kept until a frame's sweep frees room */
 #define VC_SLOTS 16384u
 #define VC_BUDGET ((size_t)512 << 20)
-static struct { unsigned long long key; unsigned n, nat, frame, nu; float *v; void *vb, *ib; u32 *ix; } s_vc[VC_SLOTS];   /* vb: the host's buffer of v, made at its first draw (xb_gpu_draw_kept);
+static struct { unsigned long long key; unsigned n, nat, born, nu; volatile LONG frame; float *v; void *vb, *ib; u32 *ix; } s_vc[VC_SLOTS];   /* vb: the host's buffer of v, made at its first draw (xb_gpu_draw_kept);
                                                                                                          * nu: rows of a draw of distinct rows (XB_VTX_UNIQUE), ix its n entries' rows, ib their host index buffer */
 static size_t s_vc_bytes;
 static unsigned s_vc_swept = ~0u;
@@ -319,7 +326,7 @@ static unsigned long long vc_mix(unsigned long long h, unsigned long long x)
 
 static unsigned long long vc_bytes(u32 a, u32 n)   /* data_hash's whole words, and the last word when it hashes only those */
 {
-    return vc_mix(data_hash(a, n), (n & 7u) ? rd32(a + n - 4u) : 0u);
+    return vc_mix(geometry_hash(a, n), (n & 7u) ? rd32(a + n - 4u) : 0u);
 }
 
 /* An indexed draw's vertices are gathered into one block only when they must be converted (XB_DRAW_FAST, on by default). The key then stands on what the
@@ -339,7 +346,7 @@ static void lazy_gather(void)
 static unsigned long long vc_span(u32 a, u32 n)   /* every byte: data_hash's whole words and the last eight bytes (indices are 2 bytes each) */
 {
     unsigned long long t = n >= 8u ? ((unsigned long long)rd32(a + n - 8u) << 32 | rd32(a + n - 4u)) : n >= 4u ? rd32(a + n - 4u) : n >= 2u ? rd16(a) : 0u;
-    return vc_mix(data_hash(a, n), t);
+    return vc_mix(geometry_hash(a, n), t);
 }
 
 static unsigned long long vcache_key(const XbDecl *d, unsigned n, unsigned nat, u32 p, u32 stride)
@@ -355,7 +362,7 @@ static unsigned long long vcache_key(const XbDecl *d, unsigned n, unsigned nat, 
         if (d != &s_from_fetch) continue;
         h = vc_mix(h, (unsigned long long)s_from_w1[k] << 32 | s_from_w2[k]);
         if (!s_from_stream[k]) continue;
-        base = s_fetch_dev ? rd32(s_fetch_dev + 8u * (0xefu - s_from_stream[k])) & 0x1ffffffcu : 0;
+        base = s_fetch_dev ? rd32(s_fetch_dev + XB_VERTEX_FETCH(s_from_stream[k])) & 0x1ffffffcu : 0;
         h = vc_mix(h, (unsigned long long)s_from_stream[k] << 32 | base);
         if (!base) continue;   /* read as absent, as stream_vertex does */
         sz = (s_from_w2[k] & 255u) * 4u;
@@ -389,11 +396,15 @@ static float *vcache_find(unsigned long long key, unsigned n, unsigned nat, void
 {
     unsigned i = (unsigned)(key >> 50), j;
     float *v = 0;
-    AcquireSRWLockExclusive(&s_vc_lock);
+    AcquireSRWLockShared(&s_vc_lock);
     for (j = 0; j < 16 && !v; j++, i = (i + 1u) & (VC_SLOTS - 1u))
-        if (s_vc[i].v && s_vc[i].key == key && s_vc[i].n == n && s_vc[i].nat == nat)
-            s_vc[i].frame = s_frame, v = s_vc[i].v, *vb = &s_vc[i].vb, *ib = &s_vc[i].ib, *nu = s_vc[i].nu, *ix = s_vc[i].ix;
-    ReleaseSRWLockExclusive(&s_vc_lock);
+        if (s_vc[i].v && s_vc[i].key == key && s_vc[i].n == n && s_vc[i].nat == nat) {
+            if ((unsigned)s_vc[i].frame != s_frame) InterlockedExchange(&s_vc[i].frame, (LONG)s_frame);
+            v = s_vc[i].v, *nu = s_vc[i].nu, *ix = s_vc[i].ix;
+            /* Keep host buffers only once the same bytes survive into another frame. */
+            if (s_vc[i].born != s_frame) *vb = &s_vc[i].vb, *ib = &s_vc[i].ib;
+        }
+    ReleaseSRWLockShared(&s_vc_lock);
     if (v) s_vc_hits += n;
     return v;
 }
@@ -410,7 +421,7 @@ static void vc_drop(unsigned i)   /* under s_vc_lock */
     s_vc[i].v = 0, s_vc[i].ix = 0, s_vc[i].vb = 0, s_vc[i].ib = 0, s_vc[i].nu = 0;
 }
 
-static int vcache_keep(unsigned long long key, unsigned n, unsigned nat, float *v, void ***vb, void ***ib, unsigned nu, const u32 *ix)
+static int vcache_keep(unsigned long long key, unsigned n, unsigned nat, float *v, unsigned nu, const u32 *ix)
 {
     size_t bytes = vc_size(n, nat, nu);
     unsigned i, j, at = VC_SLOTS;
@@ -421,14 +432,14 @@ static int vcache_keep(unsigned long long key, unsigned n, unsigned nat, float *
     if (s_vc_bytes + bytes > VC_BUDGET && s_vc_swept != s_frame) {   /* once a frame: give up what the last two frames did not draw */
         s_vc_swept = s_frame;
         for (i = 0; i < VC_SLOTS; i++)
-            if (s_vc[i].v && s_vc[i].frame + 2u <= s_frame) vc_drop(i);
+            if (s_vc[i].v && (unsigned)s_vc[i].frame + 2u <= s_frame) vc_drop(i);
     }
     for (i = (unsigned)(key >> 50), j = 0; j < 16 && s_vc_bytes + bytes <= VC_BUDGET; j++, i = (i + 1u) & (VC_SLOTS - 1u))
-        if (!s_vc[i].v || s_vc[i].frame + 2u <= s_frame) { at = i; break; }
+        if (!s_vc[i].v || (unsigned)s_vc[i].frame + 2u <= s_frame) { at = i; break; }
     if (at < VC_SLOTS) {
         if (s_vc[at].v) vc_drop(at);
-        s_vc[at].key = key, s_vc[at].n = n, s_vc[at].nat = nat, s_vc[at].frame = s_frame, s_vc[at].v = v, s_vc[at].vb = 0, *vb = &s_vc[at].vb;
-        s_vc[at].nu = nu, s_vc[at].ix = own, s_vc[at].ib = 0, *ib = &s_vc[at].ib, own = 0;
+        s_vc[at].key = key, s_vc[at].n = n, s_vc[at].nat = nat, s_vc[at].born = s_frame, s_vc[at].frame = (LONG)s_frame, s_vc[at].v = v, s_vc[at].vb = 0;
+        s_vc[at].nu = nu, s_vc[at].ix = own, s_vc[at].ib = 0, own = 0;
         s_vc_bytes += bytes;
     }
     ReleaseSRWLockExclusive(&s_vc_lock);

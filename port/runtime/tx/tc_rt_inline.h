@@ -26,6 +26,8 @@
 #define sh4_set_xf tcx_decl_sh4_set_xf
 #define sh4_r tcx_decl_sh4_r
 #define sh4_set_r tcx_decl_sh4_set_r
+#define sh4_fpul tcx_decl_sh4_fpul
+#define sh4_set_fpul tcx_decl_sh4_set_fpul
 #define sh4_fipr tcx_decl_sh4_fipr
 #define sh4_ftrv tcx_decl_sh4_ftrv
 #define sh4_fipr_fv tcx_decl_sh4_fipr_fv
@@ -45,6 +47,8 @@
 #undef sh4_set_xf
 #undef sh4_r
 #undef sh4_set_r
+#undef sh4_fpul
+#undef sh4_set_fpul
 #undef sh4_fipr
 #undef sh4_ftrv
 #undef sh4_fipr_fv
@@ -56,7 +60,9 @@ u32 port_tx_rd32_slow(u32 addr);  /* tx_rt.c's rd32, spin words included */
 extern u32 port_sh4_fr[16];       /* sh4_rt.c: fr0..fr15 as bits */
 extern u32 port_sh4_xf[16];       /* sh4_rt.c: xf0..xf15 as bits */
 extern u32 port_sh4_gs[7];        /* r8..r14 */
+extern u32 port_sh4_fpul;         /* sh4_rt.c: FPUL handed over at calls and exits */
 extern u32 port_sh4_ro[4];        /* r4..r7 as the last tc_call passed them */
+extern u32 port_sh4_lo[4];        /* r0..r3 handed over (sh4_rt.c, TcOut) */
 extern int g_work_on;             /* work_count.h: the vector helpers' count (WC_VECTOR_OPS), as sh4_rt.c's keep it */
 extern u64 g_work_now[];
 
@@ -67,12 +73,14 @@ extern u64 g_work_now[];
 #define TCX_AREA5(a) ((a) < 0xe0000000u && ((a) & 0x1c000000u) == 0x14000000u)
 #define TCX_P4_RESERVED(a) ((a) >= 0xe4000000u && (a) < 0xf0000000u)
 #define TCX_ABSENT(a) (TCX_AREA5(a) || TCX_P4_RESERVED(a))
-/* game.json sq_queue_only: a store into the store-queue window is the translated C's own queue model's, not RAM's. */
+/* game.json sq_queue_only: a store into the store-queue window fills the SH-4's queue (address bit 5, bits 0..4: byte
+ * a & 63 of port_sq_hw, guest_mem.c) and not the RAM the window mirrors; a send away from RAM takes those bytes. */
 #ifdef PORT_SQ_QUEUE_ONLY
 #define TCX_SQ_WINDOW(a) ((a) - 0xe0000000u < 0x04000000u)
 #else
 #define TCX_SQ_WINDOW(a) 0
 #endif
+extern u8 port_sq_hw[64];
 
 typedef union {
     u32 u;
@@ -94,17 +102,26 @@ static __forceinline f32 rdf32(u32 addr)
 }
 static __forceinline void wr8(u32 addr, u8 value)
 {
-    if (TCX_SQ_WINDOW(addr)) return;
+    if (TCX_SQ_WINDOW(addr)) {
+        port_sq_hw[addr & 63u] = value;
+        return;
+    }
     *(volatile u8 *)(uintptr_t)addr = value;
 }
 static __forceinline void wr16(u32 addr, u16 value)
 {
-    if (TCX_SQ_WINDOW(addr)) return;
+    if (TCX_SQ_WINDOW(addr)) {
+        *(u16 *)(port_sq_hw + (addr & 62u)) = value;
+        return;
+    }
     *(volatile u16 *)(uintptr_t)addr = value;
 }
 static __forceinline void wr32(u32 addr, u32 value)
 {
-    if (TCX_SQ_WINDOW(addr)) return;
+    if (TCX_SQ_WINDOW(addr)) {
+        *(u32 *)(port_sq_hw + (addr & 60u)) = value;
+        return;
+    }
     *(volatile u32 *)(uintptr_t)addr = value;
 }
 static __forceinline void wrf32(u32 addr, f32 value)
@@ -144,13 +161,17 @@ static __forceinline void sh4_set_xf(int i, f32 v)
 }
 static __forceinline u32 sh4_r(int i)
 {
-    return (i >= 8 && i < 15) ? port_sh4_gs[i - 8] : (i >= 4 && i < 8) ? port_sh4_ro[i - 4] : 0;
+    return (i >= 8 && i < 15) ? port_sh4_gs[i - 8] : (i >= 4 && i < 8) ? port_sh4_ro[i - 4] : (i >= 0 && i < 4) ? port_sh4_lo[i] : 0;
 }
 static __forceinline void sh4_set_r(int i, u32 v)
 {
     if (i >= 8 && i < 15) port_sh4_gs[i - 8] = v;
     if (i >= 4 && i < 8) port_sh4_ro[i - 4] = v;
+    if (i >= 0 && i < 4) port_sh4_lo[i] = v;
 }
+
+static __forceinline u32 sh4_fpul(void) { return port_sh4_fpul; }
+static __forceinline void sh4_set_fpul(u32 v) { port_sh4_fpul = v; }
 
 /* fipr and ftrv (sh4_rt.c's, through sh4_vec.h): the same bits and the same count, without a call per vector. */
 static __forceinline f32 sh4_fipr(const f32 a[4], const f32 b[4])

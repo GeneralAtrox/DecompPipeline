@@ -12,7 +12,7 @@ static ID3D11Buffer *s_ring;
 static ID3D11DeviceContext1 *s_ctx1;
 static UINT s_ring_at = RING_BYTES, s_cb_first[2], s_kit_first;
 static int s_ring_discard = 1, s_kit_have;
-static u32 s_kit_last[12];   /* XB_SET_FILTER: the kit's registers last sent */
+static u32 s_kit_last[XB_KIT_CB_WORDS];   /* XB_SET_FILTER: the kit's registers last sent */
 
 static int cb_ring_on(void)
 {

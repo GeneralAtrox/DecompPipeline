@@ -409,3 +409,4 @@ extern "C" void gfx_pump(void)
         gfx_unlock();
     }
 }
+extern "C" void gfx_pump_mine(void) { if (g_window && GetCurrentThreadId() == g_pump_thread) gfx_pump(); } // pace.c: a slow Game speed

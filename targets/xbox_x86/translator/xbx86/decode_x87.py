@@ -9,8 +9,12 @@ Every x87 instruction also gets ins.fx = (stack entries it needs, net change of 
 not; a net of None means its effect on the stack is not modelled (ffree, fninit, fnsave...). func.fdelta uses it
 to tell what a callee does to the caller's stack. The transcendental instructions are not translated: the
 processor's results are not correctly rounded and no bit-exact rule is published; they are named
-"needs transcendental model: <name>". wait is a nop: every exception is masked in translated code (fldcw checks).
+"needs transcendental model: <name>". Port builds (XBX86_PORT=1) translate them, and fxtract fprem1 fscale, as
+"ftrans" (operand: the D9 byte), which runs in host double precision (runtime/xb_x87_trans.c). wait is a nop: every exception is masked in translated code (fldcw checks).
 """
+import os
+
+PORT = os.environ.get("XBX86_PORT") == "1"
 ARITH = ("add", "mul", None, None, "sub", "subr", "div", "divr")
 ARITH_TO = ("add", "mul", None, None, "subr", "sub", "divr", "div")  # DC, DE register forms: st(i) is the destination
 CONST = {0xE8: "fld1", 0xE9: "fldl2t", 0xEA: "fldl2e", 0xEB: "fldpi", 0xEC: "fldlg2", 0xED: "fldln2", 0xEE: "fldz"}
@@ -20,11 +24,11 @@ OTHER = {0xF4: (1, 1), 0xF5: (2, 0), 0xFD: (2, 0)}  # fxtract, fprem1, fscale: n
 ST0, ST1 = ("st", 0), ("st", 1)
 UNKNOWN = (0, None)
 MNEMONICS = ("fld", "fild", "fst", "fist", "fcom", "ficom", "fcomi", "ftst", "fxam", "fxch", "fchs", "fabs", "fsqrt",
-             "frndint", "fprem", "fldcw", "fnstcw", "fnstsw", "fnclex", "fninit", "fnop", "ffree", *CONST.values(),
+             "frndint", "fprem", "ftrans", "fnsave", "frstor", "fldcw", "fnstcw", "fnstsw", "fnclex", "fninit", "fnop", "ffree", *CONST.values(),
              *("f" + a for a in ARITH if a), *("fi" + a for a in ARITH if a))
 
 
-def meaning(ins, op, reg, rm):
+def meaning(ins, op, reg, rm, osz):
     def set_(mn, need, net, *ops):
         ins.mn, ins.ops, ins.fx = mn, ops, (need, net)
 
@@ -57,6 +61,8 @@ def meaning(ins, op, reg, rm):
             set_("fld", 0, 1, M(80))
         elif (op, reg) == (0xDB, 7):
             set_("fst", 1, -1, M(80), 1)
+        elif PORT and op == 0xDD and reg in (4, 6):
+            set_("frstor" if reg == 4 else "fnsave", 0, None, M(osz))
         elif (op, reg) == (0xDD, 7):
             set_("fnstsw", 0, 0, M(16))
         elif (op, reg) == (0xDF, 5):
@@ -94,6 +100,8 @@ def meaning(ins, op, reg, rm):
             set_(CONST[b], 0, 1)
         elif b in (0xF8, 0xFA, 0xFC):
             set_({0xF8: "fprem", 0xFA: "fsqrt", 0xFC: "frndint"}[b], 2 if b == 0xF8 else 1, 0)
+        elif PORT and (b in TRANS or b in OTHER):
+            set_("ftrans", *(TRANS[b][1:] if b in TRANS else OTHER[b]), b)
         elif b in TRANS:
             ins.why, ins.fx = "needs transcendental model: " + TRANS[b][0], TRANS[b][1:]
         elif b in OTHER:

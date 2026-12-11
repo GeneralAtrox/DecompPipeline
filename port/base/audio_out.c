@@ -123,6 +123,10 @@ void audio_out_start(AudioOut *a) { SDL_ResumeAudioStreamDevice(a->stream); }
 
 void audio_out_put(AudioOut *a, const void *frames, u32 bytes)
 {
+    if (port_game_speed() != 100u) { /* Game speed (speed.c): sound made per tick would come at N % of the rate, a buzz of gaps */
+        SDL_SetAtomicInt(&a->put_ms, 0); /* resting: the silence is meant */
+        return;
+    }
     SDL_AddAtomicInt(&a->put, (int)(bytes / a->frame_bytes)); /* counted first: a count ahead of the stream can only miss a gap */
     {
         u64 began = perf_timer_begin();

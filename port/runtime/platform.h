@@ -57,6 +57,11 @@ void port_set_vblank_hook(PortVblankFn fn, void *arg); /* called at each vertica
 u32 port_vblank_phase(int look);
 int port_clock_nap(u32 polls); /* host.c: a game polling a clock in a loop sleeps up to 2 ms after a burst of polls (real clock only); 1 if it slept */
 void port_spin_word(u32 addr); /* tx/tx_rt.c: a word the game spins on until an interrupt changes it */
+/* dc_wait.c, the nativiser's wait_loops (port/tools/nativiser_wait_flow.py): after a pass of a wait loop that goes round
+ * again, the values its exit tests read; 64 unchanged passes within one vertical blank wait for the next */
+void dc_wait_pass(u32 fn, u32 loop, const u32 *v, u32 n);
+void dc_wait_report(void);          /* at exit: "wait loops:" and a line per loop */
+void dc_wait_option(const char *v); /* --wait-loops wait (default) | off: every pass runs, the counts still logged */
 void port_tx_sound_poll(int on); /* tx/tx_spin.c: on, a sound-RAM word read twice in a row lets the ARM7 run */
 /* tx/tx_rt.c: runs before(target, arg) before and after(target, arg) after each call to guest address addr that goes
  * through translator C's tc_call (any function, translated or not; whatever unit's code that is; either hook may be
@@ -70,6 +75,9 @@ void port_hook_call(u32 addr, PortCallHookFn before, PortCallHookFn after, void 
 void port_hook_skip_call(void);
 void port_add_vblank_task(PortVblankFn fn, void *arg); /* also called at each vertical blank, after the hook
                                                          * (a library's server, such as the memory cards') */
+/* host.c: nonzero while the blank's hook and tasks run (the console's vertical blank interrupt handler, as the kit calls
+ * it). A wait for the next blank from there nests one blank inside another: the tasks after it (the sound mix) wait. */
+int port_in_vblank_task(void);
 
 /* frame_extra.c: in-between frames (--present interp). The simulation keeps the original tick; while a frame the
  * game rendered waits for its vertical blank, the game's draw function draws more frames, which are shown and then
@@ -133,6 +141,10 @@ void port_extra_undo(void *p, u32 size, PortUndoFn after);
 /* pvr/pvr_state.c: texture memory through its 64-bit window (0x04000000..0x047fffff, any area) for a guest copy into
  * it: the host bytes of [addr, addr + size), NULL outside the window; port_texture_written after the write. */
 u8 *port_texture_window(u32 addr, u32 size);
+/* runtime/guest_vram.c: at the start of a render, the pages guest code stored into video memory reach the texture cache */
+void port_vram_sync(void);
+/* pvr/pvr_state.c: texture memory moves to storage (8 MB) the platform also maps for guest code; its bytes go along */
+void pvr_vram_use(u8 *storage);
 void port_texture_written(u32 addr, u32 size);
 int port_extra_begin(u32 vblanks);        /* a rendered frame that waits vblanks: 1 if extra frames follow it */
 u32 port_extra_count(void);               /* in-between frames shown since port_extra_begin */
@@ -142,6 +154,11 @@ void port_extra_report(void);             /* logs how many were drawn (at exit) 
 void pvr_tex_report(void); /* pvr/pvr_tex.c: textures decoded, kept and decoded again (at exit) */
 void pvr_oit_report(void); /* pvr/pvr_oit.c: the autosort pool, its largest pass and any overflow (at exit) */
 void *host_map_fixed(u32 addr, u32 size); /* commits read/write host memory at a fixed address; NULL if taken */
+/* one zeroed read/write section at addr (NULL if taken) and its second view at also (best effort, logged if taken) */
+void *host_map_shared(u32 addr, u32 size, u32 also);
+void host_hold(u32 addr, u32 size); /* reserve a fixed window early, for a view mapped there later */
+void host_unhold(u32 addr);         /* release it (host_map_shared and the register views do, just before mapping) */
+const char *host_taken_by(u32 addr); /* ": taken by ..." for a fixed view that failed, or "" */
 /* Save files: host_save_read / host_save_write (base.h). A --fixed-clock run keeps none unless --save-dir is
  * given, so it is the same every time: then both return -1. */
 /* The console's flash ROM image from --flash FILE (e.g. an emulator's dc_nvmem.bin), recorded and replayed like a
@@ -157,7 +174,7 @@ HostCoro *host_coro_self(void);                       /* the running one (the th
 HostCoro *host_coro_create(HostCoroFn fn, void *arg); /* NULL if the host cannot make one */
 void host_coro_switch(HostCoro *to);                  /* resumes to; returns when something switches back */
 void host_coro_delete(HostCoro *c);                   /* one that is not running */
-HostCoro *host_coro_running(void);                    /* the running one; NULL before any use (no conversion) */
+HostCoro *host_coro_running(void);                    /* stable identity, even before converting the startup thread */
 /* tx/tx_jmp.c: the guest's longjmp back to a translated setjmp call (sdk/guest_jmp.c); does not return. */
 u32 port_guest_longjmp(u32 env, u32 value);
 /* dispatch.c: the host function that runs the code at addr: for guest code, the function starting there (an
@@ -165,10 +182,13 @@ u32 port_guest_longjmp(u32 env, u32 value);
  * function; any other address is a host function already. */
 typedef void (*PortCodeFn)(void);
 PortCodeFn port_code_function(u32 addr);
+u32 sh4_stc_sr(void);
+void port_sh4_irq(u32 event, u32 vector_offset); /* call a registered SDK interrupt dispatcher */
+u32 port_guest_fiber_jump(u32 env, u32 value); /* the SDK's fiber-aware longjmp */
 
 /* base/input.c: up to HOST_PADS controllers; a game's own pad layer has HOST_GAME_PADS, the rest port_pad_player (base.h) */
 s32 session_timer(s32 live); /* session.c: the SDK timer's count as the game sees it (recorded, or replayed) */
-/* sdk/maple_pad.c: the memory card sockets (--vmu A1,B1,..|none; default A1): bit c * 2 + s is connector c's (A..D)
+/* runtime/maple_bus.c: the memory card sockets (--vmu A1,B1,..|none; default A1): bit c * 2 + s is connector c's (A..D)
  * socket s + 1. gfx/gfx_vmu.c: a block reached that card's LCD; dots[48 * 32] row by row as the player sees the
  * screen in the controller, 1 dark. */
 u32 maple_card_sockets(void);
@@ -248,6 +268,7 @@ void disc_fill_reader(DiscFill *f, int reader);
 void disc_wait_game_thread(void);
 void disc_wait_line(char *out, size_t cap);
 struct GdfsHandle;
+#define GD_FAD_OFFSET 150u /* frame address = LBA + 150 */
 u32 gdfs_lba(struct GdfsHandle *gdfs); /* sdk/gdfs.c: the disc sector at an open file's position (0: no file) */
 
 /* cdda.c: the drive's CD audio, which the AICA's CD input mixes (aica.h). repeat is the GD-ROM's count: 0 plays the
@@ -256,5 +277,7 @@ int host_cd_play(u32 first_track, u32 last_track, u32 repeat); /* 1 playing; 0 i
 void host_cd_stop(void);
 void host_cd_pause(int paused);
 int host_cd_playing(void); /* 1 while playing; 0 when stopped, paused or past the end */
+int host_cd_play_sectors(u32 lba, u32 sectors, u32 repeat); /* a span of audio sectors; 0 if not audio */
+u32 host_cd_status(void); /* the sub-channel's audio status: 0x11 playing, 0x12 paused, 0x13 ended, 0x15 none */
 
 #endif

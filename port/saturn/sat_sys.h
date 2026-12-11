@@ -81,6 +81,8 @@ void sat_vdp_init(void);
 void sat_scu_state(u32 *ims, u32 *ist); /* the mask and pending registers, for the watchdog's report */
 void sat_scu_set_ims(u32 mask);
 void sat_scu_raise(u32 bit);         /* an SCU interrupt source */
+u32 sat_scu_timer0_compare(void);
+int sat_scu_timer0_match(u32 hblanks);
 int sat_quit_requested(void);
 void sat_pad_key(unsigned vk, int down);  /* sat_pad.c: a key message from the window */
 void sat_pad_focus_lost(void);

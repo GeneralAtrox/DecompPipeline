@@ -20,9 +20,12 @@ Transform (Saturn: the kit's sat_wait_pass, port/saturn/sat_wait.c): after a pas
 hands the kit its steps per pass and its read addresses; the kit adds the counts of every further pass that cannot reach
 an event (a quantum of sat_steps, a busy poll every 65,536 plain reads) and the next real pass reaches it at the same
 count from the same code point. game.json "native": ["wait_loops"] turns it on (tools/gen_saturn.py); without it the
-generated C is the same bytes as before. Other consoles: detection only, until their kit has the primitive.
+generated C is the same bytes as before. Dreamcast and Xbox 360 (nativiser_wait_flow.py): their kits wait for the event
+instead of counting passes (dc_wait_pass: the next vertical blank after 64 unchanged passes; xb_wait_pass: a growing
+pause while the values stay the same), so their loops may also have exits and side paths; game.json "native":
+["wait_loops"] turns it on (gen_port.py through tx_edits.passes; gen_xbox.py build).
 
-  py port/tools/nativiser_wait.py scan --c-dir DIR [--c-dir ...] [--console saturn] [--json OUT]
+  py port/tools/nativiser_wait.py scan --c-dir DIR [--c-dir ...] [--console saturn|dreamcast|xbox360] [--json OUT]
 
 Nearest existing: nativiser_report._is_poll - the poll shape only, for classing time; it cannot say whether skipping a
 pass is exact. gen_saturn.vblank_waits - a loop named in game.json that spins the machine at once, which changes the time
@@ -46,10 +49,13 @@ ASSIGN = re.compile(r"^(r\d+|t)\s*(=|\+=|-=|&=|\|=|\^=|<<=|>>=)\s*(.+)$", re.S)
 HEX = re.compile(r"^0x([0-9a-fA-F]+)[uU]?$")
 COMMENT = re.compile(r"/\*.*?\*/", re.S)
 LABEL = re.compile(r"(?:^|[;{}])\s*([A-Za-z_]\w*)\s*:(?!:)", re.M)
-FN = re.compile(r"\bu32 fn_([0-9a-f]{8})\w*\s*\(")
+FN = re.compile(r"\bu(?:32|64) fn_([0-9a-f]{8})\w*\s*\(")
 RAM = {"saturn": ((0x06000000, 0x08000000), (0x00200000, 0x00300000)),
-       "dreamcast": ((0x0c000000, 0x0d000000), (0x8c000000, 0x8d000000), (0xac000000, 0xad000000))}
-TRANSFORM_CONSOLES = ("saturn",)
+       "dreamcast": ((0x0c000000, 0x0d000000), (0x8c000000, 0x8d000000), (0xac000000, 0xad000000)),
+       # Xbox 360: the heaps, the image and the physical views; 7f000000..7fffffff is the chips' register space
+       "xbox360": ((0x40000000, 0x7f000000), (0x80000000, 0x100000000))}
+TRANSFORM_CONSOLES = ("saturn", "dreamcast", "xbox360")
+SKIP_WORD = {"saturn": "skipped", "dreamcast": "waited for a blank", "xbox360": "paused"}  # the kit's second count
 
 
 def saturn_native(raw):
@@ -59,6 +65,15 @@ def saturn_native(raw):
     if not isinstance(raw, list) or any(t != TRANSFORM for t in raw):
         sys.exit(f"game.json native: a Saturn build takes only [\"{TRANSFORM}\"] (port/tools/nativiser_wait.py), not {raw!r}")
     return set(raw)
+
+
+def console_native(raw):
+    """game.json "native" for a build whose kit applies wait_loops itself (gen_xbox.py): True when it is listed."""
+    if raw is None:
+        return False
+    if not isinstance(raw, list) or any(not isinstance(t, str) for t in raw):
+        sys.exit(f"game.json native: a list of the nativiser's transforms, not {raw!r}")
+    return TRANSFORM in raw
 
 
 def _close(text, i, op, cl):
@@ -171,14 +186,15 @@ def analyse(loop, console="saturn"):
         return no("its exit test reads memory or calls something itself")
     if not {i for i in _idents(cond) if REG.match(i)} & tainted:
         return no("its exit test does not depend on a read: it never ends, or never repeats")
-    if console not in TRANSFORM_CONSOLES:
-        return no(f"a wait loop, but the {console} kit has no wait primitive yet (kit work, then this transform)")
     out["taken"], out["why"] = True, "waits on " + ", ".join(out["reads"]) + f" ({out['steps']} steps a pass)"
     return out
 
 
 def scan_text(text, console="saturn"):
     """[candidate] of one function's C: each with its loop number (1-based, all loops in text order)."""
+    if console != "saturn":
+        import nativiser_wait_flow as flow
+        return flow.scan_text(text, console)
     res = []
     for n, lp in enumerate(find_loops(text), 1):
         r = analyse(lp, console)
@@ -192,6 +208,9 @@ def transform(text, fn=None, console="saturn"):
     if fn is None:
         m = FN.search(text)
         fn = int(m.group(1), 16) if m else 0
+    if console != "saturn":
+        import nativiser_wait_flow as flow
+        return flow.transform(text, fn, console)
     loops, edits, res = find_loops(text), [], []
     for n, lp in enumerate(loops, 1):
         r = analyse(lp, console)
@@ -232,7 +251,7 @@ def run_counts(seg):
         m = re.search(r"wait loops: \d+ loop\(s\) over (\d+) blanks", ln)
         if m:
             blanks = int(m.group(1))
-        m = re.search(r"wait loop ([0-9a-f]{8})#(\d+): (\d+) passes went round, (\d+) passes skipped", ln)
+        m = re.search(r"wait loop ([0-9a-f]{8})#(\d+): (\d+) passes went round, (\d+) passes (?:skipped|paused|waited)", ln)
         if m:
             out[(m.group(1), int(m.group(2)))] = (int(m.group(3)), int(m.group(4)))
     return out, blanks
@@ -243,7 +262,7 @@ def _part(sc, k):
     return f"{v[0]:.2f} / {v[1]:.2f}" if v else "-"
 
 
-def render(scenes, before=None, native_on=(), row_ms=0.05, k0=0):
+def render(scenes, before=None, native_on=(), row_ms=0.05, k0=0, console="saturn"):
     """(markdown lines, json, work orders) for the report: per scene the before/after figures (before: an earlier
     report.json, e.g. the build without wait_loops), every candidate in the scene's functions that wait, taken or
     refused with why, the kit's counts, and a work order per refused candidate in a function that waits row_ms or more."""
@@ -269,7 +288,7 @@ def render(scenes, before=None, native_on=(), row_ms=0.05, k0=0):
                 gone += 1
                 continue
             text = pathlib.Path(f["c"]).read_text(encoding="utf-8", errors="replace")
-            for c in scan_text(text):
+            for c in scan_text(text, console):
                 went, skipped = counts.get((f["addr"], c["loop"]), (None, None))
                 was = poll(b, f["addr"]) if b else None
                 rows.append(dict(c, fn=f["addr"], ms=f["ms"]["wait_poll"], before_ms=was, went=went, skipped=skipped))
@@ -280,7 +299,7 @@ def render(scenes, before=None, native_on=(), row_ms=0.05, k0=0):
                                   "- Fix: make the wait an event the kit can count (the chip's model, or a rewrite whose passes are "
                                   "exact), proven by one replay with 0 differing frames and the same sound and work RAM.\n")
         per = max(1, blanks)
-        md += ["| loop | taken | why | wait_poll ms before | after | passes went round per tick | skipped per tick |",
+        md += [f"| loop | taken | why | wait_poll ms before | after | passes went round per tick | {SKIP_WORD.get(console, 'skipped')} per tick |",
                "|---|---|---|---|---|---|---|"]
         def cell(v, f="{:.2f}"):
             return "-" if v is None else f.format(v)

@@ -14,13 +14,13 @@ TARGET = pathlib.Path(__file__).resolve().parents[2] / "target.json"  # targets/
 
 
 class Workspace:
-    def __init__(self, root, target=TARGET):
+    def __init__(self, root, target=TARGET, *, port=False):
         self.root = pathlib.Path(root)
         self.project = json.loads((self.root / "project.json").read_text())
         self.binary = (self.root / self.project["binary"]).resolve()
         ij = json.loads((self.root / "image.json").read_text())
         secs = [(s["start"], s["end"], bool(s.get("code"))) for s in ij.get("sections", [])]
-        self.dol = XexImage(self.binary.read_bytes(), ij.get("load_address", 0x82000000), secs)
+        self.dol = XexImage(self.binary.read_bytes(), ij.get("load_address", 0x82000000), secs, port=port)
         tj = json.loads(pathlib.Path(target).read_text())
         cat = json.loads((self.root / "catalog_inputs.json").read_text())
         self.facts = Facts.from_target(tj, self.project.get("fixed_regs", {}), cat.get("helper_ranges", []))

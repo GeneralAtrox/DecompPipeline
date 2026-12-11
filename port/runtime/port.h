@@ -25,6 +25,8 @@
  * through the cached form (XOR 0x6c000000). */
 #define GUEST_SQ_BASE 0xe0000000u
 #define GUEST_SQ_VIEWS 4u
+#define GUEST_G2_EXT_PHYS 0x01000000u
+#define GUEST_G2_WINDOW_SIZE 0x10000u /* one host allocation granule per G2 slot */
 /* The SH-4's P4 control registers at 0xff000000..0xff00ffff (CCN: CCR, QACR0/1, TEA, EXPEVT, ...): plain read/write
  * memory, so a register reads as the last value written (0 before any write). Readable C writes them as stores
  * (a display mode set writes QACR0/1 = 12, area 3; the port starts them so). A store into the window still lands in
@@ -40,6 +42,10 @@ void port_sq_set_ta(PortSqSink sink);                  /* where area 4's sends g
 
 /* guest_mem.c */
 int guest_mem_init(void);
+#define GUEST_RF_STACKS 16u
+#define GUEST_RF_STACK_SIZE 0x10000u
+u32 guest_rf_stack_top(u32 slot); /* map and clear a worker's translated stack; 0 on failure */
+u32 guest_rf_stack_span(u32 addr); /* bytes left in a mapped worker stack at a folded address */
 extern unsigned int g_move_count[32]; /* game.json move_tables counts: 0 = the original entry count */
 int guest_is_ram(u32 addr);
 u32 guest_fold(u32 addr); /* 0x0c... -> 0x8c... */
@@ -47,7 +53,18 @@ int guest_load(u32 addr, const u8 *data, u32 size);
 void port_bios_init(void); /* bios_dc.c: the boot ROM's system-call vectors, set once the boot file is loaded */
 const u8 *port_boot_image(u32 *size); /* main.c: the boot file as loaded, before the thunks (its base: PORT_IMAGE_BASE) */
 /* guest_mem.c: the register block 0x005f0000..0x005fffff (index = (phys - 0x005f0000) / 4), a view only the kit uses */
+#define PVR_CHIP_ID 0x005f8000u
+#define PVR_CHIP_REVISION 0x005f8004u
+#define PVR_CHIP_ID_VALUE 0x17fd11dbu
+#define PVR_CHIP_REVISION_VALUE 0x00000011u
 volatile u32 *guest_hw_regs(void);
+u8 *guest_g2_modem_ram(void);
+void holly_g2_init(void);
+void holly_g2_irq(void);
+void holly_vblank_irq(void);
+void holly_sdk_vblank(int active);
+void port_sh4_irq_event(u32 event, u32 vector_offset);
+int holly_g2_guarded(u32 addr);
 void guest_p4_report(void); /* QACR0/1 at exit, and whether they leave area 3 */
 
 /* gdi.c: a Dreamcast disc image (.gdi or Redump .cue), read-only */
@@ -96,6 +113,13 @@ void diag_fault_chain(u32 esp); /* at a fault, with a switch on: the host return
 /* rom_read.c: finishes a read of the boot ROM area as if the ROM held zeros, skips a store there; 0 if it cannot */
 struct _EXCEPTION_POINTERS;
 int rom_read(struct _EXCEPTION_POINTERS *ep);
+/* guest_vram.c: video memory's guest views (64-bit path = texture memory, 32-bit path merged into it); a store into
+ * a closed page opens it (1 if it was one); the report at exit */
+void guest_vram_init(void);
+int guest_vram_fault(struct _EXCEPTION_POINTERS *ep);
+void guest_vram_report(void);
+void maple_bus_vblank(void); /* maple_bus.c: the Maple bus's DMA at register level (bring-up) */
+void maple_bus_report(void);
 
 /* base/input.c: --input NAME@VBLANK[+N],.. (a scripted press, held N vertical blanks, default 6); 0 if not ours */
 /* base/live.c: --live-input on|off; notes the arguments that make a run play by itself (never consumes them) */

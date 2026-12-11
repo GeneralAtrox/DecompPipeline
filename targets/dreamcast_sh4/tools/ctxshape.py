@@ -10,7 +10,9 @@ Two shapes, game-agnostic (the code is read, not its address or name):
   8c0d2488 (does not), both into the core 8c0d24d8.
 - A switch at the interrupt's end: a straight run that jumps (once) to code storing r4 into the same word W, reading VBR
   and returning (rts), with no SPC load: it arms the switch for when the running interrupt returns. Dynamite Cop:
-  8c0d2664 (into 8c0d2686), called by its timer handler.
+  8c0d2664 (into 8c0d2686), called by its timer handler. Or, instead of reading VBR, the code rewrites the interrupt's
+  saved frame so that it returns into a resume stub (a straight run loading SSR and SPC and jumping to a switch's core):
+  PenPen (Sofdec's V-blank handler preempting its decoder thread) 8c0e2b3c (into 8c0e2b5e, stub 8c0e29a0).
 The core's constants (the current-thread word, the two calls, the frame layout) are read again by guest_ctx.c from
 the boot image, so nothing here needs to reach the C but the names.
 
@@ -106,8 +108,20 @@ def switch_word(img, a):
     return next(iter(stores)) & 0x1FFFFFFF
 
 
+def _resume_stub(img, v):
+    """v is a resume stub: a straight run loading SSR and SPC (`ldc Rm,SSR`, `ldc Rm,SPC`) and jumping to a core."""
+    a = v | 0x80000000
+    if not (0x80000000 <= a < 0xA0000000) or not img.in_image(a):
+        return False
+    run = _run(img, a)
+    ws = [w for _, w, _ in run] if run else []
+    core, _ = _jmp(run)
+    return (any((w & 0xF0FF) == 0x403E for w in ws) and any((w & 0xF0FF) == 0x404E for w in ws) and core is not None
+            and img.in_image(core | 0x80000000) and is_core(img, core | 0x80000000))
+
+
 def arm_word(img, a):
-    """W when a is a switch armed for the interrupt's end (no SPC load; one jump to code storing r4 to W, reading VBR)."""
+    """W when a is a switch armed for the interrupt's end (no SPC load; one jump to code storing r4 to W that reads VBR or returns the interrupt into a resume stub)."""
     run = _run(img, a)
     if not run or any((w & 0xF0FF) == 0x404E for _, w, _ in run):
         return None
@@ -115,7 +129,10 @@ def arm_word(img, a):
     if not to or not img.in_image(to | 0x80000000):
         return None
     tail = _run(img, to | 0x80000000, over=True)
-    if not tail or (tail[-2][1] != 0x000B) or not any((w & 0xF0FF) == 0x0022 for _, w, _ in tail):  # stc VBR,Rn
+    if not tail or tail[-2][1] != 0x000B:
+        return None
+    vbr = any((w & 0xF0FF) == 0x0022 for _, w, _ in tail)  # stc VBR,Rn
+    if not vbr and not any(_resume_stub(img, v) for _, _, k in tail for v in set(k.values())):
         return None
     stores = {e[2][(e[1] >> 8) & 15] & 0x1FFFFFFF for e in tail if (e[1] & 0xF0FF) == 0x2042 and (e[1] >> 8) & 15 in e[2]}
     return next(iter(stores)) if len(stores) == 1 else None

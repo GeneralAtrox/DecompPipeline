@@ -16,7 +16,12 @@ import re
 # aligned. A send whose queue's QACR names another area goes there, as on the console: port_sq_away
 # (runtime/guest_mem.c; the TA's input when the build has sdk/kamui_ta.c) gets the 32 bytes and RAM is not written
 # (Dynamite Cop: Kamui's sends to the TA, area 4, and kmSetUserClipping's through a null buffer, area 0, had landed
-# on the boot ROM's system-call vectors at RAM + b0). The port starts QACR0/1 at area 3 (guest_mem.c).
+# on the boot ROM's system-call vectors at RAM + b0). The port starts QACR0/1 at area 3 (guest_mem.c). Under sq_queue_only
+# (on with kamui_ta) such a send takes the 32 bytes of the hardware queue (port_sq_hw, filled by every translated store into
+# the window, tc_rt_inline.h), not the function's own model: a block move into the window by a callee that models no queue
+# (Hydro Thunder's 64-bit copy loop, fmov.d pairs: its list headers and buffers) is in it, where the model had stale bytes.
+# A send to RAM under sq_queue_only takes them too: a game that builds its lists in RAM through the queues (Kamui's vertex
+# buffers, sent by DMA at the scene's end) had its callee-copied headers replaced by the model's stale bytes.
 FAST = {
     "sq_put": r"""static __forceinline void sq_put(SqQueues *q, u32 a, u32 n, u32 v)
 {
@@ -47,14 +52,22 @@ FAST = {
     qa = SQ_QACR(k);
     if (((qa >> 2) & 7u) != 3u) { /* QACR names another area (4: the TA): the block goes there and RAM is not written */
         u32 blk[8];
+#ifdef PORT_SQ_QUEUE_ONLY /* every store into the window filled the hardware queue (tc_rt_inline.h), a callee's too */
+        for (j = 0; j < 32u; j++) ((u8 *)blk)[j] = port_sq_hw[k * 32u + j];
+#else
         for (j = 0; j < 32u; j++)
             ((u8 *)blk)[j] = ((m >> j) & 1u) ? q->bytes[k][j] : ((const u8 *)SQ_HOST(from))[j];
+#endif
         port_sq_away(a, qa, blk);
         for (j = 0; j < 32u; j++) q->bytes[k][j] = ((const u8 *)blk)[j];
         q->from[k] = 0;
         q->marked[k] = 0xffffffffu; /* the queue keeps what it sent: a later send with no stores sends it again */
         return;
     }
+#ifdef PORT_SQ_QUEUE_ONLY /* to RAM as well the queue sends what the hardware holds: a callee's window stores are only there */
+    for (j = 0; j < 32u; j++) q->bytes[k][j] = port_sq_hw[k * 32u + j];
+    m = 0xffffffffu;
+#endif
     d = SQ_HOST(to);
     s = SQ_HOST(from);
     g = (const u32 *)q->bytes[k];

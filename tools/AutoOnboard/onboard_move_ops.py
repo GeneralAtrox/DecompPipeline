@@ -12,6 +12,9 @@ on every run), ghidra_slots (core/ghidra._refresh_copy), state/ghidra_scripts (p
 travels: harnesses and packets (11 slot-hours of Ghidra on PenPen), judged C and results, state, the Ghidra project, the records.
 Pack and unpack note their PID and start time in the staging folder (P["pidfile"]); clean ends that process tree (by that PID, only
 while it has that start time) before removing the folder, so a stopped move leaves nothing running on the other machine.
+
+Nearest existing: tools/AutoOnboard/onboard_move.py - it orders a move (journal, copying between machines) but these
+file operations must run on the machine holding the folder, so they live here as one standard-library file sent over ssh.
 """
 import hashlib
 import json
@@ -158,7 +161,7 @@ def pack(P):
 
 
 def _variants(path):
-    """The ways a folder path is written in the records: C:\\x, C:\\\\x (inside JSON) and C:/x."""
+    """The ways a folder path is written in the records: D:\\x, D:\\\\x (inside JSON) and D:/x."""
     b = str(path).replace("/", "\\").rstrip("\\")
     return [b.replace("\\", "\\\\"), b, b.replace("\\", "/")]
 

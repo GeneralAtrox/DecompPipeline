@@ -63,6 +63,24 @@ widens (Fit window and the other shapes show the game's 16:9 picture inside the 
 
 ## Settings of a test run
 
+### Full Auto Gauntlet gate
+
+Run from the kit root with the existing Full Auto build, decrypted image and extracted disc files.
+The gate uses the kit's dpimg reader. Set `DPIMG_DLL` to an existing x64 dpimg.dll when the worktree has no local dpimg build.
+
+```powershell
+$buildHash = (Get-FileHash -LiteralPath "<build>/xbox_run.exe").Hash
+py -3.12 tools/jobreg.py run --why "Verify Full Auto Gauntlet gameplay" --changed $buildHash -- py -3.12 targets/xbox360_ppc/port/tools/full_auto_gate.py --exe "<build>/xbox_run.exe" --image "<image>/image.bin" --data "<extracted disc>" --out "<evidence folder>" --report-project "<Full Auto integration folder>"
+```
+
+The gate runs idle and driving replays at 1280×720 from separate empty save folders. It checks the title and front-end labels,
+the first profile save, the Gauntlet HUD, the speed digits at vblank 6080, and the chase camera and picture after steering input.
+Its exit code is zero only on PASS. Each run directory keeps the logs, screenshots, draw captures and structured verdict.
+The evidence folder gets the latest `verdict.json`, and `--report-project` publishes the same result to `.work/onboard/boot.json`
+for Game Monitor. The scripted route and screenshot fingerprints are for the English retail Full Auto M4 build.
+
+### Runtime diagnostics
+
 | Variable | What it does |
 |---|---|
 | `XB_GAME_DIR` | the extracted package, `game:` (`tools/stfs.py` extracts it; the XEX key stays out of the repo) |
@@ -73,6 +91,18 @@ widens (Fit window and the other shapes show the game's 16:9 picture inside the 
 | `XB_LOG_FROM` | the frame the per-call log starts at |
 | `XB_WATCH` | hex guest addresses of bytes, logged when they change |
 | `XB_TRACE` | every call, for a hang or a crash in a function |
+| `XB_MOVELOG=1` | Too Human only: trace player 1's movement while either delivered left-stick axis has magnitude at least 4096 |
+
+Too Human's `movelog:` lines go to the run log. Match them by vertical blank (`vN`) and XInput packet.
+`pad` records the signed axes delivered by xam#401. `project` records the consumer address, processed
+and raw stick X/Y, movement yaw, and the returned world vector. `camera` records the cached view yaw
+and the movement tween yaw after `UpdatePlayerCameraInfo`. `atan2` records the controller turn's Y/X
+arguments and result in radians when that branch runs. `turn` records both camera yaws at turn entry
+along with the pawn yaw, desired yaw and
+world position at turn return. A valid displacement is measured from the previous sample for the same
+pawn on that thread (`from_v`). The first sample after a release or a pawn change has `delta_valid=0`.
+Rotator yaw fields use 65536 units per revolution. With the variable unset, startup leaves the normal
+translated call table in place.
 
 `port/games/<game>/boundary.json` is the library that is cut, `kept.json` beside it the pure arithmetic inside it that is translated anyway.
 `OUT/reached.tsv` is the list of functions the run has reached with their verdicts. The runtime's `.h` files beside `xb_d3d.c`,

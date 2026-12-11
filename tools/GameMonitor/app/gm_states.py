@@ -110,12 +110,21 @@ def _newer_onboard(gid, steps):
 
 def _newer_route(gid, steps):
     """Raw C (step 2) and Boot (step 3) when the conversion finished and only the boot attempt at the end of its route failed: Step 2 reads done with its plain
-    result, Step 3 reads failed with the plain reason (a run's answer; his own answer is never changed)."""
+    result, Step 3 reads failed with the plain reason. An Xbox 360 in-game gate can also record Step 3."""
     try:
         import gm_boot
         import gm_rawc
         import gm_routes
         g = gm_routes.GAME(gid)
+        if gate := gm_boot.ingame(g):
+            cur = steps.get("2") or {}
+            at = gate["at"][:16].replace("T", " ")
+            if cur.get("by") != "you" and at >= cur.get("when", "")[:16]:
+                boot = Path(g["dir"]) / ".work" / "onboard" / "boot.json"
+                steps["2"] = dict(cur, state="done" if gate["status"] == "ok" else "failed",
+                                  by="run", when=at, say=gate["message"],
+                                  ev=[{"file": str(boot), "what": "Gauntlet replay verdict", "date": at}])
+            return
         vs = gm_rawc.verdicts(g)
         pf = gm_boot.plain_fail(g) if gm_rawc.boot_only_failure(vs) else None
     except Exception:  # game not listed or no folder: leave the answers as they are

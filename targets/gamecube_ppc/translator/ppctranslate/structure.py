@@ -21,6 +21,8 @@ from __future__ import annotations
 import re
 from collections import Counter
 
+from . import tautology
+
 LABEL = re.compile(r"^(L_\w+):;$")
 GOTO = re.compile(r"^goto (L_\w+);$")
 IFGOTO = re.compile(r"^if \((.+)\) goto (L_\w+);$")
@@ -44,7 +46,7 @@ INVERT = {"==": "!=", "!=": "==", "<": ">=", ">=": "<", ">": "<=", "<=": ">"}
 # A float comparison is false for NaN both ways, so only == / != turn around; < <= > >= become !(...).
 # FLOATS: the function's float variables and parameters (set by emit.function_text before structure()).
 FLOATS = set()
-FLOAT_WORDS = {"f32", "f64", "rdf32", "rdf64", "tc_callf", "tc_lastf"}
+FLOAT_WORDS = {"f32", "f64", "rdf32", "rdf64", "tc_callf", "tc_lastf", "tc_lastf2"}
 FLOAT_LIT = re.compile(r"(?<![0-9A-Za-z_.])\d+(\.\d*([eE][-+]?\d+)?|[eE][-+]?\d+)")
 WORD = re.compile(r"[A-Za-z_]\w*")
 
@@ -90,6 +92,12 @@ def wrapped(c):
         if depth == 0 and k < len(c) - 1:
             return False
     return True
+
+
+def constant_join(a, op, b):
+    """True when `a op b` (two tests joined by && or ||) could never change: the merges keep such tests apart, as
+    compiled (clang -Wtautological-*; tautology.py)."""
+    return tautology.text_constant(a, op, b, neg)
 
 
 def neg(c):
@@ -214,11 +222,12 @@ def candidates(us, refs, memo, found):
             v = us[h] if h < len(us) else None
             if v is not None and v.kind == "goto" and v.cond is not None:
                 a_, b_ = u.cond, v.cond
-                if v.name == u.name:
+                # never into a condition that cannot change (clang -Wtautological-*: tautology.py); apart, as compiled
+                if v.name == u.name and not constant_join(a_, "||", b_):
                     found.append((h - g, us, g, h + 1, lambda us, s, e, a_=a_, b_=b_, n=u.name:
                                   us[s + 1:e - 1] + [U("goto", n, f"{paren(a_)} || {paren(b_)}")]))
                     continue
-                if p > h and all(w.kind == "label" or is_comment(w) for w in us[h + 1:p]):
+                if v.name != u.name and p > h and all(w.kind == "label" or is_comment(w) for w in us[h + 1:p]) and                         not constant_join(neg(a_), "&&", b_):
                     found.append((h - g, us, g, h + 1, lambda us, s, e, a_=a_, b_=b_, n=v.name:
                                   us[s + 1:e - 1] + [U("goto", n, f"{paren(neg(a_))} && {paren(b_)}")]))
                     continue
@@ -357,8 +366,8 @@ def cleanup(us, fall=frozenset()):
                 if sub and cleanup(sub, frozenset(reach)):
                     changed = True
             inner = [v for v in u.a if not is_comment(v)]
-            if not u.b and len(inner) == 1 and inner[0].kind == "if" and not inner[0].b:
-                # if (A) { if (B) { X } } -> if (A && B) { X }
+            if not u.b and len(inner) == 1 and inner[0].kind == "if" and not inner[0].b and                     not constant_join(u.cond, "&&", inner[0].cond):
+                # if (A) { if (B) { X } } -> if (A && B) { X } (not into a constant condition: tautology.py)
                 v = inner[0]
                 u.cond = f"{paren(u.cond)} && {paren(v.cond)}"
                 u.a = [w for w in u.a if is_comment(w)] + v.a

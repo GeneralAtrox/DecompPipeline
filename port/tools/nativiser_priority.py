@@ -41,7 +41,7 @@ LEDGER = (
     ("vector_native", "Math helpers: emulated vector instructions", "designed", {"xbox360": "D"}, "PowerPC VMX helpers (xv_*)"),
     ("frame_locals", "Register and stack spills: stack (M2 T4)", "designed", {"saturn": "D", "dreamcast": "D"},
      "the stack share of the memory helpers (r15-relative accesses in the C)"),
-    ("wait_loops", "Idle / poll loops (M3)", "built", {"saturn": "DT", "dreamcast": "D", "xbox360": "D"},
+    ("wait_loops", "Idle / poll loops (M3)", "built", {"saturn": "DT", "dreamcast": "DT", "xbox360": "DT"},
      "only the Saturn kit has the wait primitive; proven by replay, no nativised judge"),
     ("ret_switch", "Internal returns (M1)", "built", {"dreamcast": "DTJ", "saturn": "D"}, ""),
     ("local_returns", "Internal returns (M2 T3)", "designed", {"dreamcast": "D", "saturn": "D"}, "after ret_switch: exit-only state sync"),

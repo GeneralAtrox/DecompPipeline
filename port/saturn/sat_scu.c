@@ -7,15 +7,35 @@
 
 #define SCU_LO 0x05fe0000u
 #define SCU_HI 0x05ff0000u
+enum { T0C = 0x90 / 4, TIMER0_IRQ = 3 };
 
 static u32 g_reg[0x100 / 4];
 static u32 g_ist, g_ims = 0xffffffffu;
+static u32 g_timer0_count;
 
 u32 sat_scu_deliverable(void) { return g_ist & ~g_ims & 0x3fffu; }
 void sat_scu_ack(u32 bit) { g_ist &= ~(1u << bit); }
 void sat_scu_state(u32 *ims, u32 *ist) { *ims = g_ims; *ist = g_ist; }
 void sat_scu_set_ims(u32 mask) { g_ims = mask; }
-void sat_scu_raise(u32 bit) { g_ist |= 1u << bit; }
+void sat_scu_raise(u32 bit)
+{
+    g_ist |= 1u << bit;
+    if (bit == 1u) { /* VBlank-out clears Timer 0 and can itself match a compare of zero. */
+        g_timer0_count = 0;
+        if (!g_reg[T0C]) g_ist |= 1u << TIMER0_IRQ;
+    }
+}
+
+u32 sat_scu_timer0_compare(void) { return g_reg[T0C]; }
+
+int sat_scu_timer0_match(u32 hblanks)
+{
+    /* The CPU polls can straddle several HBlank-in edges. Test the entire interval. */
+    u32 compare = g_reg[T0C];
+    int match = compare > g_timer0_count && compare <= hblanks;
+    if (hblanks > g_timer0_count) g_timer0_count = hblanks;
+    return match;
+}
 
 static u32 add_value(u32 code)
 {
@@ -98,7 +118,7 @@ static void scu_write(u32 p, u32 size, u32 value)
     }
     if (o == 0xa0u) { g_ims = value; return; }
     if (o == 0xa4u) { g_ist &= value; return; } /* a 0 bit clears */
-    g_reg[(o >> 2) & 63u] = value;
+    g_reg[(o >> 2) & 63u] = o == 4u * T0C ? value & 0x3ffu : value;
     if (o < 0x60u && (o & 0x1fu) == 0x10u && (value & 0x100u)) { /* DnEN: enable */
         int lv = (int)(o >> 5);
         u32 mode = g_reg[lv * 8 + 5] & 7u;
@@ -110,9 +130,12 @@ static void scu_write(u32 p, u32 size, u32 value)
 void sat_scu_init(void)
 {
     memset(g_reg, 0, sizeof g_reg);
+    g_reg[T0C] = 0x3ffu; /* Reset value unspecified, start outside the scanline range. */
+    g_timer0_count = 0;
     g_ist = 0;
     g_ims = 0xffffffffu;
     sat_map(SCU_LO, SCU_HI, "SCU", scu_read, scu_write);
 }
 
 void sat_scu_dev_state(SatSt *io) { sat_st(io, g_reg, sizeof g_reg), sat_st(io, &g_ist, 4), sat_st(io, &g_ims, 4); }
+void sat_scu_timer0_state(SatSt *io) { sat_st(io, &g_timer0_count, 4); }

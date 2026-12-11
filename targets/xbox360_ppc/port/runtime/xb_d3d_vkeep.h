@@ -60,13 +60,15 @@ static void vkeep_begin(unsigned long long key, unsigned n, unsigned nat)
     unsigned i, j, s;
     t_vk_src.v = 0, t_vk_key = key;
     if (!key || !t_vk_s) return;
-    AcquireSRWLockExclusive(&s_vc_lock);
+    AcquireSRWLockShared(&s_vc_lock);
     for (s = (unsigned)(t_vk_s >> 52), j = 0; j < 8 && s_vk[s].s != t_vk_s; j++) s = (s + 1u) & (VK_SLOTS - 1u);
     if (j < 8)
         for (i = (unsigned)(s_vk[s].key >> 50), j = 0; j < 16 && !t_vk_src.v; j++, i = (i + 1u) & (VC_SLOTS - 1u))
-            if (s_vc[i].v && s_vc[i].key == s_vk[s].key && s_vc[i].n == n && s_vc[i].nat == nat)
-                s_vc[i].frame = s_frame, t_vk_src.v = s_vc[i].v, t_vk_src.rows = s_vc[i].nu ? s_vc[i].nu : n, t_vk_src.nat = nat;
-    ReleaseSRWLockExclusive(&s_vc_lock);
+            if (s_vc[i].v && s_vc[i].key == s_vk[s].key && s_vc[i].n == n && s_vc[i].nat == nat) {
+                if ((unsigned)s_vc[i].frame != s_frame) InterlockedExchange(&s_vc[i].frame, (LONG)s_frame);
+                t_vk_src.v = s_vc[i].v, t_vk_src.rows = s_vc[i].nu ? s_vc[i].nu : n, t_vk_src.nat = nat;
+            }
+    ReleaseSRWLockShared(&s_vc_lock);
     if (!t_vk_src.v) s_vk_miss++;
 }
 

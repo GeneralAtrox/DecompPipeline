@@ -31,7 +31,7 @@
 #define THREADS 16u
 #define NONE 0xffffffffu
 
-extern u32 port_sh4_fr[16], port_sh4_xf[16], port_sh4_gs[7], port_sh4_ro[4];
+extern u32 port_sh4_fr[16], port_sh4_xf[16], port_sh4_gs[7], port_sh4_ro[4], port_sh4_lo[4];
 u32 sh4_t(void);
 void sh4_set_t(u32 v);
 u32 sh4_stc_gbr(void);
@@ -42,7 +42,7 @@ u32 *port_tx_floor(void);
 u32 *port_tx_top(void);
 
 typedef struct {
-    u32 fr[16], xf[16], gs[7], ro[4], t, gbr, sr, fpscr, sp, top;
+    u32 fr[16], xf[16], gs[7], ro[4], lo[4], t, gbr, sr, fpscr, sp, top;
 } Regs;
 
 static struct {
@@ -82,6 +82,7 @@ static void save_regs(Regs *r)
     memcpy(r->xf, port_sh4_xf, sizeof r->xf);
     memcpy(r->gs, port_sh4_gs, sizeof r->gs);
     memcpy(r->ro, port_sh4_ro, sizeof r->ro);
+    memcpy(r->lo, port_sh4_lo, sizeof r->lo);
     r->t = sh4_t(), r->gbr = sh4_stc_gbr(), r->sr = sh4_stc_sr(), r->fpscr = sh4_sts_fpscr(), r->sp = *port_tx_floor();
     r->top = *port_tx_top();
 }
@@ -92,6 +93,7 @@ static void load_regs(const Regs *r)
     memcpy(port_sh4_xf, r->xf, sizeof r->xf);
     memcpy(port_sh4_gs, r->gs, sizeof r->gs);
     memcpy(port_sh4_ro, r->ro, sizeof r->ro);
+    memcpy(port_sh4_lo, r->lo, sizeof r->lo);
     sh4_set_t(r->t), sh4_ldc_gbr(r->gbr), sh4_ldc_sr(r->sr), sh4_lds_fpscr(r->fpscr), *port_tx_floor() = r->sp;
     *port_tx_top() = r->top;
 }

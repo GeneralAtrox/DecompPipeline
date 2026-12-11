@@ -61,8 +61,7 @@ final class TcStrict {
     static final int MAX_VISITS = 64; // readsAfter: per instruction; then all of r1..r7 count as read
     static final java.util.function.ToLongFunction<byte[]> LE = // 1 to 8 bytes, least significant first (advance)
         b -> java.nio.ByteBuffer.wrap(Arrays.copyOf(b, 8)).order(java.nio.ByteOrder.LITTLE_ENDIAN).getLong();
-    static long seed;                 // the function seed (TcPrepare)
-    static int exitLive;              // live at a return of the walked code: the function's own outputs (TcOut), or 0
+    static long seed; static int exitLive;  // the function seed (TcPrepare); exitLive: live at a return of the walked code (TcOut's outputs)
     static boolean replaying;         // of() runs only inside replay()
     static final int[] dropped = new int[2]; // per set (dev, hidden): chosen vectors the replay failed (TcPrepare)
     // Per direct callee (TcPrepare: callees()), the scratch registers its summary may change (not in it: SCRATCH).
@@ -79,13 +78,13 @@ final class TcStrict {
         dropped[0] = dropped[1] = 0;
         changes.clear();
         compared.clear();
-        compared.putAll(regs);
+        regs.forEach((k, v) -> compared.put(TcBase.fold(k), v));  // folded keys: a WinCE callee's 0x0001.. entry is its 0x8c01.. call
         reads.clear();
         extent = null;
         direct = new HashSet<>();
-        for (Function g : cs) direct.add(g.getEntryPoint().getOffset());
+        for (Function g : cs) direct.add(TcBase.fold(g.getEntryPoint().getOffset()));
         if ((s.facts.strict & JUNK) == 0 || !s.facts.paramSummaries) return;
-        for (Function g : cs) changes.put(g.getEntryPoint().getOffset(), s.sig.summary(g).writes & SCRATCH);
+        for (Function g : cs) changes.put(TcBase.fold(g.getEntryPoint().getOffset()), s.sig.summary(g).writes & SCRATCH);
         // A call through a RAM mirror (Power Stone 2 8c0d761c: `jsr @r3`, r3 = 0x0c187958) is as direct, to the folded
         // address the oracle calls; cs misses it (8c187958 copies words: it keeps the fr4, fr5 the caller reads after).
         Program prog = s.getCurrentProgram();
@@ -100,7 +99,7 @@ final class TcStrict {
     }
 
     static int changes(long target) {
-        return changes.getOrDefault(target, SCRATCH);
+        return changes.getOrDefault(TcBase.fold(target), SCRATCH);
     }
 
     // The r1..r7 some path from the return address reads before writing (TcFlow masks), over the function's p-code
@@ -115,6 +114,11 @@ final class TcStrict {
     }
 
     static int walk(Program prog, AddressSetView body, Address start) {
+        return walk(prog, body, start, R1_7, exitLive, null);
+    }
+
+    static int walk(Program prog, AddressSetView body, Address start, int regs, int exit,
+                    java.util.function.ToIntFunction<Instruction> params) {
         Listing listing = prog.getListing();
         Map<Address, Integer> in = new HashMap<>(), visits = new HashMap<>(); // in: written on every path there
         in.put(start, 0);
@@ -123,19 +127,20 @@ final class TcStrict {
         while (!work.isEmpty()) {
             Address a = work.pop();
             Instruction ins = listing.getInstructionAt(a);
-            if (ins == null || visits.merge(a, 1, Integer::sum) > MAX_VISITS) return R1_7;
+            if (ins == null || visits.merge(a, 1, Integer::sum) > MAX_VISITS) return regs;
             int w = in.get(a);
             boolean ends = false;
             for (PcodeOp op : ins.getPcode()) { // a delayed branch's own p-code holds its slot's
-                for (Varnode v : op.getInputs()) live |= mask(prog, v) & ~w;
-                w |= mask(prog, op.getOutput());
+                for (Varnode v : op.getInputs()) live |= mask(prog, v, regs) & ~w;
+                w |= mask(prog, op.getOutput(), regs);
                 ends |= op.getOpcode() == PcodeOp.RETURN;
             }
-            if (ends) { live |= exitLive & ~w; continue; }  // a function's own outputs (TcOut)
+            if (params != null) live |= params.applyAsInt(ins) & ~w & regs;
+            if (ends) { live |= exit & ~w; continue; }  // a function's own outputs (TcOut)
             List<Address> to = new ArrayList<>(ins.getFlowType().isCall() ? List.of() : List.of(ins.getFlows()));
             if (ins.getFallThrough() != null) to.add(ins.getFallThrough());
             List<Address> next = to.stream().filter(body::contains).toList();  // the rest leave the extent: a tail call
-            if (next.size() < to.size() || to.isEmpty()) live |= exitLive & ~w;  // its rK is the exit's (`jmp @r3`)
+            if (next.size() < to.size() || to.isEmpty()) live |= exit & ~w;  // its rK is the exit's (`jmp @r3`)
             for (Address n : next) {
                 Integer old = in.get(n);
                 if (old != null && (old & w) == old) continue;
@@ -146,11 +151,11 @@ final class TcStrict {
         return live;
     }
 
-    static int mask(Program prog, Varnode v) {
+    static int mask(Program prog, Varnode v, int regs) {
         if (v == null || !v.isRegister()) return 0;
         Register r = prog.getRegister(v.getAddress(), v.getSize());
         if (r == null) r = prog.getRegister(v.getAddress());
-        return r == null ? 0 : TcFlow.maskOf(r.getName().toLowerCase()) & R1_7;
+        return r == null ? 0 : TcFlow.maskOf(r.getName().toLowerCase()) & regs;
     }
 
     // A junked register's CALL record field (TcOracle.callRecord, core/compare.py REG_INDEX); -1: none.
@@ -174,7 +179,7 @@ final class TcStrict {
 
     // The mock_write lines of the function's direct callees: another function's harness stays byte for byte.
     static List<String[]> listed(TcFacts f) {
-        return f.mockWrites.stream().filter(w -> direct == null || direct.contains(Long.parseLong(w[0], 16))).toList();
+        return f.mockWrites.stream().filter(w -> direct == null || direct.contains(TcBase.fold(Long.parseLong(w[0], 16)))).toList();
     }
 
     static String header(TcFacts f) {
@@ -338,7 +343,7 @@ final class TcStrict {
     // At a call's record, before its junk: each compared argument (meta fpu_state: every junked fr too) still holding
     // junk, as "CJ call field hex" with the value it had without junk (the record has the junk).
     void leftover(EmulatorHelper emu, int call, long target, int fields) {
-        Set<String> regs = new LinkedHashSet<>(compared.getOrDefault(target, List.of()));
+        Set<String> regs = new LinkedHashSet<>(compared.getOrDefault(TcBase.fold(target), List.of()));
         for (int i = 1; o.entryFq != null && i <= 11; i++) regs.add("fr" + i);
         for (String reg : regs) {
             long[] j = left.get(reg);

@@ -37,9 +37,11 @@ SDK_MODULES = {
     "ac_digi": (("Audio64's AC layer (1.x): digital ports and CD input on the kit's AICA voices, set directly "
                  "instead of queued"),
                 "the registry names in its header"),
-    "shc_rt": ("SHC compiler helpers: block copy, bit-field reads, unsigned mod, `div`",
+    "shc_move": ("SHC's block moves (struct copy, word and byte moves, string copy), bit-exact with the original",
+                 "none (added for the names the registry has: `port/tools/sdk_auto.py`)"),
+    "shc_rt": ("SHC compiler helpers: bit-field reads, unsigned mod, `div` (block copy: `shc_move`)",
                "`ShcDivResult`, `g_errno`, `SHC_ERRNO_DIV0`"),
-    "shc_long": ("SHC's register-ABI division and block-move helpers, bit-exact with the original",
+    "shc_long": ("SHC's register-ABI division helpers, bit-exact with the original (block moves: `shc_move`)",
                  "`g_errno`, `SHC_ERRNO_DIV0`"),
     "kamui1_scene": ("Kamui 1's vertex buffer, render, flip and frame buffer calls over `pvr/`",
                      "game.json `kamui1`; layouts in `sdk/kamui1.h`"),

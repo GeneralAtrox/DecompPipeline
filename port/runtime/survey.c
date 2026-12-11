@@ -281,6 +281,7 @@ static LONG CALLBACK handler(EXCEPTION_POINTERS *ep)
     if (er->ExceptionCode != STATUS_GUARD_PAGE_VIOLATION || er->NumberParameters < 2) return EXCEPTION_CONTINUE_SEARCH;
     uintptr_t a = er->ExceptionInformation[1];
     int how = (int)er->ExceptionInformation[0]; /* 0 read, 1 write, 8 execute */
+    if (holly_g2_guarded((u32)a)) return EXCEPTION_CONTINUE_SEARCH;
     if (IN_HW(a)) {
         if (g_survey_stopped) return EXCEPTION_CONTINUE_EXECUTION; /* the guard is gone with this hit */
         if (how != 8) hw_access(a, how == 1, c);

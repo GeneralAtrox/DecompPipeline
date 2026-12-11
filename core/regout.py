@@ -11,6 +11,8 @@ PS2 8c077f70 was not, 8c0b106c's were; the order the functions were made in deci
 at jump + 4, which is past F's code (the literal pool: no instruction, so TcStrict.walk answers "r1..r7 all read"; the
 next function's first instruction when one follows). F's own exports are live at its returns (TcStrict.exitLive).
 
+kept() answers r1..r3 too, for core/regout_low (TcOut's r1..r3); after a call they stay unknown, as in TcOut.follow.
+
 The model is the Ghidra one cut down to "kept or not": r4..r7 are kept at a return when they hold their entry value.
 The view is a superset where it must guess (the sample proves the rest, so a miss costs the proof, a spare costs one
 prepare): a call target the literals cannot give is every callee the harness meta.json lists; a function whose indirect
@@ -34,6 +36,7 @@ from sh4translate.decode import decode  # noqa: E402
 from sh4translate.translate import reads, writes  # noqa: E402
 
 R4_7 = 0xf0
+R1_3 = 0x0e
 R1_7 = 0xfe
 CALLS = ("jsr", "bsr", "bsrf")
 JUMPS = ("bra", "jmp", "braf")
@@ -159,7 +162,7 @@ class Code:
 
     # ---- callee side: are r4..r7 kept at every return? ----
     def kept(self, f):
-        """Bits (4..7 -> 0x10..0x80) of the registers f leaves as it found them on every path; 0 for a function the
+        """Bits (1..7 -> 0x02..0x80) of the registers f leaves as it found them on every path; 0 for a function the
         scan cannot follow (a cycle, an unresolved indirect jump, a flow past MAX_VISITS)."""
         if f in self.memo:
             return self.memo[f]
@@ -231,7 +234,7 @@ class Code:
     def solve(self, f):
         ext = self.extent(f)
         inn, visits, work = {f: [(k, 0) for k in range(16)] + [{}]}, defaultdict(int), [f]
-        kept = R4_7
+        kept = R1_7
         switch = any(self.insn(a).op == "mova" for a in ext if self.insn(a) is not None)
         while work:
             a = work.pop()
@@ -256,7 +259,7 @@ class Code:
                     if t is None:
                         continue                            # a thunk through a pointer: Ghidra sees no exit here
                     self.call(s, t)                         # a tail call: the callee's outs
-                for k in range(4, 8):
+                for k in range(1, 8):
                     if s[k] != (k, 0):
                         kept &= ~(1 << k)
                 continue

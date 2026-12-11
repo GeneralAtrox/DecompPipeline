@@ -354,7 +354,7 @@ def report(scenes, order_ms=0.25, row_ms=0.05, native_on=(), top=25, before=None
                 orders.append(work_order(f, name, sc, k))
         md.append("")
     import nativiser_wait as nw  # noqa: E402  (wait loops: candidates, before/after, refused ones as work orders)
-    part, out["wait_loops"], wo = nw.render(scenes, before, native_on, row_ms)
+    part, out["wait_loops"], wo = nw.render(scenes, before, native_on, row_ms, console=console or "saturn")
     md, orders = md + part, orders + wo
     import nativiser_priority as npr  # noqa: E402  (closing sections: left alone, automation left to build)
     md = npr.close(md, out, scenes, native_on, console)

@@ -86,8 +86,9 @@ void wr8(u32 a, u32 v) { u8 *p = wmem(a, 1); p[0] = (u8)v; }
 void wr16(u32 a, u32 v) { u8 *p = wmem(a, 2); p[0] = (u8)v; p[1] = (u8)(v >> 8); }
 void wr32(u32 a, u32 v) { u8 *p = wmem(a, 4); p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); p[3] = (u8)(v >> 24); }
 
-void xb_tick(void)
+void xb_tick(XbCpu *c, u32 esp)
 {
+    (void)c, (void)esp;
     if (++ticks > TICK_LIMIT) fault("tick limit (a loop that does not end)");
 }
 

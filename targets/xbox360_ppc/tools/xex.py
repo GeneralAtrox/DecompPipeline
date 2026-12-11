@@ -207,7 +207,13 @@ class Xex:
         if blob is None:
             return []
         str_size, count = u32(blob, 4), u32(blob, 8)
-        names = [n.decode("ascii", "replace") for n in blob[12:12 + str_size].split(b"\0") if n]
+        names, pos = [], 12
+        while pos < 12 + str_size:
+            end = blob.find(b"\0", pos, 12 + str_size)
+            if end < 0:
+                end = 12 + str_size
+            names.append(blob[pos:end].decode("ascii", "replace"))
+            pos = (end + 4) & ~3
         out, o = [], 12 + str_size
         for _ in range(count):
             size = u32(blob, o)

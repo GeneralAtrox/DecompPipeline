@@ -458,59 +458,75 @@ def breaks_out(s):
     return not breakable(s) and any(breaks_out(x) for sub in subs(s) for x in sub)
 
 
-def follows(root):
-    """{id(stmt): where control goes when it falls off the end of stmt}: ("exit", node), ("cont", header) or None
-    (the next statement)."""
-    out = {}
+def lower_index(root):
+    """Collect jumps in walk order, and index each construct's location and fall-through."""
+    fol, jumps, parents, blocks, stack = {}, [], {}, {}, []
 
     def ann(seq, follow):
         for i, s in enumerate(seq):
             f = follow if i == len(seq) - 1 else None
-            out[id(s)] = f
+            if s.k == "jump":
+                jumps.append((seq, s, tuple(stack)))
+                continue
+            if s.k not in ("if", "block", "loop", "switch"):
+                continue
+            fol[s] = ("exit", s.x) if s.k == "block" else f
+            if s.k != "if":
+                parents[s] = seq, i, tuple(stack)
+            stack.append(s)
             if s.k == "if":
                 ann(s.a, f)
                 ann(s.b, f)
             elif s.k == "block":
+                blocks.setdefault(s.x, []).append(s)
                 ann(s.a, ("exit", s.x))
             elif s.k == "loop":
                 ann(s.a, ("cont", s.x))
-            elif s.k == "switch":
+            else:
                 for _, body in s.a:
                     ann(body, None)
+            stack.pop()
     ann(root, None)
-    return out
+    return fol, jumps, parents, blocks
 
 
-def landing(s, fol):
-    """Where a break out of breakable s goes."""
-    if s.k == "block":
-        return ("exit", s.x)
-    return fol.get(id(s))
-
-
-def tail_clean(seq, follow):
-    """Drop jumps to where control goes anyway; returns whether anything changed."""
+def clean_constructs(seq, memo, clean):
+    """Run a cleanup pass inside the constructs with their own fall-through."""
     changed = False
     for s in seq:
         if s.k == "block":
-            changed |= tail_clean(s.a, ("exit", s.x))
+            inner = clean(s.a, ("exit", s.x), memo)
         elif s.k == "loop":
-            changed |= tail_clean(s.a, ("cont", s.x))
+            inner = clean(s.a, ("cont", s.x), memo)
         elif s.k == "switch":
+            inner = False
             for _, body in s.a:
-                changed |= tail_clean(body, None)
+                inner |= clean(body, None, memo)
+        else:
+            continue
+        if inner:
+            memo.pop(s, None)
+            changed = True
+    return changed
+
+
+def tail_clean(seq, follow, memo):
+    """Drop jumps to where control goes anyway; returns whether anything changed."""
+    changed = clean_constructs(seq, memo, tail_clean)
     if seq:
         last = seq[-1]
         if last.k == "jump" and follow is not None and last.x == follow:
             seq.pop()
             return True
         if last.k == "if":
-            changed |= tail_clean(last.a, follow)
-            changed |= tail_clean(last.b, follow)
+            if tail_clean(last.a, follow, memo) | tail_clean(last.b, follow, memo):
+                memo.pop(last, None)
+                changed = True
     for s in seq[:-1]:
         if s.k == "if":
-            changed |= tail_clean(s.a, None)
-            changed |= tail_clean(s.b, None)
+            if tail_clean(s.a, None, memo) | tail_clean(s.b, None, memo):
+                memo.pop(s, None)
+                changed = True
     return changed
 
 
@@ -523,52 +539,40 @@ def has_jump_to(seq, target):
     return False
 
 
-def jump_targets(seq, memo):
-    """The targets of every jump in seq, nested ones included. memo: {id(stmt): (stmt, its targets)}, valid while
-    no jump is removed (splicing only moves statements)."""
-    out = set()
-    for s in seq:
-        if s.k == "jump":
-            out.add(s.x)
-            continue
-        if id(s) not in memo:
-            memo[id(s)] = (s, set().union(*(jump_targets(sub, memo) for sub in subs(s))))
-        out |= memo[id(s)][1]
-    return out
+def splice(seq, memo):
+    """Splice blocks with no exit to them and return (jump targets, changed).
 
-
-def splice(seq, memo=None):
-    """A block nothing exits any more is just its statements (and a loop's body likewise loses them). The spliced
-    statements were already spliced inside the block, so the walk goes on after them."""
-    memo = {} if memo is None else memo
-    changed = False
+    Cache normalized subtrees with their jump targets. Splicing preserves targets, so sibling rewrites do not
+    invalidate each other. Other passes evict only the ancestors of the statements they edit.
+    """
+    targets, changed = set(), False
     k = 0
     while k < len(seq):
         s = seq[k]
-        for sub in subs(s):
-            changed |= splice(sub, memo)
-        if s.k == "block":
-            tg = jump_targets(s.a, memo)
-            if ("exit", s.x) not in tg and ("after", s) not in tg:
+        if s.k == "jump":
+            targets.add(s.x)
+        elif s.k in ("if", "block", "loop", "switch"):
+            tg = memo.get(s)
+            if tg is None:
+                tg = set()
+                for sub in subs(s):
+                    inner, did_splice = splice(sub, memo)
+                    tg.update(inner)
+                    changed |= did_splice
+            targets.update(tg)
+            if s.k == "block" and ("exit", s.x) not in tg and ("after", s) not in tg:
                 seq[k:k + 1] = s.a
                 k += len(s.a)
                 changed = True
                 continue
+            memo[s] = tg
         k += 1
-    return changed
+    return targets, changed
 
 
-def if_push(seq, follow):
+def if_push(seq, follow, memo):
     """`if (c) { A; exit } rest` falling to that exit's target -> `if (c) { A } else { rest }`."""
-    changed = False
-    for s in seq:
-        if s.k == "block":
-            changed |= if_push(s.a, ("exit", s.x))
-        elif s.k == "loop":
-            changed |= if_push(s.a, ("cont", s.x))
-        elif s.k == "switch":
-            for _, body in s.a:
-                changed |= if_push(body, None)
+    changed = clean_constructs(seq, memo, if_push)
     if follow is not None and follow[0] == "exit":
         for i, s in enumerate(seq[:-1]):
             if s.k != "if":
@@ -585,13 +589,15 @@ def if_push(seq, follow):
             else:
                 s.b.pop()
                 s.a += rest
+            memo.pop(s, None)
             changed = True
             break
     for s in seq:
         if s.k == "if":
             f = follow if s is seq[-1] else None
-            changed |= if_push(s.a, f)
-            changed |= if_push(s.b, f)
+            if if_push(s.a, f, memo) | if_push(s.b, f, memo):
+                memo.pop(s, None)
+                changed = True
     return changed
 
 
@@ -613,32 +619,23 @@ def constructs_in(seq, out):
     return out
 
 
-def tail_at(root, y, single):
-    """(statements, the list holding block y, its index) when the code after block y can stand in for the exit
-    to y: the only exit to y may take that code itself when it ends in a return (and jumps only within itself);
+def tail_at(seq, i, single):
+    """Replacement for an exit to a block: the only exit may take the code after it when that code ends in a
+    return (and jumps only within itself);
     one of several exits gets a copy of it when it is at most SMALL_TAIL statements ending in a return."""
-    found = []
-
-    def fn(seq, i, s, stack):
-        if s.k == "block" and s.x == y:
-            found.append((seq, i))
-    walk(root, [], fn)
-    if len(found) != 1:
-        return None
-    seq, i = found[0]
     rest = seq[i + 1:]
     if not rest or rest[-1].k != "ops" or not op_ends(rest[-1].a):
         return None
     if single:
         own = set(constructs_in(rest, []))
         if all(j.x in own for j in jumps_in(rest, [])):
-            return rest, seq, i
+            return rest
     if any(s.k != "ops" for s in rest):
         return None
     lines = [x for s in rest for x in s.a if x.strip() and not x.strip().startswith("/*")]
     if sum(x.count(";") for x in lines) > SMALL_TAIL or any("{" in x for x in lines):
         return None
-    return [S("ops", a=lines)], seq, i
+    return [S("ops", a=lines)]
 
 
 # ------------------------------------------------------------------------------------------------------- lower
@@ -650,12 +647,17 @@ def lower(root):
     entries = {}            # block target -> the paths that still reach the code after it (jumps there and
     for j in jumps_in(root, []):    # fall-throughs left by dropped jumps count alike; a copy takes one away)
         entries[j.x] = entries.get(j.x, 0) + 1
+    memo = {}
+
+    def invalidate(stack):
+        for s in stack:
+            memo.pop(s, None)
+
     for _ in range(2000):
-        while tail_clean(root, None) | splice(root) | if_push(root, None):
+        while tail_clean(root, None, memo) | splice(root, memo)[1] | if_push(root, None, memo):
             pass
-        fol = follows(root)
-        jumps = []
-        walk(root, [], lambda seq, i, s, stack: jumps.append((seq, s, stack)) if s.k == "jump" else None)
+        fol, jumps, parents, blocks = lower_index(root)
+        tails = {}
         plan, mutated = [], False
         for seq, j, stack in jumps:
             kind, tgt = j.x
@@ -676,27 +678,33 @@ def lower(root):
                 if not [s for s in inner if s.k == "loop" or (s.k == "block" and s.c)]:
                     plan.append((j, "cnt"))
                     continue
-                if brks and landing(brks[-1], fol) == j.x:
+                if brks and fol[brks[-1]] == j.x:
                     plan.append((j, "brk"))
                     continue
             else:
-                if brks and landing(brks[-1], fol) == j.x:
+                if brks and fol[brks[-1]] == j.x:
                     plan.append((j, "brk"))
                     continue
                 if not brks and stack[at].c:
                     plan.append((j, "brk"))
                     continue
                 single = entries.get(j.x, 0) == 1
-                got = tail_at(root, tgt, single)
-                if got is not None:
-                    stmts, bseq, bi = got
-                    if single:
-                        del bseq[bi + 1:]          # the code moves to the only exit that reaches it
-                    entries[j.x] -= 1
-                    k = seq.index(j)
-                    seq[k:k + 1] = stmts
-                    mutated = True
-                    break
+                sites = blocks[tgt]
+                if len(sites) == 1:
+                    bseq, bi, ancestors = parents[sites[0]]
+                    if tgt not in tails:
+                        tails[tgt] = tail_at(bseq, bi, single)
+                    stmts = tails[tgt]
+                    if stmts is not None:
+                        if single:
+                            del bseq[bi + 1:]  # the code moves to the only exit that reaches it
+                            invalidate(ancestors)
+                        entries[j.x] -= 1
+                        k = seq.index(j)
+                        seq[k:k + 1] = stmts
+                        invalidate(stack)
+                        mutated = True
+                        break
                 if not brks:
                     stack[at].c = True      # the block becomes do { } while (0)
                     stats["targets"].add(tgt)
@@ -707,6 +715,9 @@ def lower(root):
             # test for every jump out of the same breakable to the same place)
             b = brks[-1]
             i = seq.index(j)
+            parent, bi, _ = parents[b]
+            # The jump sits inside b, so invalidating its ancestors also covers the insertion after b.
+            invalidate(stack)
             if kind == "after":
                 # a flag hop's jump that now leaves one more breakable (a block became do { } while (0) around it):
                 # it keeps its value, tested again right after that breakable, so the test after its own target
@@ -716,14 +727,7 @@ def lower(root):
                 if (id(b), j.x, k) not in relayed:
                     relayed.add((id(b), j.x, k))
                     stats["flags"] += 1
-                    parent = None
-
-                    def find(sq, i, s, st):
-                        nonlocal parent
-                        if s is b:
-                            parent = sq
-                    walk(root, [], find)
-                    parent.insert(parent.index(b) + 1, S("if", c=f"fl_ == {k}u", a=[S("jump", x=j.x, c=k)], b=[]))
+                    parent.insert(bi + 1, S("if", c=f"fl_ == {k}u", a=[S("jump", x=j.x, c=k)], b=[]))
                 mutated = True
                 break
             if (id(b), j.x) in flag_of:
@@ -735,15 +739,8 @@ def lower(root):
             flag[0] += 1
             k = flag_of[(id(b), j.x)] = flag[0]
             seq[i:i + 1] = [S("ops", a=[f"fl_ = {k}u;"]), S("jump", x=("after", b), c=k)]
-            parent = None
-
-            def find(sq, i, s, st):
-                nonlocal parent
-                if s is b:
-                    parent = sq
-            walk(root, [], find)
-            parent.insert(parent.index(b) + 1, S("if", c=f"fl_ == {k}u", a=[S("ops", a=["fl_ = 0u;"]),
-                                                                              S("jump", x=j.x)], b=[]))
+            parent.insert(bi + 1, S("if", c=f"fl_ == {k}u", a=[S("ops", a=["fl_ = 0u;"]),
+                                                              S("jump", x=j.x)], b=[]))
             mutated = True
             break
         if mutated:

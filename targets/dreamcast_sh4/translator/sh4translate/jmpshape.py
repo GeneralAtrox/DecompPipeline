@@ -6,7 +6,8 @@ A setjmp: one straight run of instructions up to rts (no branch, call or jump), 
 register: `sts pr,Rn` then the store) at offsets from r4 (r4 may move by `add #imm,r4`; fmov stores with @-r4 move it
 too), and returning 0 in r0. It may store the other registers as well (SHC's saves every one).
 A longjmp: one straight run up to rts loading r8..r15 and PR (`lds Rn,pr` of a word loaded from the block) from
-offsets of r4. Its result is not read here (SHC's returns r5 through a static word).
+offsets of r4. Its result is not read here (SHC's returns r5 through a static word). RF's fiber jump restores
+SP and PR at offsets 0 and 8, and ends with a branch that makes a zero result return 1.
 
 The translator (translate.py call_stmt) gives a setjmp call a host setjmp at the call site, so a later longjmp comes back
 to the caller's own frame (tc_rt.h tc_setjmp_site); the library naming (targets/dreamcast_sh4/tools/libshape.py) gives
@@ -23,18 +24,23 @@ NO_WRITE = ("tst", "cmp", "fcmp", "pref", "ocb", "lds", "ldc", "clrt", "sett", "
 
 
 def _run(u16, a):
-    """The instructions from a through rts and its delay slot, or None (a branch, call or jump first, or too long)."""
+    """The straight run and whether it ends in RF's tail, or None for unsupported control flow."""
     out = []
     for k in range(LIMIT):
         try:
             i = decode(u16(a + 2 * k), a + 2 * k)
+            if i.word == 0x8b00 and k and out[-1].word == 0x8800 and (
+                u16(i.addr + 2), u16(i.addr + 4), u16(i.addr + 6)
+            ) == (0xe001, 0x000b, 0x0009):
+                # RF's longjmp returns 1 when r0 is zero, after restoring the saved context.
+                return out, True
         except Exception:  # noqa: BLE001  (outside the image)
             return None
         if i.op in STOP:
             return None
         out.append(i)
         if len(out) >= 2 and out[-2].op == "rts":
-            return out
+            return out, False
     return None
 
 
@@ -91,15 +97,19 @@ def _walk(run):
 
 
 def kind(u16, a):
-    """"setjmp", "longjmp" or None for the function at a (u16(addr): the image's halfword there)."""
-    run = _run(u16, a)
-    if run is None:
+    """The jump shape of the function at a, if matched (u16(addr): the image's halfword there)."""
+    shape = _run(u16, a)
+    if shape is None:
         return None
+    run, fiber = shape
     stored, loaded, pr_from, r0 = _walk(run)
-    if all(("r", n) in stored for n in SAVED) and ("pr",) in stored and r0 == ("k", 0):
+    if not fiber and all(("r", n) in stored for n in SAVED) and ("pr",) in stored and r0 == ("k", 0):
         return "setjmp"
     if all(n in loaded for n in SAVED) and pr_from is not None:
-        return "longjmp"
+        if not fiber:
+            return "longjmp"
+        if loaded[15] == 0 and pr_from == 8:
+            return "fiber_jump"
     return None
 
 

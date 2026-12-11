@@ -197,7 +197,7 @@ final class TcLate {
         if (g.entryLate == null || r.faultAddr < 0 || r.callFault) return false;
         int first = v.rets.length;
         for (int c = Math.min(r.calls.size(), first + g.entryLate.length) - 1; c >= first; c--) {
-            long x = g.entryLate[c - first], d = r.faultAddr - x;
+            long x = g.entryLate[c - first], d = (int) (r.faultAddr - x);  // signed 32-bit, as repairVec
             if (r.storeBase >= 0 ? x != r.storeBase : d < 0) continue;
             if (d < -0x100 || d >= TcInputs.GEN_MAX_OFFSET || g.genOwned(x)) continue;
             g.entryLate[c - first] = g.genChunk(v, d);

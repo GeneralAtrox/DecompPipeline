@@ -184,6 +184,7 @@ static void sync_mode(u32 want)
 static void sync_out(const Xe *x)
 {
     for (int i = xe_model_sqlog ? 4 : 8; i < 15; i++) sh4_set_r(i, x->r[i]); /* sqlog: a harness's RO line needs r4..r7 */
+    sh4_ldc_gbr(x->gbr);
     sync_mode(x->fpscr);
     for (int i = 0; i < 16; i++) {
         sh4_set_fr(i, bits_f(x->fr[i]));
@@ -210,12 +211,24 @@ static void call(Xe *x, u32 target)
     u32 before = xe_sq_ptr(x);
     if (tcrt_sq_window) xe_sq_callee(x, target);
     u32 rv = tc_call(target, &a);
+    /* The mocked call can replace volatile float registers through the strict judge's junk model. */
+    for (int i = 1; i <= 11; i++) {
+        f32 value = sh4_fr(i);
+        memcpy(&x->fr[i], &value, sizeof value);
+    }
     for (u32 k = 0, d; k < g_nszx; k++) /* a callee that returns with another FPSCR.SZ (TcFpscr.Sz) */
         if (g_szx[k][0] == target && (d = g_szx[k][1] >> (x->fpscr & XE_FPSCR_SZ ? 0 : 4) & 15u) < 2u)
             x->fpscr = (x->fpscr & ~XE_FPSCR_SZ) | (d ? XE_FPSCR_SZ : 0u);
     x->r[0] = rv;
     x->fr[0] = rv;
     for (int i = 8; i < 15; i++) x->r[i] = sh4_r(i);
+    /* mock_junk (tc_strict.h tcs_scratch): the runtime leaves its junk in fr1..fr11 of the callee's mask, which the
+     * translated C reads back; sync_out set them all, so a register the mock left alone comes back unchanged. Without
+     * this the junk oracle kept the value before the call (SA2 EVENT 8c5015e8 passes 8c500bc0's fr7 on to 8c500f92) */
+    for (int i = 1; i < 12; i++) {
+        f32 f = sh4_fr(i);
+        memcpy(&x->fr[i], &f, 4);
+    }
     xe_sq_moved(x, before);
 }
 

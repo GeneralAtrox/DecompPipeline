@@ -7,7 +7,10 @@ wrong, but the port left it out, so a boot stopped at its logging stub (Dynamite
 key on, those files are compiled too: the judged text as written (its sha256 must still match its row), its glue
 logging one line the first time it is called, `UNPROVEN ADDR: ...`, so the game log says which unproven C ran. A row
 with any failing test, a lint, build or translate failure stays out, as before. A function with no row because the
-oracle made no test inputs for it in its time (no_inputs) is taken too, its translated file as written, logged so. Off (the default): the build is as
+oracle made no test inputs for it in its time (no_inputs) is taken too, its translated file as written, logged so; so
+is one whose row says so (no_vectors: dp_judge's NOVECTORS, built and with the file's sha256, or an older judge's
+ERROR FileNotFoundError for the missing vectors.txt; Dynamite Cop, 2026-12-08: its C start's BSS clear had that row,
+so it was neither judged nor taken, and the boot stopped at its stub). Off (the default): the build is as
 before. A "PASS at cap" row (core/cap_mode: every test agreed up to a fixed number of calls, a main loop that never
 returns; Crazy Taxi, 2026-12-07: its main loop was a STUB line, the entry returned after 0 vertical blanks) is taken
 the same way, logged as passed at its cap. AutoOnboard's Dreamcast boot stage turns it on for the games it set up (onboard_dc_boot.starter).
@@ -55,7 +58,7 @@ def choose(tx_dir, why):
                 CAPPED[a] = True
     unjudged = {}  # translated files with no judge row
     for p in tx_dir.glob("translated_sp/*/*.c"):
-        if p.stem not in rows:
+        if p.stem not in rows or no_vectors(rows[p.stem][0], p, st):
             unjudged.setdefault(p.stem, []).append(p)
     for a, ps in sorted(unjudged.items()):
         if len(ps) == 1 and no_inputs(tx_dir.parent / "harness" / a / "meta.json"):
@@ -64,6 +67,14 @@ def choose(tx_dir, why):
     CHOSEN.clear()
     CHOSEN.update({a: WHY_NO_INPUTS if a in NO_INPUTS else WHY_CAP if a in CAPPED else WHY for a in out})
     return out
+
+
+def no_vectors(row, path, st):
+    """A judge row that only says the harness had no vectors.txt: NOVECTORS whose sha256 is the file's, or an older
+    judge's ERROR FileNotFoundError (raised by the vectors read, after the lint and build). no_inputs still decides."""
+    if row.get("verdict") == "NOVECTORS":
+        return (st.sha(path) or "-") == row.get("sha256")
+    return row.get("verdict") == "ERROR" and "FileNotFoundError" in (row.get("why") or "")
 
 
 def no_inputs(meta_path):

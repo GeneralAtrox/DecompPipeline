@@ -32,7 +32,15 @@ one kept function in 50 translated again and checked equal).
 --keep-pass FILE: a results file read before the run: a function whose C is byte for byte the C of a PASS row there
 keeps that row (its row says "kept": true) and is not judged again, whatever else changed; every other function is
 judged. The boot stage's bounded redo after the translator or the judge changed (onboard_dc_rejudge.py): failing rows
-and changed C are judged, a passing function's unchanged C is not.
+and changed C are judged, a passing function's unchanged C is not. A FAIL row there whose C and memo key (core/verdict_memo.key: the C,
+harness, packets and judge stamp) are unchanged is kept too (every judged row carries its "key"): the same inputs give the
+same FAIL. While the run is unfinished, its checkpoint writes keep that file's rows for the functions not yet done, so a
+run cut short by its bound loses no row (PenPen, 2026-12-07: a cut run wrote 6,482 of 6,692 rows and the next judged
+the missing ones again).
+The Visual Studio environment caches the mirror copied are loaded (and written again when stale for this kit's config)
+before anything takes the judge stamp (core/run_consts.fresh): written after it, they moved the stamp under the run, whose
+minute re-check stopped it with JudgeChanged before any verdict (PenPen, laptop2, 2026-12-07: the workspace's cache was
+keyed with a "vcvars_args" this kit's config does not set).
 """
 import argparse
 import concurrent.futures as cf
@@ -105,7 +113,7 @@ def mirror(ws, dst, addrs, fresh=None, facts=None, link=None, guard=None):
     st = dst / "state"
     (st / "fsca").mkdir(parents=True, exist_ok=True)
     for f in ("code_ranges.txt", "msvc_env.json", "msvc_env.key.json", "function_bodies.txt", "fr0_results.txt",
-              "fsca_table.bin"):
+              "fsca_table.bin", "branch_sleds.tsv"):  # the census's sleds (jumptab.sleds_of reads them beside the bodies)
         if (ws / "state" / f).exists():
             shutil.copyfile(ws / "state" / f, st / f)
     for f in (ws / "state" / "fsca").glob("*.bin"):
@@ -142,6 +150,16 @@ def native_evidence(res, opt, caller_visible, fingerprint):
     return {"opt": res.get("opt") or opt or "/O1", "mode": res.get("mode") or ("caller_visible" if caller_visible
                                                                              else "strict"),
             "total": res.get("total") or 0, "fingerprint": fingerprint}
+
+
+def novectors(harness):
+    """The row for a harness with meta.json and no vectors.txt: the C linted and built, nothing ran (was ERROR
+    FileNotFoundError with no sha256, which tx_unproven.choose could not take; Dynamite Cop, 2026-12-08)."""
+    try:
+        why = json.loads((harness / "meta.json").read_text(encoding="utf-8")).get("unsupported") or ""
+    except (OSError, ValueError):
+        why = ""
+    return {"verdict": "NOVECTORS", "stage": "run", "why": f"no test inputs (no vectors.txt): {why}"[:300]}
 
 
 def wsname(ws):
@@ -237,6 +255,8 @@ def main():
         import nativiser  # noqa: E402  (judge_fingerprint)
     memo = verdict_memo.RawPass(pathlib.Path(args.memo).resolve()) if args.memo else None
     cfg = paths.config()
+    from core import run_consts  # the caches first: TxKeep below takes the judge stamp, which hashes them
+    run_consts.fresh(warm_runtime, check, cfg)
     opts = {k: getattr(args, k) for k in ("discover", "simplify", "nocomments", "sp_input", "compact")}
     if not (args.baseline or args.native):
         tx_setup(DP, opts)
@@ -253,8 +273,11 @@ def main():
             if args.memo and args.keep_translation and not (args.baseline or args.native) else None)
     kept = set()  # --keep-translation: the functions whose wd/ADDR.c is reused untranslated
     kp = pathlib.Path(args.keep_pass) if args.keep_pass else None
-    kept_pass = {r["addr"]: r for r in (json.loads(kp.read_text(encoding="utf-8")) if kp and kp.is_file() else [])
-                 if r.get("verdict") == "PASS" and r.get("sha256")}  # --keep-pass, read before this run writes
+    want = set(addrs)
+    prior = {r["addr"]: r for r in (json.loads(kp.read_text(encoding="utf-8")) if kp and kp.is_file() else [])
+             if r.get("addr") in want}  # --keep-pass, read before this run writes
+    kept_pass = {a: r for a, r in prior.items() if r.get("verdict") == "PASS" and r.get("sha256")}
+    kept_fail = {a: r for a, r in prior.items() if r.get("verdict") == "FAIL" and r.get("sha256") and r.get("key")}
 
     def one(a):
         if not (paths.HARNESS / a / "meta.json").exists():
@@ -286,6 +309,8 @@ def main():
         if kept_pass.get(a, {}).get("sha256") == sha:
             return dict(kept_pass[a], kept=True)
         key = memo.key_of(a, wf) if memo else None
+        if key is not None and kept_fail.get(a, {}).get("sha256") == sha and kept_fail[a]["key"] == key:
+            return dict(kept_fail[a], kept=True)
         total = memo.passed(a, key) if memo else None
         if total is not None:
             return {"addr": a, "verdict": "PASS", "stage": "memo", "failing": 0, "total": total, "memo": True,
@@ -295,9 +320,11 @@ def main():
         paths.fn_limit(args.fn_timeout)
         try:
             res = check.run_check(cfg, a, wf, build_dir=bd, opt=args.cl_opt or None,
-                                  caller_visible=args.caller_visible)
+                                  caller_visible=args.caller_visible, trusted=True)
         except Exception as e:  # noqa: BLE001
             res = {"verdict": "ERROR", "why": repr(e)[:300]}
+            if isinstance(e, FileNotFoundError) and not (paths.HARNESS / a / "vectors.txt").is_file():
+                res = novectors(paths.HARNESS / a)  # linted and built: run_check reads the vectors only after the build
         finally:
             late = paths.fn_expired()  # a run_bounded of this function was cut (its tree killed), or the function ran past it
             paths.fn_limit(0)
@@ -307,6 +334,8 @@ def main():
             return {"addr": a, "sha256": sha, "verdict": "TIMEOUT", "fn_timeout_s": args.fn_timeout,
                     "why": f"TIMEOUT: the function ran past its {args.fn_timeout:g} s limit (--fn-timeout)",
                     "translate_s": round(tt, 3), "judge_s": js}
+        if res["verdict"] == "NOVECTORS":
+            return {"addr": a, "sha256": sha, **res, "translate_s": round(tt, 3), "judge_s": js}
         if res["verdict"] == "ERROR" and "stage" not in res:
             return {"addr": a, "verdict": "ERROR", "why": res["why"], "judge_s": js}
         d = res.get("first_diffs") or []
@@ -316,7 +345,7 @@ def main():
         if args.native:
             ev = native_evidence(res, args.cl_opt, args.caller_visible,
                                  nativiser.judge_fingerprint(paths.HARNESS / a, paths.RUNTIME))
-        return {"addr": a, "sha256": sha, "verdict": res["verdict"], "stage": res["stage"], "failing": res["failing"],
+        return {"addr": a, "sha256": sha, "key": key, "verdict": res["verdict"], "stage": res["stage"], "failing": res["failing"],
                 **ev, "total": res["total"], "lint": res.get("lint", [])[:3], "build": res.get("build", [])[:4],
                 "run_error": res.get("run_error"), "diff": d[0]["diffs"][:4] if d else [],
                 "junk_ram": res.get("junk_ram"),  # the junk pass: judged, skipped, not_run (core/junk_fit), seconds
@@ -328,6 +357,8 @@ def main():
     results_file = out / f"results_{kind}_{name}{'_all' if args.all else ''}{part}.json"
 
     def save(rs):
+        if len(rs) < len(addrs) and prior:  # a checkpoint: --keep-pass rows stand for the functions not done yet
+            rs = list({**prior, **{r["addr"]: r for r in rs}}.values())
         rs = sorted(rs, key=lambda r: r["addr"])
         for r in rs:
             r["agent_matched"] = r["addr"] in matched
@@ -335,7 +366,6 @@ def main():
         tmp.write_text(json.dumps(rs, indent=1), encoding="utf-8")
         os.replace(tmp, results_file)
 
-    warm_runtime(check, cfg)
     if keep is not None:
         tk = time.time()
         kept = {a for a in addrs if (paths.HARNESS / a / "meta.json").exists() and keep.reuse(a, wd)}

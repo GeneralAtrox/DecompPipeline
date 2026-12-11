@@ -351,16 +351,19 @@ public class TcPrepare extends TcVectors {
     // The functions fn calls or tail-jumps to, from its body and its shared tails (TcTail), sorted by entry.
     List<Function> calledBy(Function fn, AddressSetView body) {
         List<Function> called = new ArrayList<>(fn.getCalledFunctions(monitor));  // a HashSet: sort for stable packets
+        Set<Long> seen = new HashSet<>();  // folded entries (TcBase.fold): a WinCE callee is one callee in either window
+        seen.add(TcBase.fold(fn.getEntryPoint().getOffset()));
+        called.removeIf(g -> !seen.add(TcBase.fold(g.getEntryPoint().getOffset())));
         for (Instruction in : listing.getInstructions(body, true)) {  // tail branches (bra/bt/bf) into another function
             for (Reference r : in.getReferencesFrom()) {
                 if (!r.getReferenceType().isJump()) continue;
                 Function t = fm.getFunctionAt(r.getToAddress());
-                if (t != null && t != fn && !called.contains(t)) called.add(t);
+                if (t != null && seen.add(TcBase.fold(t.getEntryPoint().getOffset()))) called.add(t);
             }
         }
         for (Address t : TcTail.tailCallees(currentProgram, fn, body)) {  // calls made in shared tails (TcTail)
             Function g = fm.getFunctionAt(t);
-            if (g != null && g != fn && !body.contains(t) && !called.contains(g)) called.add(g);
+            if (g != null && !body.contains(t) && seen.add(TcBase.fold(g.getEntryPoint().getOffset()))) called.add(g);
         }
         called.sort(Comparator.comparing(Function::getEntryPoint));
         return called;

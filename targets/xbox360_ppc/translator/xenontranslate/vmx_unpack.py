@@ -3,7 +3,7 @@
 Nearest existing: vmx_dot.py - the same kind of split, for another helper.
 """
 from .ir import Assign
-from .vmx import helper
+from .vmx import helper, pack
 
 # vupkd3d128: the Direct3D unpack formats, the oracle's TcVmxFloat.vupkd3d (types 0..5; the packed word is lane 3, a 64-bit
 # format also lane 2). Fixed-point fields become 3.0 + n * 2^-22 (the game subtracts the 3.0), the most negative one a QNaN.
@@ -161,3 +161,7 @@ def lift_pack(ft, i, o, V, vcall, s):
         raise TranslateError(f"{o} at {i.addr:08x}: pack type {i.imm} is not modelled (the oracle has 0..5)")
     ft.vhelpers.add("xv_vpkd3d")
     return [Assign(f"v{i.vd}", vcall("xv_vpkd3d", [V(i.vd), V(i.vb), s(i.imm), s(i.mask), s(i.z)]))]
+
+
+# vpkpx: each word to a 1:5:5:5 halfword, its bits 7, 8..12, 16..20 and 24..28 (the ISA numbers the word's bits from 0 at the top); Full Auto 822b71b8
+pack("xv_vpkpx", "w", "h", "((v >> 24) & 1u) << 15 | ((v >> 19) & 31u) << 10 | ((v >> 11) & 31u) << 5 | ((v >> 3) & 31u)", False)

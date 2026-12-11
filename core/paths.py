@@ -44,20 +44,31 @@ _GHIDRA_OK = re.compile(r"[A-Za-z0-9 _~-][A-Za-z0-9 ._~-]*")  # Ghidra 12.1.2 on
 
 
 def _ghidra_ok(p):
-    return all(_GHIDRA_OK.fullmatch(e) for e in pathlib.PureWindowsPath(p).parts[1:])
+    parts = pathlib.PureWindowsPath(p).parts[1:] if os.name == "nt" else pathlib.PurePosixPath(p).parts[1:]
+    return all(_GHIDRA_OK.fullmatch(e) for e in parts)
+
+
+def ghidra_base_for(root, cfg):
+    """Base directory holding ghidra/ and ghidra_slots/ for workspace root: ghidra_dir when set; else root when Ghidra
+    accepts its path; else on Windows a junction (so files stay in root), and on Linux a real non-symlink folder under
+    ~/dp_ghidra_projects/ (Ghidra's ProjectLocator canonicalizes symlinks on Linux, re-exposing refused chars like ')."""
+    root = pathlib.Path(root)
+    if cfg.get("ghidra_dir"):
+        return pathlib.Path(cfg["ghidra_dir"])
+    if _ghidra_ok(root):
+        return root
+    if os.name == "nt":
+        link = ghidra_link(root, cfg["ghidra_name"])
+        assert (link / "project.json").is_file(), f"the junction {link} does not reach {root}"
+        return link
+    safe = "%s-%s" % (re.sub(r"[^A-Za-z0-9_-]", "_", cfg["ghidra_name"]), hashlib.sha1(str(root).encode("utf-8")).hexdigest()[:8])
+    base = pathlib.Path.home() / "dp_ghidra_projects" / safe
+    base.mkdir(parents=True, exist_ok=True)
+    return base
 
 
 def _ghidra_base():
-    """ghidra_dir when set; else ROOT when Ghidra takes its path; else a junction to ROOT (Spawn In the Demon's Hand, 2026-12-04),
-    so the project's files stay in the game folder: <kit>/ghidra_links/<ghidra_name>-<sha1 of ROOT, 8>, or under %LOCALAPPDATA%
-    when the kit's own path is refused (a kit under .work: Ghidra refuses an element starting with '.')."""
-    if PROJECT.get("ghidra_dir"):
-        return pathlib.Path(PROJECT["ghidra_dir"])
-    if os.name != "nt" or _ghidra_ok(ROOT):
-        return ROOT
-    link = ghidra_link(ROOT, PROJECT["ghidra_name"])
-    assert (link / "project.json").is_file(), f"the junction {link} does not reach {ROOT}"
-    return link
+    return ghidra_base_for(ROOT, PROJECT)
 
 
 def ghidra_link(target, name):

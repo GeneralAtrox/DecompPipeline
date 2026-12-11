@@ -30,6 +30,8 @@
 //    (Book I 3.3.13; sraw's SLEIGH masks with 0x3f and is right). They differ only for rB >= 64 with bit 0x20 clear
 //    (Skies 801ab6e8, 802377f8, 8023fef8). The fixup writes the 750CL's result to rA, and for slw. / srw. sets CR0's
 //    LT, GT and EQ from it (SO as the step left it), only when the result differs.
+//  - subfe: the Gekko SLEIGH adds the incoming borrow to rA in 32 bits before comparing it with rB. If rA is
+//    0xffffffff and XER[CA] is clear, the sum wraps to zero and incorrectly sets XER[CA] for the next instruction.
 //  - fres / frsqrte: the SLEIGH divides and takes a square root exactly; the 750CL looks the result up in a table and
 //    interpolates. The fixup writes TcEstimate's result (the hardware-measured tables) to fD, and to ps1 of fD when
 //    the step wrote it.
@@ -100,6 +102,12 @@ public class TcFixups {
         int n = (int) (b & 0x3f);
         if (n >= 32) return 0;
         return op.startsWith("slw") ? (s << n) & 0xffffffffL : (s & 0xffffffffL) >>> n;
+    }
+
+    // XER[CA] is set when the subtraction does not borrow. Keep the extra bit of the subtrahend.
+    static long subfeCarry(long a, long b, long carry) {
+        long subtrahend = (a & 0xffffffffL) + 1 - (carry & 1);
+        return (b & 0xffffffffL) >= subtrahend ? 1 : 0;
     }
 
     // The single a store-single writes from the double with bits x (Dolphin ConvertToSingle; hardware-tested).
@@ -233,6 +241,12 @@ public class TcFixups {
             kind = dest == null || s == null || b == null ? null : "shift";
             if (kind != null) srcBits = new long[] {bits(emu, s), bits(emu, b)};
             op = m;
+        } else if (m.matches("subfeo?\\.?")) {  // subfe D,A,B; D may alias a source
+            String a = reg(in, 1), b = reg(in, 2);
+            if (a != null && b != null) {
+                kind = "subfe";
+                operand = subfeCarry(bits(emu, a), bits(emu, b), bits(emu, "xer_ca"));
+            }
         }
     }
 
@@ -302,6 +316,8 @@ public class TcFixups {
             set(emu, TcSystem.msr(emu), operand);
         } else if (kind.equals("dcbi")) {
             if (invalid == null) invalid = TcSystem.dcbi(emu, ram, bank, ea);
+        } else if (kind.equals("subfe")) {
+            set(emu, "xer_ca", operand);
         } else if (TcPaired.fix(this, emu, ram, bank, reads)) {  // ps_*, and psq_* through an integer GQR type
             return;
         } else if (kind.startsWith("fctiw")) {

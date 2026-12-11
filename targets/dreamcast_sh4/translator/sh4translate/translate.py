@@ -37,12 +37,13 @@ from dataclasses import dataclass, field
 from .decode import CTRL, SYSR, SYSTEM, Insn, decode, disasm
 from . import jmpshape
 from .gconst import def_table, in_const, table_unsigned, wide_const
-from .jumptab import call_widths, loaded_table, sled_stop, sled_table, width_table
-from .csize import compact, fill_call_args, fit  # noqa: F401  (compact: tools/tx_keep, dp_judge)
+from .jumptab import call_widths, extent_table, loaded_table, sled_stop, sled_table, width_table
+from .csize import compact, fill_call_args, fit, sink_steps  # noqa: F401  (compact: tools/tx_keep, dp_judge)
 from .framestore import (fpscr_pool_word, fpscr_restore, fpscr_spill, fpu_quiet_after, fr_after_call, saved_only)
 from .framestore import arith_made, bit_sources, nan_mixed
 from .framestore import float_arith as arith_in
 from .sqmodel import SQ_HELPERS, SQ_WRITE, sq_callee_bytes, sq_callee_helpers
+from .reg_effects import F, FRS, R, fpu_reads, fpu_writes, pair, reads, writes
 
 
 class TranslateError(Exception):
@@ -105,7 +106,8 @@ class Signature:
     fpscr_state: bool = False       # FPSCR is runtime state, compared at exit and at calls (meta "fpscr_state", TcFpscr)
     sq_callee: dict | None = None   # {callee: {"r4": bytes}}: what a callee stores through r4..r7 (meta "sq_callee")
     r_out: frozenset = frozenset()  # r4..r7 handed over like r8..r14: a callee's output read after it (meta "r_out"),
-                                    # or the function's own, read by its callers (meta "r_exports"; TcOut)
+                                    # or the function's own, read by its callers (meta "r_exports"; TcOut); r1..r3
+                                    # too, a callee's not modelled (meta "r_out_left": the mocks keep them)
     sz_entry: tuple = (0,)          # the FPSCR.SZ its callers run it with (meta "fpscr_sz", TcFpscr.Sz)
     sz_exits: dict | None = None    # {callee: "XY"}: its SZ at return entered with 0 (X) and 1 (Y), "u" unknown
     t_state: bool = False           # T handed over like r8..r14: a callee's T read after it (meta "t_out"), or the
@@ -125,7 +127,9 @@ class Signature:
                    frozenset(int(r, 16) for r in (hw.get("writes") or ())), meta.get("sq_window"),
                    bool(meta.get("fpscr_state")), sq_callee_bytes(meta.get("sq_callee")),
                    frozenset(r for regs in (meta.get("r_out") or {}).values() for r in regs.split(","))
-                   | frozenset(meta.get("r_exports") or ()),
+                   | frozenset(meta.get("r_exports") or ())
+                   | frozenset(r for regs in (meta.get("r_out_left") or {}).values() for r in regs.split(",")
+                               if r in ("r1", "r2", "r3")),
                    *fpscr_sz(meta.get("fpscr_sz")), t_state=bool(meta.get("t_out") or meta.get("t_export")),
                    stack_offsets={p["name"]: p.get("stack_offset", -1) for p in meta["params"] if p["storage"] == "stack"},
                    r_live={int(c, 16): frozenset(r for r in v if r in STATE) for c, v in (meta.get("r_live") or {}).items()})
@@ -143,7 +147,7 @@ U32 = 0xFFFFFFFF
 FMAC_TWO_ROUNDINGS = os.environ.get("SH4_FMAC_TWO_ROUNDINGS") == "1"
 STATE = frozenset(f"r{k}" for k in range(8, 15))
 ARG_REGS = frozenset([f"r{k}" for k in range(4, 8)] + [f"fr{k}" for k in range(4, 12)])
-FRS = tuple(f"fr{k}" for k in range(16))
+SCRATCH = frozenset([f"r{k}" for k in range(4)] + [f"fr{k}" for k in range(12)])
 # FPU instructions whose meaning FPSCR.PR changes (PR=1: double precision)
 PR_OPS = {"fadd", "fsub", "fmul", "fdiv", "fcmp/eq", "fcmp/gt", "fneg", "fabs", "fsqrt", "float", "ftrc", "fmac",
           "fsrra", "fsca", "fipr", "ftrv", "fcnvsd", "fcnvds", "frchg", "fschg"}
@@ -167,224 +171,14 @@ def _mask_cmp(m):
     return m.group(0)
 
 
-def F(k):
-    return f"fr{k}"
-
-
-def pair(k):
-    """The two single registers of the paired operand k of an SZ=1 move: (bank, first, second). DRk (k even) is
-    fr k (the high word) and fr k+1; XDk (k odd) is the back bank's xf k-1 and xf k."""
-    return ("fr", k, k + 1) if k % 2 == 0 else ("xf", k - 1, k)
-
-
 def h(v):
     v &= U32
     return f"0x{v:08x}u" if v >= 0x10000 else f"0x{v:x}u"   # addresses in full (DP's readable step reads them so)
 
 
-def R(i):
-    return f"r{i}"
-
-
 def regkey(r):
     """Sort key of a register variable: r0..r15, then fr0..fr15."""
     return (2, 0) if r == "t" else (r.startswith("f"), int(r.lstrip("fr")))     # t: T as state (TcTflag)
-
-
-# ------------------------------------------------------------------------------------------------ register effects
-def fpu_writes(i: Insn):
-    """The registers an FPU or FPUL instruction writes (fr0..fr15, fpul, t, and the integer address register of a post-increment or
-    pre-decrement move), or None when i is no such instruction. xf0..xf15 (XMTRX) are runtime state (sh4_xf), not variables."""
-    o, n, m = i.op, i.n, i.m
-    if o in ("fadd.dr", "fsub.dr", "fmul.dr", "fdiv.dr", "fsqrt.dr", "float.dr", "fcnvsd.dr"):
-        return {F(n), F(n + 1)}
-    if o in ("fcmp/eq.dr", "fcmp/gt.dr"):
-        return {"t"}
-    if o in ("ftrc.dr", "fcnvds.dr"):
-        return {"fpul"}
-    if o in ("fadd", "fsub", "fmul", "fdiv", "fmac", "fneg", "fabs", "fsqrt", "fsrra", "fldi0", "fldi1", "fsts", "float",
-             "fmov", "fmov.s@_ld", "fmov.s@r0_ld"):
-        return {F(n)}
-    if o == "fmov.s@+_ld":
-        return {F(n), R(m)}
-    if o in ("fmov.s@_st", "fmov.s@r0_st", "fmov.d@_st", "fmov.d@r0_st", "fschg", "fpchg"):
-        return set()
-    if o in ("fmov.s@-_st", "fmov.d@-_st"):
-        return {R(n)}
-    if o in ("fmov.d", "fmov.d@_ld", "fmov.d@r0_ld", "fmov.d@+_ld"):
-        b, x, y = pair(n)
-        return ({F(x), F(y)} if b == "fr" else set()) | ({R(m)} if o == "fmov.d@+_ld" else set())
-    if o in ("fcmp/eq", "fcmp/gt"):
-        return {"t"}
-    if o in ("flds", "ftrc", "fcnvds"):
-        return {"fpul"}
-    if o in ("fsca", "fcnvsd"):
-        return {F(n), F(n + 1)}
-    if o == "fipr":
-        return {F(n + 3)}
-    if o == "ftrv":
-        return {F(n + k) for k in range(4)}
-    if o == "frchg":
-        return set(FRS)
-    if o in ("lds", "lds.l") and SYSR[i.imm] in ("fpul", "fpscr"):
-        return {SYSR[i.imm]} | ({R(m)} if o == "lds.l" else set())
-    return None
-
-
-def writes(i: Insn):
-    """The registers/flags an instruction writes (r0..r15, fr0..fr15, fpul, t, s, mq, mach, macl, pr, gbr, sr)."""
-    o, n, m = i.op, R(i.n), R(i.m)
-    fw = fpu_writes(i)
-    if fw is not None:
-        return fw
-    if o in ("nop", "rts", "rte", "sleep", "bra", "braf", "jmp", "bt", "bf", "bt/s", "bf/s", "trapa", "illegal", "pref",
-             "ocbi", "ocbp", "ocbwb", "movca.l", "ldtlb"):
-        return set()
-    if o in ("bsr", "bsrf", "jsr"):
-        return {"pr", "r0", "fr0"}      # the callee's result comes back in r0 and fr0
-    if o == "bsrl":
-        return {"pr"}                   # a local subroutine's bsr: a jump that sets PR (FunctionTranslator._traverse)
-    if o in ("clrs", "sets"):
-        return {"s"}
-    if o in ("shad", "shld"):
-        return {n}
-    if o in ("stc.sys", "stc.l.sys", "ldc.sys", "ldc.l.sys"):
-        return {n} if o.startswith("stc") else {m} if o.endswith(".l.sys") else set()
-    if o in ("clrt", "sett"):
-        return {"t"}
-    if o == "clrmac":
-        return {"mach", "macl"}
-    if o == "div0u":
-        return {"t", "mq"}
-    if o in ("cmp/eq", "cmp/hs", "cmp/ge", "cmp/hi", "cmp/gt", "cmp/pl", "cmp/pz", "cmp/str", "tst", "cmp/eq#", "tst#", "tst.b@gbr"):
-        return {"t"}
-    if o == "div0s":
-        return {"t", "mq"}
-    if o == "div1":
-        return {n, "t", "mq"}
-    if o in ("addc", "addv", "subc", "subv", "negc", "rotcl", "rotcr", "rotl", "rotr", "shll", "shlr", "shal", "shar", "dt"):
-        return {n, "t"}
-    if o in ("mul.l", "muls.w", "mulu.w"):
-        return {"macl"}
-    if o in ("dmuls.l", "dmulu.l"):
-        return {"mach", "macl"}
-    if o in ("mac.l", "mac.w"):
-        return {n, m, "mach", "macl"}
-    if o == "tas.b":
-        return {"t"}
-    if o in ("and#", "or#", "xor#", "mova", "cmp/eq#") or o.endswith("@gbr_ld") or (o.endswith("@disp_ld") and o[4] in "bw"):
-        return {"r0"}
-    if o in ("and.b@gbr", "or.b@gbr", "xor.b@gbr") or o.endswith("_st") and not o.endswith("@-_st"):
-        return set()
-    if o.endswith("@-_st"):
-        return {n}
-    if o.endswith("@+_ld"):
-        return {n, m}
-    if o == "ldc" and i.imm == 0:
-        return {"sr", "t", "s", "mq"}
-    if o == "ldc.l" and i.imm == 0:
-        return {m, "sr", "t", "s", "mq"}
-    if o in ("lds", "ldc"):
-        return {SYSR[i.imm]} if o == "lds" else {CTRL[i.imm]}
-    if o in ("lds.l", "ldc.l"):
-        return {m, SYSR[i.imm] if o == "lds.l" else CTRL[i.imm]}
-    if o in ("sts.l", "stc.l"):
-        return {n}
-    return {n}
-
-
-def fpu_reads(i: Insn):
-    """The registers an FPU or FPUL instruction reads (see fpu_writes), or None when i is no such instruction."""
-    o, n, m = i.op, i.n, i.m
-    if o in ("fadd.dr", "fsub.dr", "fmul.dr", "fdiv.dr", "fcmp/eq.dr", "fcmp/gt.dr"):
-        return {F(n), F(n + 1), F(m), F(m + 1)}
-    if o in ("fsqrt.dr", "ftrc.dr", "fcnvds.dr"):
-        return {F(n), F(n + 1)}
-    if o in ("float.dr", "fcnvsd.dr"):
-        return {"fpul"}
-    if o in ("fadd", "fsub", "fmul", "fdiv", "fcmp/eq", "fcmp/gt"):
-        return {F(n), F(m)}
-    if o == "fmac":
-        return {"fr0", F(n), F(m)}
-    if o in ("fneg", "fabs", "fsqrt", "fsrra", "flds", "ftrc"):
-        return {F(n)}
-    if o in ("fldi0", "fldi1", "fschg", "fpchg"):
-        return set()
-    if o == "fmov":
-        return {F(m)}
-    if o in ("fmov.s@_ld", "fmov.s@+_ld", "fmov.d@_ld", "fmov.d@+_ld"):
-        return {R(m)}
-    if o in ("fmov.s@r0_ld", "fmov.d@r0_ld"):
-        return {"r0", R(m)}
-    if o in ("fmov.s@_st", "fmov.s@-_st"):
-        return {F(m), R(n)}
-    if o == "fmov.s@r0_st":
-        return {F(m), "r0", R(n)}
-    if o in ("fmov.d", "fmov.d@_st", "fmov.d@-_st", "fmov.d@r0_st"):
-        b, x, y = pair(m)
-        src = {F(x), F(y)} if b == "fr" else set()
-        return src | ({R(n)} if o != "fmov.d" else set()) | ({"r0"} if o == "fmov.d@r0_st" else set())
-    if o in ("fsts", "float", "fsca", "fcnvsd"):
-        return {"fpul"}
-    if o == "fcnvds":
-        return {F(n), F(n + 1)}
-    if o == "fipr":
-        return {F(n + k) for k in range(4)} | {F(m + k) for k in range(4)}
-    if o == "ftrv":
-        return {F(n + k) for k in range(4)}
-    if o == "frchg":
-        return set()        # the variables are handed over first (FunctionTranslator.handover)
-    if o in ("lds", "lds.l") and SYSR[i.imm] in ("fpul", "fpscr"):
-        return {R(m)}
-    if o in ("sts", "sts.l") and SYSR[i.imm] in ("fpul", "fpscr"):
-        return {SYSR[i.imm]} | ({R(n)} if o == "sts.l" else set())
-    return None
-
-
-def reads(i: Insn):
-    """The registers an instruction reads (r0..r15, fr0..fr15, fpul, pr, mach, macl; flags are not tracked here)."""
-    o, n, m = i.op, R(i.n), R(i.m)
-    fr = fpu_reads(i)
-    if fr is not None:
-        return fr
-    if o in ("pref", "ocbi", "ocbp", "ocbwb"):
-        return {n}
-    if o == "movca.l":
-        return {"r0", n}
-    if o in ("clrs", "sets", "ldtlb") or (o in ("sub", "xor") and n == m):   # (`xor rN,rN` is 0 whatever rN held)
-        return set()
-    if o in ("nop", "rts", "rte", "sleep", "bra", "bsr", "bsrl", "bt", "bf", "bt/s", "bf/s", "trapa", "illegal", "clrt",
-             "sett", "clrmac", "div0u", "mov#", "mova", "mov.l@pc", "mov.w@pc", "movt") or o.endswith("@gbr_ld"):
-        return set()
-    if o in ("jmp", "jsr", "braf", "bsrf", "lds", "ldc", "lds.l", "ldc.l"):
-        return {m}
-    if o in ("sts", "stc"):
-        return {SYSR[i.imm]} if o == "sts" else set()
-    if o == "sts.l":
-        return {SYSR[i.imm], n}
-    if o == "stc.l":
-        return {n}
-    if o in ("add#", "shll", "shlr", "shll2", "shlr2", "shll8", "shlr8", "shll16", "shlr16", "shal", "shar", "rotl",
-             "rotr", "rotcl", "rotcr", "dt", "cmp/pl", "cmp/pz", "tas.b"):
-        return {n}
-    if o in ("and#", "or#", "xor#", "tst#", "cmp/eq#", "and.b@gbr", "or.b@gbr", "xor.b@gbr", "tst.b@gbr") or \
-            o.endswith("@gbr_st"):
-        return {"r0"}
-    if o in ("mov", "not", "neg", "negc", "swap.b", "swap.w", "extu.b", "extu.w", "exts.b", "exts.w"):
-        return {m}
-    if o.endswith("@_ld") or o.endswith("@+_ld") or o.endswith("@disp_ld"):
-        return {m}
-    if o.endswith("@r0_ld"):
-        return {"r0", m}
-    if o.endswith("@disp_st"):
-        return {"r0", m} if o[4] in "bw" else {m, n}
-    if o.endswith("@r0_st"):
-        return {"r0", m, n}
-    if o.endswith("_st"):
-        return {m, n}
-    if o in ("mac.l", "mac.w"):
-        return {m, n, "mach", "macl"}
-    return {m, n}
 
 
 # ------------------------------------------------------------------------------------------------ the translator
@@ -492,11 +286,14 @@ class FunctionTranslator:
         return reg in self._entry_pr.get(a, ())
 
     def call_returns(self):
-        """The return addresses of this body's own calls that PR may still hold where the body leaves (rts, a tail
-        jump to another function, running on into one): a forward may-analysis of PR from the entry, where it holds
-        the caller's address. A call leaves its return address there; `lds.l @Rm+,pr` gives the caller's back (the
-        saved PR, as everywhere in this translator); `lds Rm,pr` a pr_targets address. DP's oracle returns from a
-        mocked callee, and the SH-4 from rts, to PR: into this body when it holds one of these."""
+        """The return addresses of this body's own calls that PR may still hold at its rts: a forward may-analysis of
+        PR from the entry, where it holds the caller's address. A call leaves its return address there; `lds.l @Rm+,pr`
+        gives the caller's back (the saved PR, as everywhere in this translator); `lds Rm,pr` a pr_targets address. The
+        SH-4 returns from rts to PR: into this body when it holds one of these. A tail call (a jump to another
+        function, running on into one) is not a leave here and tests only pr_lds (translate): its callee returns to
+        the PR the callee itself holds at its rts, never known to be an earlier call's stale return (Crazy Taxi
+        8c051ee4 runs on into 8c052124, which pops this body's saved PR and returns past it: dispatching on the stale
+        0x8c0520b0 looped it back into itself)."""
         ENTRY = -1
         val = {self.entry: frozenset({ENTRY})}
         work = [self.entry]
@@ -517,12 +314,7 @@ class FunctionTranslator:
             v = out(x, val[x])
             i = self.insns[x]
             nxt = list(self.succ.get(x, ()))
-            tail = (i.op == "rts" or x in self.fall_out
-                    or (i.op in ("bt", "bf", "bt/s", "bf/s", "bra") and not self.local(i.ea) and not self.halts_at(i.ea))
-                    or (i.op in ("braf", "jmp") and not (self.dec_used.get(x) and all(
-                        self.local(t) or self.halts_at(t) for t in self._targets(self.dec_used[x])))
-                        and not (i.op == "jmp" and not self.dec_used.get(x) and self.holds_entry_pr(x, R(i.m)))))
-            if tail:
+            if i.op == "rts":
                 leaves |= {c for c in v if c != ENTRY and self.local(c)}
                 nxt += [c for c in v if c != ENTRY and self.local(c)]
             for y in nxt:
@@ -563,7 +355,8 @@ class FunctionTranslator:
             t = self.resolve_table(a)
             if t:
                 return ("table", tuple(fold_p0(x) for x in t))
-            t = (width_table(self, a) or sled_table(self, a) if i.op == "braf" else loaded_table(self, a)) or def_table(self, a)
+            t = (width_table(self, a) or sled_table(self, a) if i.op == "braf" else loaded_table(self, a)) or def_table(self, a) \
+                or extent_table(self, a)
             if t:
                 return ("table", t)
         return None
@@ -671,6 +464,7 @@ class FunctionTranslator:
         self.succ = {}
         self.fall_out = {}
         self.pr_targets = set()
+        self.pr_lds = set()     # (translate: the pr_targets a tail call tests)
         self.local_calls = set()
         self.jsr_local = {}
         work, seen = [self.entry], set()
@@ -1042,6 +836,8 @@ class FunctionTranslator:
             # the TcArgs one, a callee's output (TcOut) added; an exported rK reaches the exit that way too
             regs |= (self.frame_regs(self.cur) | self.sig.r_out) & {"r4", "r5", "r6", "r7"}
         self.call_reads.setdefault(self.cur, set()).update(r for r in regs if not r.startswith("s"))
+        if self.sp_input:
+            self.call_reads[self.cur].difference_update(f"fr{k}" for k in range(4, 12))
         pre, L = [], []
         for k in range(4):
             if f"r{4 + k}" in regs:
@@ -1049,8 +845,11 @@ class FunctionTranslator:
                 self.use(f"r{4 + k}")
         for k in range(8):
             if f"fr{4 + k}" in regs:
-                L.append(f"a.fr[{k}] = fr{4 + k};")
-                self.use(f"fr{4 + k}")
+                if self.sp_input:
+                    L.append(f"a.fr[{k}] = sh4_fr({4 + k});")
+                else:
+                    L.append(f"a.fr[{k}] = fr{4 + k};")
+                    self.use(f"fr{4 + k}")
         for k in range(8):
             if f"s{k}" in regs:
                 self.use("r15")
@@ -1385,22 +1184,46 @@ class FunctionTranslator:
         self._fpscr_free = set(stss) | used
         return self._fpscr_free
 
+    def fpul_use(self):
+        """(named, written): whether the body reads or writes FPUL, and whether it writes it. FPUL is a register the
+        callers and callees share (a Kamui or Ninja helper takes an argument or gives a result in it): a body that
+        names it starts from the runtime's (sh4_fpul), hands it over before each call and at exit when it writes it
+        (sh4_set_fpul) and takes it back after each call. The judge's mocked callee leaves FPUL as it was, so in the
+        judge each of these is the value the C already holds."""
+        if not hasattr(self, "_fpul_use"):
+            wr = any("fpul" in (writes(i) or ()) for i in self.insns.values())
+            rd = any("fpul" in (reads(i) or ()) for i in self.insns.values())
+            self._fpul_use = (wr or rd, wr)
+        return self._fpul_use
+
+    def fpul_call(self, s, back=True):
+        """s, a call's statements, with FPUL handed over before it and (back) taken back after it."""
+        named, wr = self.fpul_use()
+        if named:
+            self.use("fpul")
+        return (["sh4_set_fpul(fpul);"] if wr else []) + s + (["fpul = sh4_fpul();"] if named and back else [])
+
     def call_stmt(self, target_expr, tail=False, halt=False):
         """A call from the node being emitted (self.cur). A tail call returns at once: r8..r14 are then the
         runtime's (handed over before the call), so nothing is copied back. halt: the callee never returns."""
         if target_expr.startswith("0x") and int(target_expr[:-1], 16) == self.entry and not tail and not halt:
-            return [f"@SYNC_OUT:{self.cur}@"] + self.self_call() + [f"@SYNC_IN:{self.cur}@"]
+            return [f"@SYNC_OUT:{self.cur}@"] + self.fpul_call(self.self_call()) + [f"@SYNC_IN:{self.cur}@", "@SELF_IN@"]
         self.use("r0")
         self.has_calls = True
         if target_expr.startswith("0x"):
             self.callees.add(int(target_expr[:-1], 16))
         cal = self.sig.callees
-        # (the port form hands every callee all its words anyway, so a listed callee may take the helper too)
-        if self.call_helper and (self.sp_input or not (cal is not None and target_expr.startswith("0x")
-                                                       and int(target_expr[:-1], 16) in cal)) and \
-                not any(r.startswith("fr") for r in self.set_args(self.cur)):
-            # (the helper hands over r4..r7 and no float register: a call with a float argument set takes the block)
+        # a callee DP's meta lists as reading a float register: the helper would hand it 0.0 (Hydro Thunder 8c076614
+        # calls 8c084080 with fr5 left as it came in, never set since; the helper's 0 failed the judge and stubbed it)
+        takes_fr = cal is not None and target_expr.startswith("0x") and \
+            any(r.startswith("fr") for r in cal.get(int(target_expr[:-1], 16), ()))
+        # The port helper reads float arguments from runtime state, including outputs forwarded from another call.
+        if self.call_helper and (self.sp_input or (not (cal is not None and target_expr.startswith("0x")
+                                                       and int(target_expr[:-1], 16) in cal) and not takes_fr and
+                not any(r.startswith("fr") for r in self.set_args(self.cur)))):
             self.use("r1", "r2", "r3", "r4", "r5", "r6", "r7", "r15")
+            if self.sp_input:
+                self.call_reads.setdefault(self.cur, set()).update(f"r{k}" for k in range(8))
             s = ["r0 = tx_call(" + target_expr + ", r0, r1, r2, r3, r4, r5, r6, r7, r15);"]
         else:
             s = self.call_args(target_expr) + [f"r0 = tc_call({target_expr}, &a);"]
@@ -1433,9 +1256,10 @@ class FunctionTranslator:
             if q and q in STATE:
                 self.helpers.add("sq")  # a callee that moves the queue pointer up through the window filled the blocks it passed
                 s = [f"sq_p = sh4_r({q[1:]});"] + s + [f"sq_moved(&sq, sq_p, sh4_r({q[1:]}));"]
+        s = self.fpul_call(s, back=not tail and not halt)
         if halt:
             return [f"@SYNC_OUT:{a}@"] + s + ["tc_halt();"]
-        if tail and self.pr_targets:
+        if tail and self.pr_lds:
             # PR may hold one of this body's addresses (lds Rm,pr): the callee returns there. Every r8..r14 is
             # copied back, so the variables are the runtime's again whichever way the code goes on.
             return [f"@SYNC_OUT:{a}@"] + s + ["@SYNC_IN_ALL@", f"@RETURN_CLEAN:{a}@"]
@@ -1507,7 +1331,7 @@ class FunctionTranslator:
             self.use(x)
         self.use("r15")
         self.recursive = True
-        call = f"body({', '.join(['r15', h(a + 4)] + args + self.in_regs())})"
+        call = f"body({', '.join(['r15', h(a + 4)] + args + self.in_regs())}@SO_IN@)"  # render: ", so_in" or nothing
         sig = self.sig
         if sig.ret == "void" and self.sp_input:  # the port form's body hands back r0
             self.use("r0")
@@ -1886,7 +1710,9 @@ class FunctionTranslator:
             cu("r0", n)
             L.append(self.mem_st(4, n, "r0", c(n)))
         elif o == "pref":
-            cu(n)       # a cache prefetch: nothing the program can see
+            cu(n)       # a cache prefetch, or a store-queue send: sq_pref where the function models the queues (TcSq),
+            if not self.sig.sq_window:  # else sh4_pref, which sends the queue in the port (a pointer handed in: PenPen's
+                L.append(f"sh4_pref({n});")  # sprite vertices through r6, 8c0c6610) and does nothing in the test run
         elif o in ("ocbi", "ocbp", "ocbwb"):
             cu(n)
             L.append(f"sh4_{o}({n});")
@@ -2240,6 +2066,9 @@ class FunctionTranslator:
                 for x in sorted(set(tgts)):
                     if self.local(x):
                         L.append(f"case {h(x)}: goto {self.label(x)};")
+                        if getattr(fold_p0, "ce", 0) and fold_p0(x & 0x00FFFFFF) == x and x & 0x00FFFFFF != x:
+                            # a Windows CE table holds the window form (0x000xxxxx): it is the same code
+                            L.append(f"case {h(x & 0x00FFFFFF)}: goto {self.label(x)};")
                 L.append("default: break;")
                 L.append("}")
             if o == "jmp":
@@ -2411,14 +2240,22 @@ class FunctionTranslator:
         self.has_calls = False
         self.discover()
         self.fpu_modes()
+        # the addresses PR is set to on purpose (lds Rm,pr, a local subroutine's return): a tail call's callee returns
+        # to these. The calls' own returns below are for rts only: after a tail call PR is the callee's, not the stale
+        # return address of an earlier call (dispatching on that looped Crazy Taxi 8c051ee4 back into itself)
+        self.pr_lds = set(self.pr_targets)
         rets = self.call_returns() - self.pr_targets
         if rets:
             self.pr_targets |= rets
             self._entry_pr = None   # (holds_entry_pr follows the returns to pr_targets)
         self.fpu_all = self.sig.fpu_state or any(self.insns[a].op == "frchg" for a in self.insns)
-        # runtime state: r8..r14 and fr12..fr15 always (what a callee may read and what the exit leaves), the whole
-        # fr bank when the FPU is state
+        # The port shares scratch registers even with unresolved callees and harnesses predating TcOut's scratch metadata.
         self.state = set(STATE) | {F(k) for k in (range(16) if self.fpu_all else range(12, 16))} | set(self.sig.r_out)
+        self.entry_dirty = set()
+        if self.sp_input:
+            self.state.update(SCRATCH)
+            self.entry_dirty = {st for _, _, st in self.sig.params} & SCRATCH
+            self.use(*self.entry_dirty)
         if self.sig.t_state:
             self.state.add("t")     # sh4_t / sh4_set_t at calls and exits (TcTflag)
         allv = [self.insns[a] for a in sorted(self.primary)] + [self.insns[a] for a in sorted(self.slots)]
@@ -2540,13 +2377,18 @@ class FunctionTranslator:
                 self.tail_rets.add(int(y[y.index(":") + 1:-1]))
         if self.pr_targets:
             for a in rets:
-                self.succ[a] = list(self.succ.get(a, [])) + sorted(self.pr_targets)
+                self.succ[a] = list(self.succ.get(a, [])) + sorted(self.pr_lds if a in self.tail_rets else self.pr_targets)
         eff = {a: self.node_effect(a) for a in self.primary}
         ret_reads = {"fr0"} if self.sig.ret == "f32" or self.sig.fr0_result else set()
+        if self.sp_input and self.sig.ret != "f32":
+            ret_reads.add(self.sig.ret_reg or "r0")
+            if self.sig.ret == "u64":
+                ret_reads.add("r1")
         for a in rets:
             rd, wr, call = eff[a]
             # (after a tail call the result is the callee's r0)
-            eff[a] = (rd | (set() if a in self.tail_rets else ret_reads) | ({"pr"} if self.pr_targets else set()), wr, call)
+            prs = self.pr_lds if a in self.tail_rets else self.pr_targets
+            eff[a] = (rd | (set() if a in self.tail_rets else ret_reads) | ({"pr"} if prs else set()), wr, call)
         self.eff = eff
         preds = {a: [] for a in self.primary}
         for a, ss in self.succ.items():
@@ -2557,7 +2399,7 @@ class FunctionTranslator:
         while changed:
             changed = False
             for a in sorted(self.primary):
-                inn = set()
+                inn = set(self.entry_dirty) if a == self.entry else set()
                 for b in preds[a]:
                     inn |= self.dirty_out(b, dirty_in)
                 if inn != dirty_in[a]:
@@ -2602,9 +2444,9 @@ class FunctionTranslator:
         d = self.dirty_in[a] | (self.pre_wr[a] & self.state)
         return sorted(d & self.handover.get(a, d), key=regkey)
 
-    def pr_dispatch(self):
+    def pr_dispatch(self, targets=None):
         """A return goes to PR: to one of this body's addresses that lds Rm,pr put there, else out of the function."""
-        return [f"if (pr == {h(v)}) goto {self.label(v)};" for v in sorted(self.pr_targets)]
+        return [f"if (pr == {h(v)}) goto {self.label(v)};" for v in sorted(self.pr_targets if targets is None else targets)]
 
     def render(self, items):
         sig = self.sig
@@ -2627,6 +2469,15 @@ class FunctionTranslator:
             # in the port may take the original's r0 (the outer function the judge runs still returns nothing)
             self.use("r0")
             ret = "return r0;"
+            # a function that writes fr0 and never r0 (no call either) returns a float DP typed as nothing (PenPen
+            # 8c0c4610: fsca, then fmov fr1,fr0 in rts's slot): a caller reads fr0 = u2f(r0), so r0 carries fr0's bits
+            wr = set().union(*((writes(i) or set()) for i in self.insns.values()))
+            if "fr0" in wr and "r0" not in wr:
+                self.use("fr0")
+                frs = frs if "fr0" in frs else sorted(frs + ["fr0"], key=regkey)
+                self.helpers.add("f2u")
+                ret = "return f2u(fr0);"
+                ret_clean = "return f2u(sh4_fr(0));"
         elif sig.ret == "void":
             ret = "return;"
         elif sig.ret == "f32":
@@ -2634,7 +2485,7 @@ class FunctionTranslator:
             frs = frs if "fr0" in frs else sorted(frs + ["fr0"], key=regkey)  # (a body that never writes fr0 returns its 0)
             ret = "return fr0;"
             self.helpers.add("u2f")
-            ret_clean = "return u2f(r0);"       # after a tail call: the callee's fr0 is its r0's bits
+            ret_clean = "return sh4_fr(0);" if self.sp_input else "return u2f(r0);"
         elif sig.ret_reg:
             if not sig.ret_reg.startswith("r"):
                 raise TranslateError(f"result register {sig.ret_reg}")
@@ -2649,6 +2500,22 @@ class FunctionTranslator:
         else:
             raise TranslateError(f"result type {sig.ret}")
         regs = sorted((x for x in self.used if x.startswith("r") and x[1:].isdigit()), key=lambda r: int(r[1:]))
+        # A call of the function itself leaves r1..r7 and fr0..fr11 as its own run ended them, as the original's bsr
+        # does (DP's oracle runs a recursion: no mocked callee, so its "value before" a callee's junk is the inner
+        # run's; PenPen 8c0cc294 passes on the r5 its inner run set): each return puts them in the caller's array
+        # (body's last parameter so_out: rK at K, frK's bits at 8+K) and each self-call takes them back from its
+        # own (so_in). Not the result register (r0, fr0 of an f32, ret_reg) nor runtime state.
+        keep = [x for x in [f"r{k}" for k in range(1, 8)] + [f"fr{k}" for k in range(12)]
+                if self.recursive and x in self.used and x not in self.state and x != "r0" and x != sig.ret_reg
+                and not (x == "fr0" and sig.ret == "f32")]
+        if any(x.startswith("fr") for x in keep):
+            self.helpers.update(("u2f", "f2u"))
+
+        def slot(x):
+            return f"{8 + int(x[2:])}" if x.startswith("fr") else x[1:]
+        keep_out = [f"so_out[{slot(x)}] = {f'f2u({x})' if x.startswith('fr') else x};" for x in keep]
+        keep_in = [f"{x} = {f'u2f(so_in[{slot(x)}])' if x.startswith('fr') else f'so_in[{slot(x)}]'};" for x in keep]
+
         body = []
         for kind, x in items:
             if kind == "label":
@@ -2671,7 +2538,8 @@ class FunctionTranslator:
                     body.append(ind + " ".join(regs_))
             elif y.startswith("@SYNC_IN:"):
                 a = int(y[9:-1])
-                regs_ = sorted((r for r in self.live_out[a] & self.handover.get(a, self.state) if r in state), key=regkey)
+                regs_ = sorted((r for r in self.live_out[a] & self.handover.get(a, self.state) if r in state
+                                and (r != "r0" or a in self.handover)), key=regkey)
                 if regs_:
                     body.append(ind + " ".join(get(r) for r in regs_))
             elif y.startswith("@FR0:"):
@@ -2688,24 +2556,38 @@ class FunctionTranslator:
                     regs_.append("fr0")         # fr0 is compared at exit too (DP's fr0_results.txt)
                 if regs_:
                     body.append(ind + " ".join(put(r) for r in regs_))
+                if self.fpul_use()[1]:
+                    body.append(ind + "sh4_set_fpul(fpul);")  # FPUL as this body leaves it, for its caller (fpul_use)
                 if int(y[8:-1]) not in self.direct_rets:
                     body += [ind + x for x in self.pr_dispatch()]
+                if keep_out:
+                    body.append(ind + " ".join(keep_out))
                 body.append(ind + ret)
             elif y.startswith("@RETURN_CLEAN:"):
-                body += [ind + x for x in self.pr_dispatch()]
+                body += [ind + x for x in self.pr_dispatch(self.pr_lds)]
+                if keep_out:
+                    body.append(ind + " ".join(keep_out))
                 body.append(ind + (ret_clean or ret))
             elif y.startswith("@RETURN_SWAPPED:"):
+                if self.fpul_use()[1]:
+                    body.append(ind + "sh4_set_fpul(fpul);")
                 body += [ind + x for x in self.pr_dispatch()]
+                if keep_out:
+                    body.append(ind + " ".join(keep_out))
                 body.append(ind + ret)
+            elif y == "@SELF_IN@":
+                if keep_in:
+                    body.append(ind + " ".join(keep_in))
             elif y == "@SYNC_IN_ALL@":
-                if state:
-                    body.append(ind + " ".join(get(r) for r in state))
+                regs_ = [r for r in state if r != "r0"]
+                if regs_:
+                    body.append(ind + " ".join(get(r) for r in regs_))
             elif y.startswith("@PR:"):
                 a, v = y[4:-1].split(":")
                 if "pr" in self.live_out[int(a)]:
                     body.append(ind + f"pr = {v};")
             else:
-                body.append(ind + y)
+                body.append(ind + y.replace("@SO_IN@", ", so_in" if keep else ""))
         body = fill_call_args(body) if self.fill_args else body
         out = ['#include "tc_rt.h"', ""]
         if any("tx_call(" in x for x in body):
@@ -2718,12 +2600,15 @@ class FunctionTranslator:
                 "    u32 i;",
                 "    b.r[0] = r4; b.r[1] = r5; b.r[2] = r6; b.r[3] = r7;",
                 "    b.rlo[0] = r0; b.rlo[1] = r1; b.rlo[2] = r2; b.rlo[3] = r3;",
-                "    for (i = 0; i < 8; i++) { b.fr[i] = 0.0f; b.s[i] = rd32(r15 + 4u * i); }",
+                f"    for (i = 0; i < 8; i++) {{ b.fr[i] = {'sh4_fr(4 + i)' if self.sp_input else '0.0f'};"
+                " b.s[i] = rd32(r15 + 4u * i); }",
                 "    return tc_call(target, &b);",
                 "}",
                 "",
             ]
         out.append("@HELPERS@")
+        if self.sp_input:
+            out.append("/* SH-4 scratch registers use runtime state. */")
         extra = self.in_regs()
         if self.recursive or self.sp_input:
             k = sig.text.index("(")
@@ -2736,10 +2621,13 @@ class FunctionTranslator:
             head = sig.text[:k].replace(sig.name, "body")
             if sig.ret == "void" and self.sp_input:
                 head = head.replace("void", "u32", 1)
-            out.append("static " + head + "(u32 sp, u32 ret_addr" + (")" if rest.strip() in ("void)", ")") else ", " + rest))
+            line = "static " + head + "(u32 sp, u32 ret_addr" + (")" if rest.strip() in ("void)", ")") else ", " + rest)
+            out.append(line[:-1] + ", u32 *so_out)" if keep else line)
         else:
             out.append(sig.text)
         out.append("{")
+        if keep:
+            out.append("    u32 so_in[20] = {0};")
         decl = regs + [x for x in ("t", "ss", "sq", "sm", "mach", "macl", "pr", "fpul") if x in self.used]
         import re as _re
         decl += sorted(set(_re.findall(r"\barg_s\d\b", "\n".join(body))))
@@ -2811,14 +2699,14 @@ class FunctionTranslator:
         for r in regs:
             k = int(r[1:])
             if r in pmap:
-                if not (self.simplify and r not in self.sim_live_in) and r not in direct:
+                if (live0 is None or r in live0 or r in self.entry_dirty) and r not in direct:
                     kind = next(kd for nm, kd, st in sig.params if st == r)
                     if kind == "f32":
                         self.helpers.add("f2u")
                     out.append(f"    {r} = {'f2u(' + pmap[r] + ')' if kind == 'f32' else '(u32)' + pmap[r]};")
             elif r in extra:
                 out.append(f"    {r} = in_{r};")
-            elif (8 <= k <= 14 or r in self.sig.r_out) and r in self.live_in[self.entry]:
+            elif r in self.live_in[self.entry] and (8 <= k <= 14 or r in self.sig.r_out or (self.sp_input and k < 4)):
                 out.append(f"    {r} = sh4_r({k});")
             elif r in self.entry_args() and (live0 is None or r in live0):
                 out.append(f"    {r} = sh4_r({k});")
@@ -2827,7 +2715,7 @@ class FunctionTranslator:
         fparams = {st: (name, kind) for name, kind, st in sig.params if st.startswith("fr")}
         for r in frs:
             if r in fparams:
-                if live0 is None or r in live0:
+                if live0 is None or r in live0 or r in self.entry_dirty:
                     name, kind = fparams[r]
                     if kind != "f32":
                         self.helpers.add("u2f")
@@ -2836,6 +2724,8 @@ class FunctionTranslator:
                 out.append(f"    {r} = in_{r};")
             elif r in self.state and r in self.live_in[self.entry]:
                 out.append(f"    {r} = sh4_fr({r[2:]});")
+        if "fpul" in decl:
+            out.append("    fpul = sh4_fpul();")  # FPUL as the caller left it (fpul_use)
         if "t" in state and "t" in decl and "t" in self.live_in[self.entry]:
             out.append("    t = sh4_t();")     # its callers' T, handed back on a path that keeps it (TcTflag)
         if "pr" in self.used and "pr" in decl:
@@ -2864,8 +2754,9 @@ class FunctionTranslator:
             # an r4..r7 handed over (sig.r_out: a callee's output, or the function's own read by its callers) enters
             # as the runtime holds it, as in the plain form: a path that leaves it hands back the caller's value
             zero = ["0.0f" if x.startswith("fr") else f"sh4_r({x[1:]})" if x in self.sig.r_out else "0u" for x in extra]
-            call = f"body({', '.join([h(self.f.entry_sp), h(self.f.sentinel)] + [n for n, _, _ in sig.params] + zero)})"
-            out += ["", sig.text, "{", f"    {call};" if sig.ret == "void" else f"    return {call};", "}"]
+            call = f"body({', '.join([h(self.f.entry_sp), h(self.f.sentinel)] + [n for n, _, _ in sig.params] + zero + ['so'] * bool(keep))})"
+            out += ["", sig.text, "{"] + ["    u32 so[20] = {0};"] * bool(keep)
+            out += [f"    {call};" if sig.ret == "void" else f"    return {call};", "}"]
         k = out.index("@HELPERS@")
         out[k:k + 1] = self.helper_lines()
         return "\n".join(out) + "\n"
@@ -2893,93 +2784,6 @@ class FunctionTranslator:
         if "sq" in self.helpers:
             hs = (SQ_HELPERS if "sqc" not in self.helpers else sq_callee_helpers()) + hs
         return hs + [""] if hs else hs
-
-
-NARROW_RD = re.compile(r"\brd(?:8|16)\(")
-STEP_LINE = re.compile(r"^(r1[0-5]|r[0-9]) [+-]= (?:0x[0-9a-f]+u|\d+u);$")
-PLAIN_STMT = re.compile(r"^(?:[A-Za-z_][\w.\[\]]* (?:[-+&|^]|<<|>>)?= [^{}]*|[a-z_]\w*\([^{}]*\));$")
-CALL_IN = re.compile(r"\b\w+\(")
-NAME = re.compile(r"\b[A-Za-z_]\w*\b(?!\s*\()")
-LHS = re.compile(r"^([A-Za-z_][\w.\[\]]*) (?:[-+&|^]|<<|>>)?= ")
-
-
-def sink_steps(body):
-    """In a run of plain statements, a call that follows `rN += K;` (itself after an 8- or 16-bit read)
-    and does not depend on the step moves above it, with the statements that do depend on it staying in order
-    after the call. The judge's compiler (MSVC /O1) miscompiles the first form: it gives the read's address (rN plus
-    something else) an induction variable of its own and steps it before the read instead of after (PS2 8c02cc20
-    read each byte 7 too far: `r3 = rd8(r6 + r5); r5 += 7u; wr8(r4, (u8)r3);` in a counted loop; a 32-bit read, or
-    the step after the call, compiles right; 8c126500 likewise through a copy, `r0 = r4 << 1; ... rd16(r0 + r5)`).
-    Only statements that touch nothing the others touch change places, and never two memory accesses or calls."""
-    out = list(body)
-
-    def plain(x):           # a comment, or assignments and calls only (no if, break, label, brace, return)
-        y = x.strip()
-        return y.startswith("/*") or (all(PLAIN_STMT.match(z.strip() + ";") for z in y[:-1].split(";"))
-                                      and y.endswith(";") and not y.startswith(("return", "goto", "break", "continue")))
-
-    def ind(x):
-        return len(x) - len(x.lstrip())
-
-    def code(x):
-        return not x.strip().startswith("/*")
-
-    def names(x):
-        return set(NAME.findall(re.sub(r"\b0x[0-9a-f]+u\b|\b\d+u?\b", "", x))) - {"u32", "s32", "u16", "s16", "u8", "s8", "f32"}
-
-    def writes(x):
-        out = set()
-        for z in x.strip().split(";"):
-            m = LHS.match(z.strip())
-            if m:
-                out.add(m.group(1).split("[")[0].split(".")[0])
-        return out
-    i = 0
-    while i < len(out):
-        m = STEP_LINE.match(out[i].strip())
-        if not m:
-            i += 1
-            continue
-        reg, lv = m.group(1), ind(out[i])
-
-        def same(k):
-            return 0 <= k < len(out) and plain(out[k]) and ind(out[k]) == lv
-        j = i - 1          # an 8- or 16-bit read since reg was last written, in this run
-        hit = False
-        while same(j) and not (code(out[j]) and reg in writes(out[j])):
-            hit |= code(out[j]) and bool(NARROW_RD.search(out[j]))    # (through reg or a copy of it: r0 = r4 << 1)
-            j -= 1
-        if not hit:
-            i += 1
-            continue
-        k, units, cur = i, [], []  # units: a statement with the comments right before it
-        while same(k):
-            cur.append(out[k])
-            if code(out[k]):
-                units.append(cur)
-                cur = []
-            k += 1
-        tail = cur              # comments at the end of the run stay there
-        dep, free = [units[0]], []
-        dn, dw = names(units[0][-1]), writes(units[0][-1])
-        dcall = bool(CALL_IN.search(units[0][-1]))
-        for u in units[1:]:
-            x = u[-1]
-            xn, xw, xc = names(x), writes(x), bool(CALL_IN.search(x))
-            # u crosses the dependent statements before it: it reads none of their results, writes nothing they
-            # name, and is not a second memory access or call
-            if not (xn & dw) and not (xw & dn) and not (xc and dcall):
-                free.append(u)
-            else:
-                dep.append(u)
-                dn |= xn
-                dw |= xw
-                dcall |= xc
-        if any(CALL_IN.search(u[-1]) for u in free):
-            new = [y for u in free + dep for y in u] + tail
-            out[i:k] = new
-        i += 1
-    return out
 
 
 def fold_p0(a):

@@ -314,7 +314,7 @@ public abstract class TcInputs extends TcBase {
     Vec repairVec(Vec v, long faultAddr, boolean write, List<long[]> loads) {
         for (int i = loads.size() - 1; i >= 0; i--) {
             long[] ld = loads.get(i);
-            long d = faultAddr - ld[3];
+            long d = (int) (faultAddr - ld[3]);  // signed 32-bit: a word of -1 read at +4 faults at 3 (TcRepair.chain)
             // only a word the vector can set: inside RAM (this also skips the faulting load itself)
             if (ld[2] != 4 || !genInRam(ld[1]) || d < -0x100 || d >= GEN_MAX_OFFSET || v.genPoked.containsKey(ld[1])) {
                 continue;
@@ -323,7 +323,7 @@ public abstract class TcInputs extends TcBase {
             return v;
         }
         for (int i = 0; i < 4; i++) {
-            long d = faultAddr - v.r[i];
+            long d = (int) (faultAddr - v.r[i]);
             if (d < -0x100 || d >= GEN_MAX_OFFSET || genOwned(v.r[i])) continue;
             v.r[i] = genChunk(v, d);
             return v;

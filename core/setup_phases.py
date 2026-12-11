@@ -76,7 +76,8 @@ def with_decode(args):
     if not out:
         return args
     i = args.index("-scriptPath") + 1
-    return [*args[:i], f"{args[i]};{TOOLS_SCRIPTS}", *args[i + 1:], "-postScript", "TcDecodeCheck.java", out]
+    sp = args[i] if str(TOOLS_SCRIPTS) in args[i].split(";") else f"{args[i]};{TOOLS_SCRIPTS}"
+    return [*args[:i], sp, *args[i + 1:], "-postScript", "TcDecodeCheck.java", out]
 
 
 def run(headless, cfg, args, log_name, timeout):

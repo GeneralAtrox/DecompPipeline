@@ -28,6 +28,12 @@ earlier and 0x20 to 0x10000 bytes away. Crazy Taxi's t.sym on its own t.bin (loa
 0% one instruction early, 3-4% far shifts: a match. NFL 2K's MAIN.MAP on the later MAIN.BIN in PDBs: 8% at the address,
 9% at +-0x20: refused. (.work/nfl2k-check/RESULT.md measured the disc's MAIN.BIN at 3,065 of 5,215 with a looser test.) A set is applied only when it matches; otherwise the sentence says why it was refused.
 
+Header-named overlays (header_base): code a game loads into a shared slot (Sonic Adventure 2: 60 files at 0x8c500000,
+7 at 0x8c9c0000, each one of its stages, bosses or menus) often starts with its name, 8 ASCII bytes, then the addresses of
+its entry functions. Those words place it: the base is the 64 KB boundary below the lowest of them, every one must land
+past the 0x20-byte header and inside the file at that base, and one at least on a function start. A file find_base
+cannot place (too few words) is placed this way; classify() records "header" (the name) and the evidence.
+
 Nearest existing: gdrom.py scan - scores each file and checks only the boot base 0x8c010000 (P0 or P1), so an overlay
 at another address shows no pointers and a DreamPassport browser looks like a second game; overlay_image.py builds an
 image once the address is known, and finds none.
@@ -119,6 +125,31 @@ def find_base(data):
     return {**out, "base": best | 0x80000000, "why": ""}
 
 
+HEADER_NAME = re.compile(rb"[A-Z0-9_][A-Z0-9_ -]{1,7}")
+HEADER_LEN, HEADER_ALIGN = 0x20, 0x10000
+
+
+def header_base(data):
+    """{"base", "name", "why"} of a header-named overlay (module notes), or None."""
+    if len(data) < 2 * HEADER_LEN or not HEADER_NAME.fullmatch(data[:8]):
+        return None
+    words = struct.unpack_from("<6I", data, 8)
+    ptr = [w & 0x1FFFFFFF for w in words if w >> 29 in (0, 4, 5) and RAM_LO <= w & 0x1FFFFFFF < RAM_HI]
+    if not ptr:
+        return None
+    b = min(ptr) // HEADER_ALIGN * HEADER_ALIGN
+    if not all(b + HEADER_LEN <= q < b + len(data) and q % 2 == 0 for q in ptr):
+        return None
+    st = starts(data)
+    on = sum(1 for q in ptr if st[(q - b) // 2])
+    if not on:
+        return None
+    name = data[:8].decode("ascii").rstrip()
+    return {"base": b | 0x80000000, "name": name,
+            "why": f"header-named \"{name}\": {len(ptr)} entry address(es) past its header at {b | 0x80000000:08x}, "
+                   f"{on} on a function start"}
+
+
 def system_mark(data):
     """The plain name of the system program data is, or None."""
     for pat, what in SYSTEM:
@@ -128,9 +159,11 @@ def system_mark(data):
 
 
 def classify(data, boot_len=None):
-    """find_base plus "kind": system | program (loads at 0x8c010000, replacing the boot file) | overlay (elsewhere,
+    """find_base (or header_base when it finds none) plus "kind": system | program (loads at 0x8c010000, replacing the boot file) | overlay (elsewhere,
     beside the boot file) | overlaps (inside the boot file's bytes) | unplaced (no load address)."""
-    r = find_base(data)
+    r, h = find_base(data), header_base(data)
+    if h and r["base"] in (None, h["base"]):  # the header names the base, or confirms find_base's
+        r.update(base=h["base"], header=h["name"], evidence=h["why"], why="")
     r["system"] = system_mark(data)
     if r["system"]:
         r["kind"] = "system"
@@ -143,6 +176,45 @@ def classify(data, boot_len=None):
     else:
         r["kind"] = "overlay"
     return r
+
+
+PACKED = (".PRS",)  # Sega's PRS compression (prs.py): code the game decompresses into RAM before it runs it
+PACKED_MAX = 8 << 20
+HEAD_PROLOGUES = 6  # prologue words in a packed file's first 4 KB that make it worth decompressing whole
+
+
+def packed_survey(disc, files, boot_len):
+    """Entries for the disc's PRS files that hold SH-4 code (their decompressed bytes classified as any other file, with
+    "packed": "prs", "unpacked": size): a file whose first 4 KB names a header-named overlay or holds HEAD_PROLOGUES
+    prologue words is decompressed whole. Textures, models and sound decompress to no code and are left out."""
+    out = []
+    import prs
+    for path, lba, size in files:
+        if not path.upper().endswith(PACKED) or size > PACKED_MAX:
+            continue
+        raw = disc.read(lba, size)
+        head = prs.head(raw)
+        if head is None or not (HEADER_NAME.fullmatch(head[:8]) or
+                                int(prologue_words(words16(head)).sum()) >= HEAD_PROLOGUES):
+            continue
+        data = prs.try_decompress(raw)
+        if data is None:
+            continue
+        c = classify(data, boot_len)
+        if c["base"] is None:
+            continue
+        out.append({"path": path, "size": size, "kind": c["kind"], "base": f"{c['base']:08x}", "form": c["form"],
+                    "z": c["z"], "hits": c["hits"], "why": c["why"], "system": c["system"], "packed": "prs",
+                    "unpacked": len(data), **({"header": c["header"], "evidence": c["evidence"]} if c.get("header") else {})})
+    return out
+
+
+def unpack(e, raw):
+    """A survey entry's bytes as the game has them in RAM: decompressed when the disc keeps them packed."""
+    if e.get("packed") == "prs":
+        import prs
+        return prs.decompress(raw)
+    return raw
 
 
 # -------------------------------------------------------------------------------------------------- symbol files

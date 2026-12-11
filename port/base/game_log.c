@@ -129,13 +129,31 @@ const char *game_log_button(unsigned bit)
     return "?";
 }
 
-/* The stick as a direction word (the stick's y is negative up). */
-static const char *stick_dir(int x, int y)
+/* Index into the nine positions of a stick (host y is negative up). */
+enum { STICK_CENTER = 4 };
+
+static int stick_dir(int x, int y, int deadzone)
 {
-    int l = x < -40, r = x > 40, u = y < -40, d = y > 40;
-    if (u) return l ? "up-left" : r ? "up-right" : "up";
-    if (d) return l ? "down-left" : r ? "down-right" : "down";
-    return l ? "left" : r ? "right" : "center";
+    int column = x < -deadzone ? 0 : x > deadzone ? 2 : 1;
+    int row = y < -deadzone ? 0 : y > deadzone ? 2 : 1;
+    return row * 3 + column;
+}
+
+static int stick_axis_change(int axis, int last, int range)
+{
+    return abs(axis - last) >= range / 4 || (axis != last && (axis == -range || axis == range - 1));
+}
+
+const char *game_log_stick_change(GameLogStick *last, int x, int y, int deadzone, int range)
+{
+    static const char *const names[] = {"up-left", "up", "up-right", "left", "center", "right", "down-left", "down", "down-right"};
+    if (x == last->x && y == last->y) return NULL;
+    int dir = stick_dir(x, y, deadzone);
+    if (dir == stick_dir(last->x, last->y, deadzone) &&
+        (dir == STICK_CENTER || (!stick_axis_change(x, last->x, range) && !stick_axis_change(y, last->y, range))))
+        return NULL;
+    *last = (GameLogStick){x, y};
+    return names[dir];
 }
 
 void game_log_key(unsigned slot, int down, const char *name, unsigned bit)
@@ -151,7 +169,7 @@ void game_log_pads(const HostPad *pad, unsigned connected)
 {
     static HostPad prev[HOST_PADS];
     static unsigned had = 1;
-    static const char *dir[HOST_PADS];
+    static GameLogStick left[HOST_PADS], right[HOST_PADS];
     if (!gl_on) return;
     for (unsigned p = 0; p < HOST_PADS; p++) {
         unsigned now = (connected >> p) & 1u;
@@ -162,14 +180,17 @@ void game_log_pads(const HostPad *pad, unsigned connected)
                 if (d & k_buttons[i].bit)
                     game_log_line("P%u %s %s", p + 1, (pad[p].buttons & k_buttons[i].bit) ? "press" : "release",
                                   k_buttons[i].name);
-            const char *sd = stick_dir(pad[p].x, pad[p].y);
-            if (sd != dir[p] && (dir[p] || strcmp(sd, "center"))) game_log_line("P%u stick %s", p + 1, sd);
-            dir[p] = sd;
+            s8 rx, ry;
+            const char *sd = game_log_stick_change(&left[p], pad[p].x, pad[p].y, GAME_LOG_PAD_DEADZONE, 128);
+            if (sd) game_log_line("P%u stick %s (%d,%d)", p + 1, sd, pad[p].x, pad[p].y);
+            host_pad_right_stick(p, &rx, &ry);
+            sd = game_log_stick_change(&right[p], rx, ry, GAME_LOG_PAD_DEADZONE, 128);
+            if (sd) game_log_line("P%u rstick %s (%d,%d)", p + 1, sd, rx, ry);
             if ((pad[p].l > 128) != (prev[p].l > 128))
                 game_log_line("P%u trigger L %s", p + 1, pad[p].l > 128 ? "press" : "release");
             if ((pad[p].r > 128) != (prev[p].r > 128))
                 game_log_line("P%u trigger R %s", p + 1, pad[p].r > 128 ? "press" : "release");
-        }
+        } else left[p] = right[p] = (GameLogStick){0};
         prev[p] = now ? pad[p] : (HostPad){0};
     }
     had = connected | 1u;

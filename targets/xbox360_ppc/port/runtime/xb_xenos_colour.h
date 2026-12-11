@@ -104,11 +104,13 @@ static __inline int xb_cogbox_7e3(void)
     return on;
 }
 
-/* XB_COGBOX_RT_BIAS=1: each render target's own exponent bias applied to the pixel shader's colour, as the console does; off, the factor is 1 */
+/* Each render target's own exponent bias applied to the pixel shader's colour, as the console does: on by default (Full Auto's shadow map draws
+ * into a 16_16 target with bias +5 and resolves it with -5; without it the map held 1/32 of its depths and the race had no shadows).
+ * XB_COGBOX_RT_BIAS=0 makes the factor 1, the old answer */
 static __inline int xb_cogbox_rt_bias(void)
 {
     static int on = -1;
-    if (on < 0) { const char *e = getenv("XB_COGBOX_RT_BIAS"); on = e && *e == '1'; }
+    if (on < 0) { const char *e = getenv("XB_COGBOX_RT_BIAS"); on = !(e && *e == '0'); }
     return on;
 }
 #endif

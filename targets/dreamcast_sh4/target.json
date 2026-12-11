@@ -3,7 +3,7 @@
   "platform": "Dreamcast",
   "ghidra_language": "SuperH4:LE:32:tcfix",
   "ghidra_loader": "BinaryLoader",
-  "ghidra_heap_mb": 512,
+  "ghidra_heap_mb": 1536,
   "load_address": "0x8c010000",
   "fsca_table": true,
   "catalog_entry_fixups": true,
@@ -118,7 +118,17 @@
     },
     {"scope": "fsca_loose_words",
      "why": "TcPrune is a setup fixup the oracle never runs: it reaches a harness only through the Ghidra listing and the catalog. Its clearing of words Ghidra reads as fsca with bit 8 set (no SH-4 instruction; 2026-12-02, Dynamite Cop 8c010028) changes the listing only in a workspace where it fired, which that workspace's pruned_functions.tsv records (hooks.stamp_scope); every function of a game where it found no such word makes the same bytes and keeps its stamp",
-     "scripts": {"TcPrune.java": ["8a05401f7adc4923be08768b433fbf835b73c25264dd799f3df7c7e9e0bee2e1", "4f28135745e559ea9b5d862edf5b5452044f8b3a5b87372d37e09b128030201b"]}}
+     "scripts": {"TcPrune.java": ["8a05401f7adc4923be08768b433fbf835b73c25264dd799f3df7c7e9e0bee2e1", "4f28135745e559ea9b5d862edf5b5452044f8b3a5b87372d37e09b128030201b"]}},
+    {"scope": "tcout_low",
+     "why": "TcOut's r1..r3 (k 4..6: a leaf that leaves one changed, a caller reading it after the call, not after a tail jump) write meta r_out_left / r_exports, O mask bits 4..6 and RO's three more words only into the harnesses core/regout_low.scope names (a superset); TcExit/TcOracle collect r1..r3 into Result.ro[5..7] (read only by TcOut.exp) and TcLive's outs arrays grow to 7 (r4..r7 as before): every other harness byte is as before TcStrict.walk's callReads is set only inside TcOut.lowWalk (a later call's r1..r3 reads), so the junk's walks are as before (2026-12-08: Dynamite Cop 44 named, all re-prepared and judged, no PASS lost; PenPen 17)",
+     "scripts": {
+       "TcOut.java": ["d44d9e2ff82a6269b8daec05ef7a90c266ed9eb9abc0856d743e96263a5cf0b2", "543c8bf96aaf6ffeb82a839a9912fac0c18d3145fb015fcd8bee9f47523c4c02"],
+       "TcStrict.java": ["fe8526c390168ae37a0c5500722f8d0eb182fdc33cd0c7ad92412a2b871f3bd2", "f1e34a82f07e2cc3be9c82ed67e462edcf194a47592d9746063860b65965ce18"],
+       "TcExit.java": ["d6436124da2d203d345a62a100117d06ada338d8c102f5094a79f262e41b829a", "9b495baf3a8ec8543cd34444bf80aa7b19a605d3635f33184e7cbd0b93d00b87"],
+       "TcOracle.java": ["7d53e9258878f8e0f2a516cfcda6fc1a3cfc1a290db2ea2a966e4cf7fec457c5", "e332ea7a6a6959b655e5e640824821383854f73be55d58b8d0b52b6a716f7102"],
+       "TcLive.java": ["73c865a3609d42568701307a7bf2a814af041decd8f9b46f568837d3fe7efc83", "46c3623a4268fe0cb3e560df1dbc338d95f4e02c8bd2a30bf7522b25161d2505"]}},
+    {"scope": "listed_repairs", "why": "TcRepair.cap's repair limit (core/oracle_limits \"repairs\", listed by tools/tx_repairs.py) reaches only a function project.json oracle_limits lists with \"repairs\": every other function gets MAX_REPAIRS (MAX_REPAIRS_RESCUE in the wide rescue) as before, so it makes the same bytes and keeps its stamp", "scripts": {"TcRepair.java": ["b41b501daf6dabd4b7a7f8b6234756283513a10fee08bfaaa5bca7e1b000273d", "8dab9efedc9d5b390c7eb523744c3bf605a2bb5442b84f781dffc7b89a433815"], "TcVectors.java": ["671094adea58be695a92d78fa3b6850b62953c0cf2d29ef3928cc185fcc0af6b", "21083768e670e1b40957da6a258a13b06a3579272b35dc0484d581afb532d669"]}},
+    {"scope": "census_only", "why": "TcSwitch and TcSwitchFn (switch cases the census split off joined back to their function) run only in the census (core/catalog_fixups), never in a prepare: a harness changes only through the catalog, which every stamp hashes on its own, so no function's stamp follows these files", "scripts": {"TcSwitch.java": ["89432682a5e65e08f6c93175cf718f7b04eecf7c30089d86155168889075a0d1", "fcae101d6aab49e209e15c3287b3ebf3c2d9f2e85b1240ff8d8640a7540f2d8d"], "TcSwitchFn.java": [null, "7971bc06359ab2161e42a7df88f9daea5794430353dac3de982ed65a5c347ed0"]}}
   ],
   "locked_scripts": [
     "TcCtxCap.java",

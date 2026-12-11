@@ -27,7 +27,7 @@ import gm_cloud
 import gm_hosts
 
 DATA = gm_hosts.DATA / "srvbatch"
-GUARD = os.environ.get("GM_BUDGET_GUARD", "credit-guard")  # the AWS budget whose action stops the listed servers at $90
+GUARD = "phangrade-credit-guard"  # the AWS budget whose action stops the listed servers at $90 (his, made in the AWS console)
 READ_S = 600  # progress read while the queue runs
 LOCK, RUNNING = threading.RLock(), set()
 BACKOFF = (60, 120, 300, 600)  # a time limit or progress read that failed is tried again after these (it was at every 10 s tick)

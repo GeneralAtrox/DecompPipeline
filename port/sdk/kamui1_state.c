@@ -9,8 +9,9 @@
  * kmSetVertex copies one vertex after it; the vertex's own control word says where the strip ends. The words are
  * the hardware's (the PowerVR's TA parameter formats), so pvr/ draws the lists as they are.
  *
- * Needs from the game's headers: KMVERTEXCONTEXT and KMVERTEXBUFFDESC (read through kamui1.h's layouts) and the
- * function names below as the game's registry has them. */
+ * Needs from the game's headers: none.
+ * Needs game.json: kamui1.
+ * Needs kit modules: kamui1_scene. */
 #include "game.h"
 #include "platform.h"
 #include "port.h"

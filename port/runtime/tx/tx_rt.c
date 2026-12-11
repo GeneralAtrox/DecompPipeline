@@ -3,11 +3,13 @@
  * translated bodies run on a guest stack where the original's was. The rest of tc_rt.h (the FPU and its modes, r8..r14,
  * FPSCR, GBR, SR, the hardware hooks, tc_halt, tc_spin, the double helpers) is sh4_rt.c's, shared with readable C. */
 #include <intrin.h>
+#include <string.h>
 #include <windows.h>
 #include "platform.h"
 #include "port.h"
 #include "port_dispatch.h"
 #include "overlay.h"
+#include "sh4_context.h"
 #include "tx_rt.h"
 #include "prof.h"
 #include "work_count.h"
@@ -64,21 +66,21 @@ u32 rd32(u32 addr)
 {
     if (ABSENT(addr)) return 0;
     u32 value = *(const volatile u32 *)(uintptr_t)addr;
-    return port_tx_spin_on ? port_tx_spin_read(addr, value) : value; /* tx_spin.c: a named spin word waits */
+    return ((addr ^ port_tx_spin_bits) & port_tx_spin_mask) ? value : port_tx_spin_read(addr, value); /* tx_spin.c */
 }
 u32 port_tx_rd32_slow(u32 addr) { return rd32(addr); }
 f32 rdf32(u32 addr) { return port_tx_u2f(rd32(addr)); }
-/* game.json sq_queue_only: the translated C models the store queues itself (SqQueues: the bytes stored and the pref that sends
- * them to RAM), so a store into the window 0xe0000000..0xe3ffffff must not also land in the RAM it mirrors: a drawer that stores
- * into one block and sends the queue to another would overwrite the blocks it has already sent. */
+/* game.json sq_queue_only: a store into the window 0xe0000000..0xe3ffffff fills the hardware queue (guest_mem.c port_sq_hw), not the
+ * RAM it mirrors: a drawer storing into one block and sending the queue to another overwrote blocks already sent (tc_rt_inline.h). */
 #ifdef PORT_SQ_QUEUE_ONLY
 #define SQ_WINDOW(a) ((a) - 0xe0000000u < 0x04000000u)
 #else
 #define SQ_WINDOW(a) 0
 #endif
-void wr8(u32 addr, u8 value) { if (SQ_WINDOW(addr)) return; *(volatile u8 *)(uintptr_t)addr = value; }
-void wr16(u32 addr, u16 value) { if (SQ_WINDOW(addr)) return; *(volatile u16 *)(uintptr_t)addr = value; }
-void wr32(u32 addr, u32 value) { if (SQ_WINDOW(addr)) return; *(volatile u32 *)(uintptr_t)addr = value; }
+extern u8 port_sq_hw[64];
+void wr8(u32 addr, u8 value) { if (SQ_WINDOW(addr)) port_sq_hw[addr & 63u] = value; else *(volatile u8 *)(uintptr_t)addr = value; }
+void wr16(u32 addr, u16 value) { if (SQ_WINDOW(addr)) *(u16 *)(port_sq_hw + (addr & 62u)) = value; else *(volatile u16 *)(uintptr_t)addr = value; }
+void wr32(u32 addr, u32 value) { if (SQ_WINDOW(addr)) *(u32 *)(port_sq_hw + (addr & 60u)) = value; else *(volatile u32 *)(uintptr_t)addr = value; }
 void wrf32(u32 addr, f32 value) { wr32(addr, port_tx_f2u(value)); }
 void port_tx_wr32(uint32_t addr, uint32_t value) { wr32(addr, value); }
 
@@ -97,21 +99,23 @@ static u32 caller_stack(const u32 *s, u32 from, u32 off)
 uint32_t port_tx_enter(uint32_t frame, uint32_t args)
 {
     u32 sp = g_sp - args;
+    u32 worker = g_top < GUEST_RAM_BASE && guest_rf_stack_span(g_top - 1u);
+    u32 limit = worker ? g_top - GUEST_RF_STACK_SIZE : TX_STACK_TOP - TX_STACK_SIZE;
+    if ((worker && g_sp > g_top) || g_sp < limit || args > g_sp - limit || frame > sp - limit) {
+        port_log("tx: guest stack overflow: a frame of %u bytes and %u bytes of arguments below %08x (floor %08x)\n",
+                 frame, args, g_sp, limit);
+        port_exit("translator C: guest stack overflow", 3);
+    }
     /* a frame past the 8 words a call carries: the callee reads those words at its sp too, named or not (a body that
      * hands its entry r15 on, and reads through that), so they come from the caller's stack */
     u32 from = g_slo_set && args > 32u ? caller_stack(g_slo, g_sp, args - 4u) : 0u;
-    if (sp - frame < TX_STACK_TOP - TX_STACK_SIZE || sp - frame > sp) {
-        port_log("tx: guest stack overflow: a frame of %u bytes below %08x (floor %08x)\n", frame, sp,
-                 TX_STACK_TOP - TX_STACK_SIZE);
-        port_exit("translator C: guest stack overflow", 3);
-    }
     g_sp = sp - frame;
     if (g_slo_set && args >= 32u)
         for (u32 i = 0; i < 8u; i++) wr32(sp + 4u * i, g_slo[i]);
     if (from)
         for (u32 off = 32u; off < args; off += 4u) wr32(sp + off, rd32(from + off));
     g_slo_set = 0;
-    if (g_sp < g_low) {
+    if (!worker && g_sp < g_low) {
         g_low = g_sp;
         if (g_reported - g_low >= TX_REPORT_STEP) {
             g_reported = g_low;
@@ -269,22 +273,44 @@ static int first_call(int words, u32 target)
     return 1;
 }
 
+/* SDK callbacks can start at a BRA with an argument in its delay slot or a MOV just before the translated entry.
+ * The boot image still has the instructions even if guest RAM has been patched with host thunks. */
+u32 port_tx_branch_target(u32 target, PortTcArgs *args)
+{
+    u32 size, addr = guest_fold(target), off = addr - PORT_IMAGE_BASE;
+    const u8 *image = port_boot_image(&size);
+    if (!image || (addr & 1u) || size < 4u || off > size - 4u) return 0;
+    u32 op = image[off] | (u32)image[off + 1u] << 8;
+    u32 entry = addr + 2u;
+    if ((op & 0xf000u) == 0xa000u) {
+        u32 disp = (op & 0xfffu) ^ 0x800u;
+        entry = addr + 4u + 2u * (disp - 0x800u);
+        op = image[off + 2u] | (u32)image[off + 3u] << 8;
+        if (op == 0x0009u) return entry;
+    }
+    if ((op & 0xfc00u) != 0xe400u) return 0; /* MOV #imm,R4..R7 */
+    if (args) args->r[op >> 8 & 3u] = (u32)(s32)(s8)op;
+    return entry;
+}
+
 static void call_target(u32 target, const PortTcArgs *a, PortTcRet *o, int want_f, const void *site)
 {
     PortTcGlue g;
+    PortTcArgs thunk_args;
     const PortDispatch *d = NULL, *og = NULL;
     PortFn fn = NULL;
     u32 delta = 0;
     const char *name = "a host function";
     o->r0 = 0;
     o->fr0 = 0.0f;
-    /* fr4..fr11 as the callee finds them: readable C may read one from the FPU state (a loader's hidden argument).
-     * A body that keeps the whole FPU as state has them there already (and its locals may be another bank's). */
+    /* Older translated callers pass fr4..fr11 only in TcArgs. State-backed callers already published their changes,
+     * and any floats they forwarded through a previous call are still in the active bank. */
     if (!g_fpu_whole)
         for (int i = 0; i < 8; i++) port_sh4_fr[4 + i] = port_tx_f2u(a->fr[i]);
     /* r4..r7 as the callee got them: a caller reading one after the call (meta r_out) reads the callee's output, which
      * a translated callee hands back with sh4_set_r before returning (TcOut), else the argument it kept */
     for (int i = 0; i < 4; i++) port_sh4_ro[i] = a->r[i];
+    for (int i = 0; i < 4; i++) port_sh4_lo[i] = a->rlo[i];
     if (target && !guest_is_ram(target)) { /* a host function pointer from readable C */
         u32 guest = guest_of_host(target);
         fn = (PortFn)(uintptr_t)target;
@@ -295,8 +321,17 @@ static void call_target(u32 target, const PortTcArgs *a, PortTcRet *o, int want_
     if (d) {
         g = og ? (PortTcGlue)og->fn : NULL;
         delta = overlay_delta();
-    } else
+    } else {
         g = glue_of(guest_fold(target));
+        if (!g && !fn && !dispatch_of(guest_fold(target))) {
+            thunk_args = *a;
+            u32 dest = port_tx_branch_target(target, &thunk_args);
+            if (dest && (g = glue_of(dest)) != NULL) {
+                a = &thunk_args;
+                for (int i = 0; i < 4; i++) port_sh4_ro[i] = a->r[i];
+            }
+        }
+    }
     if (g) {
         u32 saved = tx_ovl_delta; /* a slot unit's translator C reads it; a call out of it and back sets it again */
         for (int i = 0; i < 4; i++) g_rlo[i] = a->rlo[i];
@@ -335,21 +370,20 @@ static void call_target(u32 target, const PortTcArgs *a, PortTcRet *o, int want_
 static void call(u32 target, const PortTcArgs *a, PortTcRet *o, int want_f, const void *site)
 {
     if (g_prof_on) prof_call(target);
-    u32 at = target;
+    u32 at = target, seq = ++port_tx_call_seq; /* tx_spin.c's poll by call: a callee that made no call keeps it */
     work_add(WC_GUEST_CALLS, 1);
     if (g_perf_on) perf_push(guest_fold(target)); /* the sampler's call stack by original address (base/perf.h) */
-    if (!g_ncall_hooks) {
-        call_target(target, a, o, want_f, site);
-        if (g_perf_on) perf_pop();
-        return;
+    if (g_ncall_hooks) {
+        if (at && !guest_is_ram(at) && guest_of_host(at)) at = guest_of_host(at); /* a host function pointer */
+        g_call_args = a;
+        call_hooks(at, 0);
     }
-    if (at && !guest_is_ram(at) && guest_of_host(at)) at = guest_of_host(at); /* a host function pointer */
-    g_call_args = a;
-    call_hooks(at, 0);
     if (!g_call_skip) call_target(target, a, o, want_f, site);
     else memset(o, 0, sizeof *o);
+    port_sh4_lo[0] = o->r0;
     g_call_skip = 0;
-    call_hooks(at, 1);
+    if (g_ncall_hooks) call_hooks(at, 1);
+    port_tx_poll_call(target, a, o->r0, seq);
     if (g_perf_on) perf_pop();
 }
 
@@ -367,6 +401,30 @@ f32 tc_callf(u32 target, const PortTcArgs *args)
     call(target, args, &o, 1, _ReturnAddress());
     g_last = o;
     return o.fr0;
+}
+
+/* A vblank can arrive inside tc_call's poll or a call hook. Keep its pending call data as well as the SH-4 registers. */
+void port_tx_interrupt_call(u32 target)
+{
+    Sh4Context context;
+    PortTcRet last = g_last;
+    const PortTcArgs *call_args = g_call_args;
+    int skip = g_call_skip, slo_set = g_slo_set, whole = g_fpu_whole;
+    u32 sp = g_sp, top = g_top;
+    u32 rlo[4], slo[8];
+    PortTcArgs args = {0};
+    sh4_context_save(&context);
+    memcpy(rlo, g_rlo, sizeof rlo);
+    memcpy(slo, g_slo, sizeof slo);
+    g_call_skip = 0;
+    tc_call(target, &args);
+    sh4_context_load(&context);
+    memcpy(g_rlo, rlo, sizeof rlo);
+    memcpy(g_slo, slo, sizeof slo);
+    g_last = last;
+    g_call_args = call_args;
+    g_sp = sp, g_top = top;
+    g_call_skip = skip, g_slo_set = slo_set, g_fpu_whole = whole;
 }
 
 int port_tx_fpu_whole(int whole)
@@ -398,3 +456,9 @@ uint32_t port_tx_stack_word(const PortTcArgs *a, uint32_t off)
 uint32_t port_tx_last_r0(void) { return g_last.r0; }
 float port_tx_last_fr0(void) { return g_last.fr0; }
 void port_tx_set_fr0(float value) { sh4_set_fr(0, value); }
+float port_tx_fr_arg(int reg) { return sh4_fr(reg); }
+void port_tx_scratch_result(PortTcRet *o)
+{
+    o->r0 = port_sh4_lo[0];
+    o->fr0 = sh4_fr(0);
+}

@@ -37,7 +37,7 @@ def translate_all(kit, jobs, todo=None):
     t0 = last = time.time()
     written = failed = 0
     with open(kit.out / "translate_times.tsv", "a", encoding="utf-8") as times, \
-            concurrent.futures.ProcessPoolExecutor(jobs, initializer=_init, initargs=(str(kit.wsdir), str(kit.out), kit.game.name)) as pool:
+            concurrent.futures.ProcessPoolExecutor(jobs, initializer=_init, initargs=(str(kit.wsdir), str(kit.out), str(kit.game))) as pool:
         try:
             for fut in concurrent.futures.as_completed([pool.submit(_one, a) for a in todo]):
                 addr, why, secs = fut.result()

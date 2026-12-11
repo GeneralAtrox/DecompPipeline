@@ -436,13 +436,11 @@ def camel(name):
 
 
 class Shape:
-    """What a console's launcher files differ in: the Start Game.bat template (formatted with name, exe, image, args, disc,
-    and none and shell: onboard_window.shell_parts, the empty window), the exe's name, the default build folder, the disc image suffixes the bat falls back on, and the catalogue's platform
-    and repository tag. SATURN here; onboard_dc_boot.DREAMCAST."""
-
-    def __init__(self, bat, exe, default_dir, suffixes, platform, repo):
+    """Start Game.bat template, executable, disc discovery and catalogue fields for one console."""
+    def __init__(self, bat, exe, default_dir, suffixes, platform, repo, disc_cache=None):
         self.bat, self.exe, self.default_dir, self.suffixes, self.platform, self.repo = (bat, exe, default_dir, suffixes,
                                                                                          platform, repo)
+        self.disc_cache = disc_cache
 
 
 SATURN = Shape(START_BAT, "game.exe", EXE_REL.rsplit("/", 1)[0], (".cue",), "Saturn", "Saturn")
@@ -467,8 +465,7 @@ DISC_NOTE = "disc.txt"  # the disc image this project was onboarded from on this
 
 
 def local_disc(project, disc=None, suffixes=(".cue",)):
-    """The disc image Start Game.bat falls back on when no .cue sits beside it: --disc when given (kept in
-    .work/onboard/disc.txt), else the one kept. None when neither (or it is gone)."""
+    """The existing --disc image, kept in .work/onboard/disc.txt, or the existing image kept there earlier."""
     note = project / S.STATE_DIR / DISC_NOTE
     if disc and pathlib.Path(disc).suffix.lower() in suffixes and pathlib.Path(disc).is_file():
         note.parent.mkdir(parents=True, exist_ok=True)
@@ -526,8 +523,7 @@ def keep_launch(project, launch):
         f.write_text(text, encoding="utf-8", newline="\n")
 
 
-# a root Start Game.bat is ours when it names the tool: the old entry point (bats written before the rename, and
-# stand-ins) or AutoOnboard's
+# A tool-made batch names the old entry point or AutoOnboard's.
 LAUNCHER_MARKERS = (b"tools/onboard.py", b"tools/AutoOnboard/autoonboard.py")
 
 
@@ -538,11 +534,8 @@ def root_target(text):
 
 
 def launcher_files(project, name, disc=None, shape=None):
-    """Start Game.bat (Core shape, Saturn's exe and arguments: the build and flags boot proved, launch_of) and the
-    launcher's catalogue entry. A bat is written when missing or when the one there is tool-made (it names
-    tools/AutoOnboard/autoonboard.py) and differs, so a person's edits stay. The game folder's root bat is left alone
-    when it calls another project (the live one: a second onboarding of the same game must not repoint the user's
-    launcher). Returns what was made (and a "kept ..." note for a root bat left alone)."""
+    """Write the launcher catalogue entry and missing or changed tool-made batch files using the proven build.
+    Preserve a person's edits and a root batch that points to another project. Return what was made or kept."""
     shape, made = shape or SATURN, []
     bat = project / "Start Game.bat"
     launch = launch_of(project, shape)
@@ -550,9 +543,12 @@ def launcher_files(project, name, disc=None, shape=None):
         keep_launch(project, launch)
     exe = (launch["dir"].strip("/") + "/" + shape.exe).replace("/", "\\")
     cue = local_disc(project, disc, shape.suffixes)
+    relative = str(cue.relative_to(project.resolve())).replace("/", "\\") if cue and shape.disc_cache and cue.is_relative_to(
+        project.resolve() / S.STATE_DIR / shape.disc_cache) else ""
     text = shape.bat.format(name=S.safename.bat_name(name), exe=exe, image=exe.rsplit("\\", 1)[0] + "\\image.bin",
                             args="".join(" " + str(x) for x in launch.get("args", ())),
-                            disc=f'if not defined CUE if exist "{cue}" set "CUE={cue}"\n' if cue and S.safename.bat_safe(cue) else "",
+                            cached_disc=f'if exist "%~dp0{relative}" set "CUE=%~dp0{relative}"\n' if relative and S.safename.bat_safe(relative) else "",
+                            disc=f'if not defined CUE if exist "{cue}" set "CUE={cue}"\n' if cue and not relative and S.safename.bat_safe(cue) else "",
                             **W.shell_parts(project, S.safename.bat_name(name), exe, shape.platform))  # no game build yet: the empty window
     old = bat.read_bytes() if bat.exists() else None
     if old is None or (any(m in old for m in LAUNCHER_MARKERS) and old != crlf(text)):
@@ -1136,11 +1132,7 @@ class Symbols(S.Built):
 
 # ---------------------------------------------------------------------------------------------------------- the boot try
 BOOT_TX_S, BOOT_BUILD_S, BOOT_RUN_S = 2700, 1800, 20
-# The launch run: the exe as Start Game.bat starts it (a window, the real clock, the arguments the bat will pass) for
-# LAUNCH_RUN_S. The headless fixed-clock runs never make a window, and a window makes the thread a fiber
-# (port/base/host_modal.cpp): Dragon Force's launch crashed at vertical blank 8 in SwitchToFiber(NULL) when its slave CPU
-# started (2026-11-16) while every headless run, real clock too, passed. A crash, or fewer than LAUNCH_MIN_VB blanks,
-# fails the stage, so no unproven build reaches the launcher. The window opens on the build box only (boot is heavy).
+# On the build box, check the launcher arguments with a real clock and a window (the window makes the game thread a fiber).
 LAUNCH_RUN_S, LAUNCH_MIN_VB = 15, 60
 SIMPLIFY = "shift,const,copy,params,struct"  # Robo Pit's port/build.py: no dead-code removal (live-ins after calls)
 # --pointers: the census's list plus the code it lacks that the listed code reaches (call targets, code addresses held as
@@ -1423,28 +1415,33 @@ def log_facts(text):
 
 
 def exe_key(exe):
-    """'exe <sha256 prefix>' of the build a run starts (jobreg's key sees only the command line)."""
     try:
         return "exe " + hashlib.sha256(pathlib.Path(exe).read_bytes()).hexdigest()[:16]
     except OSError:
         return None
 
 
-def run_exe(ctx, exe, args, seconds, why):
-    """The exe under tools/bounded.py, inside tools/jobreg.py; output appended to the boot stage's log. The run's key cannot
-    see the exe's contents, so --changed (ctx.changed, as onboard_stages.run_tool passes it) reaches jobreg here too: without
-    it a rebuild's runs were refused or reused as the old exe's (2026-11-17, Dragon Force: game_src changed, boot ran 0 vb)."""
-    # and the exe's own hash, always: the seed rounds rebuild the same path, and a 20 s run ends on its watchdog (exit
-    # 2), which jobreg counts as a failure, so round 2's run was refused as "failed before" (Dragon Force, 2026-11-19)
+def run_exe(ctx, exe, args, seconds, why, watchdog=False):
+    """Register a bounded run by exe content. A timed boot or launch expects the kit watchdog (exit 2)."""
     changed = "; ".join(x for x in (getattr(ctx, "changed", None), exe_key(exe)) if x)
-    cmd = [sys.executable, str(ctx.tool / "tools" / "jobreg.py"), "run", "--why", why,
-           *(["--changed", changed] if changed else []), "--", sys.executable,
-           str(ctx.tool / "tools" / "bounded.py"), str(seconds), "--", str(exe), *map(str, args)]
-    log = S.log_path(ctx, "boot")
-    with open(log, "a", encoding="utf-8", errors="replace") as f:
-        f.write(f"\n$ {subprocess.list2cmdline(cmd)}\n")
-        f.flush()
-        return subprocess.run(cmd, cwd=exe.parent, stdout=f, stderr=subprocess.STDOUT, timeout=seconds + 300).returncode
+    child = [str(exe), *map(str, args)]
+    if watchdog:
+        child[:0] = [sys.executable, "-c",
+                     "import subprocess, sys; rc = subprocess.call(sys.argv[1:]); sys.exit(0 if rc == 2 else rc)"]
+    base = [sys.executable, str(ctx.tool / "tools" / "jobreg.py"), "run", "--why", why, "--changed", changed]
+    bounded = ["--", sys.executable, str(ctx.tool / "tools" / "bounded.py"), str(seconds), "--", *child]
+    artifact = pathlib.Path(args[args.index("--log") + 1])
+    with open(S.log_path(ctx, "boot"), "a", encoding="utf-8", errors="replace") as f:
+        for extra in ([], ["--cross-check", "regenerate the previous run's cleared proof files"]):
+            cmd = base + extra + bounded
+            f.write(f"\n$ {subprocess.list2cmdline(cmd)}\n")
+            f.flush()
+            r = subprocess.run(cmd, cwd=exe.parent, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               timeout=seconds + 300, text=True, encoding="utf-8", errors="replace")
+            f.write(r.stdout)
+            if r.returncode or S.REUSED not in r.stdout or artifact.is_file():
+                break
+    return r.returncode
 
 
 TX_STAMP = "bodies.sha256"
@@ -1696,14 +1693,14 @@ def set_buttons(gj, found):
 
 
 def launch_check(ctx, exe, args):
-    """The launch run (LAUNCH_RUN_S): a window, the real clock, `args` as Start Game.bat passes them. Returns (vertical
-    blanks, exit why, the CRASH line or None, the log)."""
+    """Return the windowed run's vertical blanks, exit reason, crash line (if any) and log."""
     d = exe.parent / "launch_check"
     shutil.rmtree(d, ignore_errors=True)
     d.mkdir()
     log = d / "port.log"
-    run_exe(ctx, exe, ["--image", exe.parent / "image.bin", "--data-directory", d, "--log", log, "--seconds", LAUNCH_RUN_S,
-                       *args], LAUNCH_RUN_S + 60, f"onboard boot of {ctx.name}: the launch run (a window, the real clock)")
+    run_exe(ctx, exe, ["--no-dialog", "--image", exe.parent / "image.bin", "--data-directory", d, "--log", log,
+                       "--seconds", LAUNCH_RUN_S, *args], LAUNCH_RUN_S + 60,
+            f"onboard boot of {ctx.name}: windowed launch", watchdog=True)
     text = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
     why, vb = log_facts(text)[:2]
     crash = next((ln.strip() for ln in text.splitlines() if ln.startswith("CRASH")), None)
@@ -1945,8 +1942,7 @@ class Boot(S.Built):
             rc = run_exe(ctx, exe, ["--headless", "--fixed-clock", "1", "--seconds", BOOT_RUN_S, "--image",
                                     exe.parent / "image.bin", "--log", plog, "--fallback", "on" if fallback else "off"]
                          + (["--disc", disc] if disc else []),
-                         BOOT_RUN_S + 60, f"onboard boot of {ctx.name}: a {BOOT_RUN_S} s headless run ({flag_text(v)}, "
-                                          f"seed round {n})")
+                         BOOT_RUN_S + 60, f"onboard boot of {ctx.name}: headless {flag_text(v)}, seed round {n}", watchdog=True)
             text = plog.read_text(encoding="utf-8", errors="replace") if plog.is_file() else ""
             # the start check's runs press Start into the menus, where the idle run never goes: their fallbacks and
             # STUB calls are seeds too (Saturn Bomberman's 0606b78e and 0606b734 run only after Start: found by hand)

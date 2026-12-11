@@ -76,6 +76,23 @@ def fn(slot):
     return f"{(slot & 0x1FFFFFFF) | 0x80000000:08x}"
 
 
+LAYOUT_MIN_WORDS, LAYOUT_SPAN = 4, 0x1000
+
+
+def same_layout(a, place, v):
+    """True when a short place's every address slot lies at the same distance from it as the source variant's slots
+    from the source's address, within LAYOUT_SPAN (one library object) and none at the place itself: the code around it
+    is laid out as in the source build. Dynamite Cop, 2026-12-08: Shc_QuickMoveWords and ...R3, 6 instructions each,
+    load a jump table 0x160 bytes past themselves as Spawn's do; refused as stubs, they stayed logging stubs and the
+    boot's struct copies never happened. A stub's slot points wherever its game put the target."""
+    s, t = list(place[1]), list(v.get("slots") or ())
+    if place[2] < LAYOUT_MIN_WORDS or not s or len(s) != len(t) or not v.get("addr"):
+        return False
+    pa, va = int(a, 16) & 0x1FFFFFFF, int(v["addr"], 16) & 0x1FFFFFFF
+    return all(0 < abs((x & 0x1FFFFFFF) - pa) <= LAYOUT_SPAN and (x & 0x1FFFFFFF) - pa == (y & 0x1FFFFFFF) - va
+               for x, y in zip(s, t))
+
+
 def is_hw(v):
     p = v & 0x1FFFFFFF
     return v >= 0xFF000000 or (0x005F0000 <= p < 0x00A00000 and v >> 29 in (0, 4, 5))

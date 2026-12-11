@@ -10,7 +10,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
 #include <windows.h>
+#define TC_NOINLINE __declspec(noinline)
+#else
+#include "tc_plat.h"
+#endif
 #include "tc_rt_internal.h"
 
 /* Generated per function (hooks ppc_check.gen_thunk): unpacks the argument registers and calls fn_<addr>. */
@@ -28,12 +33,13 @@ static int hexval(int c)
  * argument slot of a TcArgs it fills only in part) then reads the same bits on every run and machine, not a host
  * address left by the last vector, and never equals an expected value by luck of what was there before. */
 #define TC_PAINT 0xa5a5a5a5a5a5a5a5ull
-static __declspec(noinline) void paint_stack(void)
+static TC_NOINLINE void paint_stack(void)
 {
     volatile u64 pad[1 << 13];
     for (int i = 0; i < (1 << 13); i++) pad[i] = TC_PAINT;
 }
 
+#ifdef _WIN32
 static int run_one(const u32 *r, const f64 *f, u32 *r3, u32 *r4, f64 *f1)
 {
     __try {
@@ -43,6 +49,27 @@ static int run_one(const u32 *r, const f64 *f, u32 *r3, u32 *r4, f64 *f1)
     }
     return 0;
 }
+#else
+struct thunk_args {
+    const u32 *r;
+    const f64 *f;
+    u32 *r3;
+    u32 *r4;
+    f64 *f1;
+};
+
+static void call_thunk(void *p)
+{
+    struct thunk_args *a = p;
+    tc_thunk(a->r, a->f, a->r3, a->r4, a->f1);
+}
+
+static int run_one(const u32 *r, const f64 *f, u32 *r3, u32 *r4, f64 *f1)
+{
+    struct thunk_args a = {r, f, r3, r4, f1};
+    return tcrt_plat_call(call_thunk, &a);
+}
+#endif
 
 static FILE *open_file(const char *path, const char *mode)
 {
@@ -59,7 +86,7 @@ static void words(const char *p, u32 *out, int n)
 static void dwords(const char *p, u64 *out, int n)
 {
     char *e = (char *)p;
-    for (int i = 0; i < n; i++) out[i] = (u64)_strtoui64(e, &e, 16);
+    for (int i = 0; i < n; i++) out[i] = (u64)strtoull(e, &e, 16);
 }
 
 /* vectors.txt X: r11, r14..r31 (words), f14..f31 (64-bit bits): a helper entry's frame (tcrt_set_frame). */
@@ -69,7 +96,7 @@ static void frame_line(const char *p)
     u32 r11 = (u32)strtoul(e, &e, 16), gpr[18];
     u64 fpr[18];
     for (int i = 0; i < 18; i++) gpr[i] = (u32)strtoul(e, &e, 16);
-    for (int i = 0; i < 18; i++) fpr[i] = (u64)_strtoui64(e, &e, 16);
+    for (int i = 0; i < 18; i++) fpr[i] = (u64)strtoull(e, &e, 16);
     tcrt_set_frame(r11, gpr, fpr);
 }
 

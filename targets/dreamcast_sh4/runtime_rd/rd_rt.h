@@ -66,6 +66,8 @@ void sh4_set_r(int index, u32 value);                 /* pointer in r14 across c
                                                        * back (meta r_out); write it */
 u32 sh4_t(void);                                      /* T as a callee left it (meta t_out), and T handed back */
 void sh4_set_t(u32 value);                            /* to the caller (meta t_export; tc_rt.h) */
+u32 sh4_fpul(void);                                   /* FPUL handed over at calls and exits (tc_rt.h) */
+void sh4_set_fpul(u32 value);
 u32 sh4_stc_sr(void);                                 /* stc sr,Rn: SR (the interrupt mask is compared at exit, */
 void sh4_ldc_sr(u32 value);                           /* as tc_rt.h); ldc Rm,sr */
 u32 tc_hw_read32(u32 reg);                            /* a listed hardware register's load (tc_rt.h): the target's */
@@ -76,6 +78,7 @@ void tc_hw_write16(u32 reg, u16 value);               /* as a memory write; mov.
 void sh4_ocbi(u32 addr);                              /* listed cache block ops (tc_rt.h): no-ops in the test run */
 void sh4_ocbp(u32 addr);
 void sh4_ocbwb(u32 addr);
+void sh4_pref(u32 addr);                              /* pref with no queue model (tc_rt.h): the port sends the queue */
 u32 sh4_stc_vbr(void);                                /* VBR (tc_rt.h): stc vbr,Rn; ldc Rm,vbr */
 void sh4_ldc_vbr(u32 value);
 

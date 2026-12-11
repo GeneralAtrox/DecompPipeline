@@ -23,9 +23,9 @@ const PortMenuItem *sat_logos_menu(void); /* sat_logos.c */
 #include "sat_gpu.h"
 
 #if defined(SAT_NETPLAY) && !defined(SAT_NET_IN_GAME)
-#define SAT_CONSOLE_FLAGS (PORT_CONSOLE_FPSCAP | PORT_CONSOLE_ONLINE | PORT_CONSOLE_SPEED) /* online play (sat_net.c): the Online menu */
+#define SAT_CONSOLE_FLAGS (PORT_CONSOLE_FPSCAP | PORT_CONSOLE_ONLINE | PORT_CONSOLE_SPEED | PORT_CONSOLE_FCAP) /* online play (sat_net.c): the Online menu */
 #else
-#define SAT_CONSOLE_FLAGS (PORT_CONSOLE_FPSCAP | PORT_CONSOLE_SPEED) /* fast forward: sat_sys.c's clock */
+#define SAT_CONSOLE_FLAGS (PORT_CONSOLE_FPSCAP | PORT_CONSOLE_SPEED | PORT_CONSOLE_FCAP) /* fast forward: sat_sys.c's clock; a scene dump's frame draw by draw (sat_fcap.c) */
 #endif
 const PortConsole port_console = {"saturn", "Saturn", SAT_GAME_NAME, "saturn kit 1", 320u, 224u, SAT_FRAME_HZ, SAT_CONSOLE_FLAGS};
 

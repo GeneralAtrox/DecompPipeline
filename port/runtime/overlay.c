@@ -205,6 +205,34 @@ static u32 __cdecl no_function(void) { return 0; }
 static PortDispatch g_miss = {0, (PortFn)no_function, "(no loaded overlay)"};
 static u8 g_miss_logged[MAX_GROUPS];
 
+/* What the slot holds at a miss: its first 16 bytes (a name-headed overlay's name and entries) and, for each unit of
+ * the group with a function at a, the first identity window that differs from RAM (or that all match). */
+static void miss_detail(const PortOverlay *o, u32 a)
+{
+    u32 lo = o->nranges ? o->ranges[0].lo : a & ~0xfffu;
+    char hex[3 * 16 + 1] = "", txt[17] = "";
+    if (guest_is_ram(lo))
+        for (u32 i = 0; i < 16; i++) {
+            u8 b = ((const u8 *)(uintptr_t)lo)[i];
+            snprintf(hex + 3 * i, 4, "%02x ", b);
+            txt[i] = b >= 32 && b < 127 ? (char)b : '.';
+        }
+    port_log("  slot %08x holds: %s|%s|\n", lo, hex, txt);
+    for (int i = 0, n = 0; i < port_noverlays && n < 8; i++) {
+        const PortOverlay *u = &port_overlays[i];
+        u32 k = 0;
+        if (u->group != o->group || u->slot_align || !in_unit(u, a) || row_at(u, a) == NULL) continue;
+        n++;
+        while (k < u->nwindows && guest_is_ram(u->windows[k].addr) &&
+               !memcmp((const void *)(uintptr_t)u->windows[k].addr, u->windows[k].bytes, OVERLAY_WINDOW))
+            k++;
+        if (k < u->nwindows)
+            port_log("  %s: window %u of %u at %08x differs\n", u->id, k + 1u, u->nwindows, u->windows[k].addr);
+        else
+            port_log("  %s: all %u windows match\n", u->id, u->nwindows);
+    }
+}
+
 static const PortDispatch *miss(const PortOverlay *o, u32 a)
 {
     g_misses++;
@@ -213,6 +241,7 @@ static const PortDispatch *miss(const PortOverlay *o, u32 a)
         if (o->group < MAX_GROUPS) g_miss_logged[o->group] = 1;
         port_log("OVERLAY MISS: call to %08x in %s's range: no loaded unit has a function there; returns 0 (logged "
                  "once per group)\n", a, o->id);
+        miss_detail(o, a);
 #ifdef PORT_CHECKED
         port_exit("overlay: a call into overlay RAM with no loaded function", 3);
 #endif

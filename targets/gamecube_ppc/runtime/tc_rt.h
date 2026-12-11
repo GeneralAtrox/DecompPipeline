@@ -74,6 +74,7 @@ f64 tc_callf(u32 target, const TcArgs *args);
 u32 tc_lastr(void);  /* the last call's r3 (0 before any call) */
 u32 tc_lastr4(void); /* the last call's r4: the low word of a 64-bit result r3:r4 */
 f64 tc_lastf(void);  /* the last call's f1 (0 before any call) */
+f64 tc_lastf2(void); /* the last call's f2: a second float result, such as a cosine beside its sine (0 in the judge) */
 
 /* PowerPC instruction helpers, bit-exact with the reference model (the oracle). */
 s32 ppc_fctiwz(f64 x);               /* fctiwz: toward zero, saturating (NaN and < -2^31 -> 0x80000000) */

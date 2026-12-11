@@ -12,6 +12,7 @@
 #include <string.h>
 #include <windows.h>
 #include "port.h"
+#include "port_dispatch.h"
 #include "aica_arm.h"
 
 static const u32 g_mirrors[] = {GUEST_MIRROR_BASE, GUEST_UNCACHED_BASE, GUEST_SQ_BASE,
@@ -32,30 +33,88 @@ static const u32 g_mirrors[] = {GUEST_MIRROR_BASE, GUEST_UNCACHED_BASE, GUEST_SQ
 
 static int map_view_as(HANDLE sec, u32 base, const char *what);
 static void p4_blocks_init(void);
-/* Video memory's 32-bit path (physical 0x05000000..0x057fffff, 8 MB) as plain storage in its P2 and P1 forms, bring-up
- * only like the register block: a Kamui that runs as translated C (its kit module not set up for the game) clears and
- * fills it there, which faulted. The kit's renderer keeps texture memory of its own (pvr/, the 64-bit window); nothing
- * here reaches it, and no game that boots stores here. Pages are committed by the system as they are first written. */
-#define VRAM32_PHYS 0x05000000u
-#define VRAM64_PHYS 0x04000000u /* the 64-bit path too: Kamui 2's kmiCopyToFrameBuffer stores there (Dynamite Cop) */
-#define VRAM32_SIZE 0x00800000u
-static const u32 g_vram32[] = {0xa0000000u | VRAM32_PHYS, 0x80000000u | VRAM32_PHYS, 0xa0000000u | VRAM64_PHYS,
-                               0x80000000u | VRAM64_PHYS};
-
-static void vram32_init(void) /* a section per path, plain storage: the renderer reads neither (a later stop) */
-{
-    HANDLE sec = NULL;
-    for (u32 i = 0; i < sizeof g_vram32 / sizeof g_vram32[0]; i++) {
-        if (i % 2 == 0) sec = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, VRAM32_SIZE, NULL);
-        if (sec && MapViewOfFileEx(sec, FILE_MAP_ALL_ACCESS, 0, 0, VRAM32_SIZE, (void *)(uintptr_t)g_vram32[i])
-                       != (void *)(uintptr_t)g_vram32[i])
-            port_log("video memory (%s path): view at %08x left out (%lu)\n", i < 2 ? "32-bit" : "64-bit", g_vram32[i],
-                     GetLastError());
-    }
-}
-
 static void hw_regs_init(void);
 static void hw_regs_report(void);
+static void g2_windows_init(void);
+
+/* RF workers use a guest-mapped pool with a no-access page below each stack, in all three guest views.
+ * The scheduler's original stacks stay in main RAM. Reserve the pool before the graphics driver takes low addresses. */
+#define RF_GUARD 0x1000u
+#define RF_STACK_STRIDE (RF_GUARD + GUEST_RF_STACK_SIZE)
+#define RF_POOL_SIZE (GUEST_RF_STACKS * RF_STACK_STRIDE)
+static u32 g_rf_base;
+
+static int rf_guard_stacks(u8 *view)
+{
+    DWORD old;
+    for (u32 i = 0; i < GUEST_RF_STACKS; i++)
+        if (!VirtualProtect(view + i * RF_STACK_STRIDE, RF_GUARD, PAGE_NOACCESS, &old)) return 0;
+    return 1;
+}
+
+static int map_rf_pool(HANDLE sec, u32 base)
+{
+    const u32 views[] = {base & 0x1fffffffu, base, base | 0x20000000u};
+    u32 i = 0;
+    for (; i < sizeof views / sizeof views[0]; i++) {
+        u8 *at = (u8 *)(uintptr_t)views[i];
+        if (MapViewOfFileEx(sec, FILE_MAP_ALL_ACCESS, 0, 0, RF_POOL_SIZE, at) != at) break;
+        if (!rf_guard_stacks(at)) {
+            UnmapViewOfFile(at);
+            break;
+        }
+    }
+    if (i == sizeof views / sizeof views[0]) return 1;
+    while (i) UnmapViewOfFile((void *)(uintptr_t)views[--i]);
+    return 0;
+}
+
+static int rf_pool_init(void)
+{
+    /* Area 2 above extra RAM, then the gap below video RAM. Both keep their physical addresses under the guest's
+     * 28-bit and 29-bit pointer masks. Each candidate must be free in P0, P1 and P2. */
+    const u32 windows[][2] = {{0x89010000u, GUEST_RAM_BASE}, {0x83000000u, 0x84000000u}};
+    HANDLE sec = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, RF_POOL_SIZE, NULL);
+    if (!sec) return 0;
+    for (u32 i = 0; i < sizeof windows / sizeof windows[0] && !g_rf_base; i++) {
+        for (u32 at = windows[i][0]; at <= windows[i][1] - RF_POOL_SIZE; at += GUEST_RF_STACK_SIZE) {
+            if (!map_rf_pool(sec, at)) continue;
+            g_rf_base = at;
+            port_log("RF: %u translated stacks of %u KB mapped at %08x and its mirrors\n",
+                     GUEST_RF_STACKS, GUEST_RF_STACK_SIZE >> 10, at);
+            break;
+        }
+    }
+    CloseHandle(sec);
+    return g_rf_base != 0;
+}
+
+static int has_rf_fibers(void)
+{
+    for (int c = 0; c < port_dispatch_nchunks; c++) {
+        const PortDispatchChunk *chunk = &port_dispatch_chunks[c];
+        for (int i = 0; i < *chunk->n; i++)
+            if (!strcmp(chunk->rows[i].name, "guest_fiber_jump")) return 1;
+    }
+    return 0;
+}
+
+u32 guest_rf_stack_top(u32 slot)
+{
+    if (slot >= GUEST_RF_STACKS) return 0;
+    if (!g_rf_base && !rf_pool_init()) return 0;
+    u32 base = g_rf_base + slot * RF_STACK_STRIDE + RF_GUARD;
+    memset((void *)(uintptr_t)base, 0, GUEST_RF_STACK_SIZE);
+    return base + GUEST_RF_STACK_SIZE;
+}
+
+u32 guest_rf_stack_span(u32 addr)
+{
+    u32 off = addr - g_rf_base;
+    if (!g_rf_base || off >= RF_POOL_SIZE) return 0;
+    u32 in = off % RF_STACK_STRIDE;
+    return in < RF_GUARD ? 0 : RF_STACK_STRIDE - in;
+}
 
 static int map_view(HANDLE sec, u32 base)
 {
@@ -151,7 +210,10 @@ int guest_mem_init(void)
     *(volatile u32 *)(uintptr_t)GUEST_P4_QACR1 = QACR_AREA3;
     p4_blocks_init();
     hw_regs_init();
+    g2_windows_init();
+    holly_g2_init();
     aica_trap_init();
+    if (has_rf_fibers() && !rf_pool_init()) port_log("RF: translated stack pool unavailable at startup\n");
     return 1;
 }
 
@@ -187,16 +249,15 @@ static void p4_blocks_report(void)
     }
 }
 
-/* The system bus, G1/G2 and PowerVR register block (physical 0x005f0000..0x005fffff) as plain read/write storage, one
+/* The system bus, G1/G2 and PowerVR register block (physical 0x005f0000..0x005fffff) is shared storage, one
  * section seen in its P2 (uncached, the form library code keeps: a G2 DMA driver holds 0xa05f7800 in its context) and
- * P1 forms. The port has no register-level model of this hardware: the kit's SDK modules and the game's hardware
- * functions do what the registers drove, so on the games that boot no translated C reaches it. A library the kit
- * cannot name (an SDK build no named game shares) runs as translated C and stores here: the store lands and reads
- * back, instead of faulting. Nothing acts on a value; a loop waiting for the hardware to change one waits forever,
- * and the boot report then names it. SB_SBREV reads as a retail console's (sh4_rt.c k_hw). */
+ * P1 forms. G2 DMA writes act at once (holly_g2.c). Other hardware models use the kit view to check for requests.
+ * SB_SBREV reads as a retail console's (sh4_rt.c k_hw). */
 #define HW_REGS_PHYS 0x005f0000u
 #define HW_REGS_SIZE 0x10000u
-static const u32 g_hw_regs[] = {0xa0000000u | HW_REGS_PHYS, 0x80000000u | HW_REGS_PHYS};
+/* and its P0 form (MMU off: the physical address itself), best effort after P2 and P1: a library that keeps the bare
+ * physical address (Giga Wing reads 005f9000, the palette) reaches the same storage */
+static const u32 g_hw_regs[] = {0xa0000000u | HW_REGS_PHYS, 0x80000000u | HW_REGS_PHYS, HW_REGS_PHYS};
 static u32 *g_hw_regs_at;
 static volatile u32 *g_hw_regs_kit; /* a third view, the kit's own: never guarded (survey.c), so kit reads are not seen as the game's */
 
@@ -207,14 +268,57 @@ static void hw_regs_init(void)
     HANDLE sec = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, HW_REGS_SIZE, NULL);
     for (u32 i = 0; sec && i < sizeof g_hw_regs / sizeof g_hw_regs[0]; i++) {
         void *at = (void *)(uintptr_t)g_hw_regs[i];
+        host_unhold(g_hw_regs[i]);
         if (MapViewOfFileEx(sec, FILE_MAP_ALL_ACCESS, 0, 0, HW_REGS_SIZE, at) != at)
-            port_log("hardware registers: view at %08x left out (%lu)\n", g_hw_regs[i], GetLastError());
+            port_log("hardware registers: view at %08x left out (%lu)%s\n", g_hw_regs[i], GetLastError(),
+                     host_taken_by(g_hw_regs[i]));
         else if (!g_hw_regs_at)
             g_hw_regs_at = (u32 *)at;
     }
-    if (g_hw_regs_at) g_hw_regs_at[0x689cu / 4u] = 0x0000000bu; /* SB_SBREV */
+    if (g_hw_regs_at) {
+        g_hw_regs_at[0x689cu / 4u] = 0x0000000bu; /* SB_SBREV */
+        g_hw_regs_at[(PVR_CHIP_ID - HW_REGS_PHYS) / 4u] = PVR_CHIP_ID_VALUE;
+        g_hw_regs_at[(PVR_CHIP_REVISION - HW_REGS_PHYS) / 4u] = PVR_CHIP_REVISION_VALUE;
+    }
     if (sec) g_hw_regs_kit = (volatile u32 *)MapViewOfFile(sec, FILE_MAP_ALL_ACCESS, 0, 0, HW_REGS_SIZE);
-    vram32_init();
+    guest_vram_init(); /* guest_vram.c: video memory's two paths, texture memory for the renderer */
+}
+
+/* G2's modem/BBA and external device slots use separate, zero-filled read/write sections for startup probes
+ * (Sonic Adventure 2 reads a0600004 and a1000400). Each section covers one host allocation granule and is
+ * shared among its P2, P1 and P0 views. The external slot starts at 01000000 in area 0. */
+#define G2_MODEM_PHYS 0x00600000u
+static u8 *g_g2_modem_kit;
+
+u8 *guest_g2_modem_ram(void) { return g_g2_modem_kit; }
+
+static HANDLE g2_window_map(u32 phys, const char *name)
+{
+    const u32 views[] = {0xa0000000u | phys, 0x80000000u | phys, phys};
+    HANDLE sec = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, GUEST_G2_WINDOW_SIZE, NULL);
+    if (!sec) {
+        port_log("%s: CreateFileMapping failed (%lu)\n", name, GetLastError());
+        return NULL;
+    }
+    for (u32 i = 0; i < sizeof views / sizeof views[0]; i++) {
+        u32 base = views[i];
+        void *at = (void *)(uintptr_t)base;
+        host_unhold(base);
+        if (MapViewOfFileEx(sec, FILE_MAP_ALL_ACCESS, 0, 0, GUEST_G2_WINDOW_SIZE, at) != at)
+            port_log("%s: view at %08x left out (%lu)%s\n", name, base, GetLastError(), host_taken_by(base));
+    }
+    return sec;
+}
+
+static void g2_windows_init(void)
+{
+    HANDLE modem = g2_window_map(G2_MODEM_PHYS, "G2 modem window");
+    if (modem) {
+        g_g2_modem_kit = (u8 *)MapViewOfFile(modem, FILE_MAP_ALL_ACCESS, 0, 0, GUEST_G2_WINDOW_SIZE);
+        CloseHandle(modem);
+    }
+    HANDLE ext = g2_window_map(GUEST_G2_EXT_PHYS, "G2 external device window");
+    if (ext) CloseHandle(ext); /* the views keep the section */
 }
 
 /* At exit: how many register words translated C left set, and the first few (a boot that stores there ran library
@@ -225,7 +329,8 @@ static void hw_regs_report(void)
     char text[200] = "";
     if (!g_hw_regs_at) return;
     for (u32 i = 0; i < HW_REGS_SIZE / 4u; i++) {
-        if (!g_hw_regs_at[i] || i == 0x689cu / 4u) continue;
+        if (!g_hw_regs_at[i] || i == 0x689cu / 4u || i == (PVR_CHIP_ID - HW_REGS_PHYS) / 4u ||
+            i == (PVR_CHIP_REVISION - HW_REGS_PHYS) / 4u) continue;
         n++;
         if (shown < 8) shown++, sprintf_s(text + strlen(text), sizeof text - strlen(text), " %08x", HW_REGS_PHYS + i * 4u);
     }
@@ -236,6 +341,9 @@ static void hw_regs_report(void)
  * when the build has one (sdk/kamui_ta.c sets it), anything else is dropped, as the console's boot ROM and an unwired
  * area drop it; each area is logged once. a: the queue address; the 32 bytes the queue sent. */
 static PortSqSink g_sq_ta;
+/* game.json sq_queue_only: SQ0 and SQ1 as the hardware holds them (byte a & 63 of a store at a in the window), filled by every
+ * translated store into the window (tx/tc_rt_inline.h); a send away from RAM (port/tools/tx_sqfast.py) takes its queue's 32. */
+u8 port_sq_hw[64];
 static u32 g_sq_away_seen;
 
 void port_sq_set_ta(PortSqSink sink) { g_sq_ta = sink; }
@@ -254,6 +362,8 @@ void port_sq_away(u32 a, u32 qacr, const u32 *block)
 void guest_p4_report(void)
 {
     hw_regs_report();
+    guest_vram_report();
+    maple_bus_report();
     p4_blocks_report();
     aica_trap_report();
     u32 q0 = *(volatile u32 *)(uintptr_t)GUEST_P4_QACR0, q1 = *(volatile u32 *)(uintptr_t)GUEST_P4_QACR1;
@@ -272,6 +382,10 @@ u32 guest_fold(u32 addr)
     for (u32 i = 1; i < EXTRA_COUNT; i++) /* the extra RAM's P0 and P2 forms fold to its P1 form */
         if (addr - g_extra[i] < GUEST_RAM_SIZE) return addr - g_extra[i] + GUEST_EXTRA_BASE;
 #endif
+    if (g_rf_base) {
+        u32 a = (addr & 0x1fffffffu) | 0x80000000u;
+        if ((addr == (a & 0x1fffffffu) || addr == (a | 0x20000000u)) && guest_rf_stack_span(a)) return a;
+    }
     return addr;
 }
 
@@ -280,7 +394,8 @@ int guest_is_ram(u32 addr)
 #if PORT_EXTRA_RAM
     if (guest_fold(addr) - GUEST_EXTRA_BASE < GUEST_RAM_SIZE) return 1;
 #endif
-    return guest_fold(addr) - GUEST_RAM_BASE < GUEST_RAM_SIZE;
+    u32 a = guest_fold(addr);
+    return a - GUEST_RAM_BASE < GUEST_RAM_SIZE || guest_rf_stack_span(a);
 }
 
 int guest_load(u32 addr, const u8 *data, u32 size)

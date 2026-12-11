@@ -7,19 +7,44 @@
  * (tools/shader_convert.py, made_key), the name the offline pass gave its HLSL when it took it from the game's packs, so nothing here reads
  * microcode but to capture it. A key with no converted copy is logged once; with XB_SHADER_CAPTURE naming a folder, the container and
  * microcode go there for the next offline pass. 0 when the header holds no container */
+/* A container's magic: 102a1100 pixel, 102a1101 vertex (0x40 on those compiled at run time); older XDK builds' (Full Auto, 2417) 102a0e00 and 102a0e01,
+ * the same layout (tools/shader_decode.py container_at reads both) */
+static int container_magic(u32 w)
+{
+    return (w & ~0x41u) == 0x102A1100u || (w & ~0x41u) == 0x102A0E00u;
+}
+
+static u32 container_key(u32 c, u32 code, u32 h);
+
 static u32 made_shader_key(u32 h)
+{
+    u32 c, code;
+    static unsigned said_bad;
+    if (!h) return 0;
+    c = h + ((rd32(h) & 15) == 6 ? 0x368 : 0x28);
+    code = rd32(h + ((rd32(h) & 15) == 6 ? 0x20 : 0x18));
+    if ((rd32(h) & 15) < 6 || (rd32(h) & 15) > 7 || !container_magic(rd32(c))) {   /* 1 a vertex shader; 0x40 on those the game compiles at run time */
+        if (said_bad++ < 16)
+            port_log("d3d shader header %08x has no container: %08x %08x %08x %08x %08x %08x %08x %08x | +28 %08x %08x %08x %08x | +368 %08x %08x %08x %08x\n", h,
+                rd32(h), rd32(h + 4), rd32(h + 8), rd32(h + 12), rd32(h + 16), rd32(h + 20), rd32(h + 24), rd32(h + 28),
+                rd32(h + 0x28), rd32(h + 0x2c), rd32(h + 0x30), rd32(h + 0x34), rd32(h + 0x368), rd32(h + 0x36c), rd32(h + 0x370), rd32(h + 0x374));
+        return 0;
+    }
+    return container_key(c, code, h);
+}
+
+/* The key of the container at c with its microcode at code (h the header that holds it, for the log; 0 for none): see made_shader_key. 0 when c is no container */
+static u32 container_key(u32 c, u32 code, u32 h)
 {
     static u32 said[1024];
     static unsigned said_n;
-    u32 c, code, size, x, key = 2166136261u, i;
-    static unsigned said_bad;
+    u32 size, x, key = 2166136261u, i;
     static const char *s_env;
     static volatile long s_env_read;   /* read once: getenv each draw cost 0.5 ms a gameplay frame */
     const char *dir;
     static char own[300];
     if (!s_env_read) s_env = getenv("XB_SHADER_CAPTURE"), s_env_read = 1;
     dir = s_env;
-    if (!h) return 0;
     /* Without XB_SHADER_CAPTURE the data folder's shader_capture keeps them, so every run (the user's too) gathers the shaders the game made that
      * the build has no copy of, and the next build converts them (the user's run of 2026-11-12: 9 such keys, 90,000 draws left black or missing,
      * one in the opening scene). XB_SHADER_CAPTURE=0 turns it off. A few KB a shader, each once */
@@ -28,15 +53,7 @@ static u32 made_shader_key(u32 h)
         if (!own[0]) sprintf_s(own, sizeof own, "%s\\shader_capture", host_data_folder()), port_create_directory(own, 0);
         dir = own;
     }
-    c = h + ((rd32(h) & 15) == 6 ? 0x368 : 0x28);
-    code = rd32(h + ((rd32(h) & 15) == 6 ? 0x20 : 0x18));
-    if ((rd32(h) & 15) < 6 || (rd32(h) & 15) > 7 || (rd32(c) & ~0x41u) != 0x102A1100u) {   /* 1 a vertex shader; 0x40 on those the game compiles at run time */
-        if (said_bad++ < 16)
-            port_log("d3d shader header %08x has no container: %08x %08x %08x %08x %08x %08x %08x %08x | +28 %08x %08x %08x %08x | +368 %08x %08x %08x %08x\n", h,
-                rd32(h), rd32(h + 4), rd32(h + 8), rd32(h + 12), rd32(h + 16), rd32(h + 20), rd32(h + 24), rd32(h + 28),
-                rd32(h + 0x28), rd32(h + 0x2c), rd32(h + 0x30), rd32(h + 0x34), rd32(h + 0x368), rd32(h + 0x36c), rd32(h + 0x370), rd32(h + 0x374));
-        return 0;
-    }
+    if (!container_magic(rd32(c))) return 0;
     size = rd32(c + 4);
     x = rd32(c + 8);
     for (i = 0; i < size; i++) key = (key ^ rd8(c + i)) * 16777619u;
@@ -47,7 +64,7 @@ static u32 made_shader_key(u32 h)
         if (said[i] == key) return key;
     if (said_n < sizeof said / sizeof *said) said[said_n++] = key;
     if (xb_shader_find(key)) return key;
-    port_log("d3d shader header %08x: %s container %08x has no converted copy (%u bytes, microcode %u at %08x)\n", h, rd8(c + 3) & 1 ? "vertex" : "pixel", key, size, x, code);
+    port_log("d3d shader header %08x (container %08x): %s container %08x has no converted copy (%u bytes, microcode %u at %08x)\n", h, c, rd8(c + 3) & 1 ? "vertex" : "pixel", key, size, x, code);
     if (dir) {
         char path[260];
         FILE *f;
@@ -59,6 +76,18 @@ static u32 made_shader_key(u32 h)
         }
     }
     return key;
+}
+
+/* A shader the kit's create made (xb_d3d_res.h 821cd9a0, xb_d3d_draw.h 821cd7b8) from a container that is no row of the build's table by address: one the
+ * game read at run time. Full Auto reads all of its shaders from vshaders.dat into one buffer and makes each from there, so by its first draw the address
+ * holds another. Its row is the container's key, taken while the bytes are there, the microcode right after the container (as in the packs) */
+static void made_from_container(u32 guest, u32 f)
+{
+    XbRes *r = find_res(guest);
+    u32 key;
+    if (!r || !f || xb_shader_find(f) || !container_magic(rd32(f))) return;
+    key = container_key(f, f + rd32(f + 4), 0);
+    if (key) r->arg[0] = key;
 }
 
 /* A 16-bit float's value */
@@ -92,6 +121,20 @@ static int fetch_components(u32 at, u32 w1, float c[4])
             if (!whole) c[i] = sgn ? (c[i] < -32767.0f ? -1.0f : c[i] / 32767.0f) : c[i] / 65535.0f;
         }
         return 1;
+#if defined(XB_D3D_HEADERS_2417) || defined(XB_D3D_STATES_3529)
+    case 7: case 16: case 17: {           /* 2_10_10_10, 10_11_11, and 11_11_10 */
+        const unsigned widths[3][4] = {{10, 10, 10, 2}, {11, 11, 10, 0}, {10, 11, 11, 0}};
+        const unsigned *width = widths[fmt == 7 ? 0 : fmt - 15];
+        x = rd32(at);
+        for (i = 0; i < 4 && width[i]; i++) {
+            u32 sign = 1u << (width[i] - 1), mask = 2u * sign - 1u, v = x & mask;
+            c[i] = sgn ? (float)((int)(v ^ sign) - (int)sign) : (float)v;
+            if (!whole) c[i] = sgn ? fmaxf(-1.0f, c[i] / (float)(sign - 1u)) : c[i] / (float)mask;
+            x >>= width[i];
+        }
+        return 1;
+    }
+#endif
     case 6:                               /* 8-bit integers: four */
         x = rd32(at);
         for (i = 0; i < 4; i++) {
@@ -102,6 +145,20 @@ static int fetch_components(u32 at, u32 w1, float c[4])
         return 1;
     }
     return 0;
+}
+
+/* Patched fetches bring their own EXP_ADJUST. Scale decoded lanes before applying the destination selects. */
+static int fetch_adjusted(u32 at, u32 w1, float c[4])
+{
+    if (!fetch_components(at, w1, c)) return 0;
+    const u32 exp = (w1 >> 24) & 63u, fmt = (w1 >> 16) & 63u;
+    if (exp) {
+        const unsigned n = fmt == 36 ? 1u : fmt == 25 || fmt == 31 || fmt == 37 ? 2u
+                           : fmt == 16 || fmt == 17 || fmt == 57 ? 3u : 4u;
+        const float scale = ldexpf(1.0f, (int)(exp ^ 32u) - 32);
+        for (unsigned i = 0; i < n; ++i) c[i] *= scale;
+    }
+    return 1;
 }
 
 /* 0 for a draw to skip: a made shader with no converted copy (made_shader_key logged it) */
@@ -153,14 +210,14 @@ static void th_state_store(u32 entry, const TcArgs *a, int replaying)
 }
 
 /* SetRenderTarget's colour info: RB_COLOR_INFO, which the XDK keeps in a surface header's +0x1c and Too Human's SetRenderTarget (8274e890) copies into
- * the device's registers. Its bits 20..25 are the target's own exponent bias, handed to the host (used with XB_COGBOX_RT_BIAS=1). A header the kit made
+ * the device's registers. Its bits 20..25 are the target's own exponent bias, handed to the host (applied unless XB_COGBOX_RT_BIAS=0). A header the kit made
  * has none (0). Each distinct value is logged once */
 static void th_target_bias(u32 idx, u32 surf, u32 ci)
 {
     static u32 said[32];
     unsigned i;
     int fmt = surf && !find_res(surf) ? (int)((ci >> 16) & 15u) : -1;   /* a header the kit made: its format unknown, its output left unclamped */
-    if (!surf || find_res(surf)) ci = 0;
+    if (!surf) ci = 0; else if (find_res(surf)) ci &= 0x3f00000u;   /* a header the kit made: only the exponent bias CreateRenderTarget kept */
     for (i = 0; i < 32 && said[i] && said[i] != (ci | 1u); i++) {}
     if (surf && i < 32 && !said[i]) {
         said[i] = ci | 1u;
@@ -177,7 +234,7 @@ int xb_lib_entry(u32 target, const TcArgs *a, u64 *r3, f64 *f1);
 static u32 fetch_stride(void)
 {
     const XbShader *vs = xb_shader_find(s_vs_container);
-    if (!vs || !vs->fetch[0] || !s_bound_vs) return 0;
+    if (!vs || !vs->fetch[0] || !s_bound_vs || find_res(s_bound_vs)) return 0;   /* a header the kit made has no microcode address at +0x20 */
     return (rd32(rd32(s_bound_vs + 0x20) + vs->fetch[0] - 1 + 8) & 255u) * 4u;
 }
 
@@ -195,13 +252,13 @@ static u32 stream0_at(u32 b, u32 *size, u32 stride)
 {
     static int mode = -1;
     static unsigned said;
-    u32 hdr = (rd32(b + 24) & ~3u) + s_stream[0].offset, w0 = s_fetch_dev ? rd32(s_fetch_dev + 8u * 0xefu) : 0, w1 = s_fetch_dev ? rd32(s_fetch_dev + 8u * 0xefu + 4u) : 0;
+    u32 hdr = (rd32(b + HDR_BUF_DATA) & ~3u) + s_stream[0].offset, w0 = s_fetch_dev ? rd32(s_fetch_dev + 8u * 0xefu) : 0, w1 = s_fetch_dev ? rd32(s_fetch_dev + 8u * 0xefu + 4u) : 0;
     u32 dev = (w0 & 0x1ffffffcu) ? (w0 & 0x1ffffffcu) | 0x20000000u : 0, fs = fetch_stride();
     if (mode < 0) {
         const char *e = getenv("XB_STREAM0_DEV");
         mode = e && *e == '1';
     }
-    *size = ((rd32(b + 28) >> 2) & 0xffffffu) * 4u;
+    *size = ((rd32(b + HDR_BUF_DATA + 4u) >> 2) & 0xffffffu) * 4u;
     if (g_fcap_on) {   /* the device's vertex fetch constants of streams 0..9 (+8 * (0xef - stream)), both words, for the record */
         u32 sl[20], k;
         for (k = 0; k < 20; k++) sl[k] = s_fetch_dev ? rd32(s_fetch_dev + 8u * (0xefu - k / 2u) + 4u * (k & 1u)) : 0;
@@ -210,7 +267,7 @@ static u32 stream0_at(u32 b, u32 *size, u32 stride)
     if (dev && ((hdr & 0x1ffffffcu) | 0x20000000u) != dev) {
         if (said++ < 12)
             port_log("d3d draw: stream 0 at %08x (SetStreamSource %08x + %u, %u bytes, stride %u) but the device's fetch constant says %08x %08x (%u bytes; shader fetch stride %u), shader %08x/%08x, frame %u%s\n",
-                     hdr, rd32(b + 24), s_stream[0].offset, *size, stride, w0, w1, ((w1 >> 2) & 0xffffffu) * 4u, fs, s_vs_container, s_ps_container, s_frame, mode ? ": the device's taken" : "");
+                     hdr, rd32(b + HDR_BUF_DATA), s_stream[0].offset, *size, stride, w0, w1, ((w1 >> 2) & 0xffffffu) * 4u, fs, s_vs_container, s_ps_container, s_frame, mode ? ": the device's taken" : "");
         if (mode) {
             *size = ((w1 >> 2) & 0xffffffu) * 4u;
             return dev;
@@ -309,32 +366,83 @@ static u32 idx_top(u32 at, u32 n, u32 wide)
     return top;
 }
 
-static int check_indexed(u32 b, u32 ib, u32 first, u32 n, u32 base, u32 stride, u32 wide, u32 data, u32 vat, u32 vsize)
+static __declspec(thread) struct { u32 at, wide, cut, first; int active; } s_strip;
+
+static u32 draw_index_at(u32 at, u32 i, u32 wide)
 {
-    u32 isize = rd32(ib + 0x1cu), i, idx, top = 0, offset = 0;
+    return wide ? rd32(at + 4u * i) : rd16(at + 2u * i);
+}
+
+/* Restart splits a triangle strip into independent strips, each starting with even winding. Issue them as
+ * one indexed triangle list. The conversion uses the first real vertex for the discarded restart entries. */
+static const u32 *strip_triangles(u32 n, const u32 *rows, u32 *count)
+{
+    static __declspec(thread) u32 *indices, room;
+    u32 start = 0, i;
+    if (n > room) {
+        u32 *p = (u32 *)realloc(indices, (size_t)n * 3u * sizeof *indices);
+        if (!p) xb_stop("d3d_draw", "no memory for a restarted triangle strip", n);
+        indices = p;
+        room = n;
+    }
+    *count = 0;
+    for (i = 0; i < n; i++) {
+        if (draw_index_at(s_strip.at, i, s_strip.wide) == s_strip.cut) start = i + 1;
+        else if (i - start >= 2) {
+            u32 a = i - 2, b = i - 1, c = i;
+            if ((i - start) & 1u) b = i, c = i - 1;
+            indices[(*count)++] = rows ? rows[a] : a;
+            indices[(*count)++] = rows ? rows[b] : b;
+            indices[(*count)++] = rows ? rows[c] : c;
+        }
+    }
+    return indices;
+}
+
+static int check_indexed(u32 b, u32 ib, u32 first, u32 n, u32 base, u32 stride, u32 wide, u32 data, u32 vat, u32 vsize, u32 prim)
+{
+    u32 isize = rd32(ib + HDR_BUF_DATA + 4u), i, idx, top = 0, offset = 0;
+    u32 at = data + (first << (wide ? 2 : 1)), first_real = 0, cut = 0, cuts = 0;
     static unsigned said_i, said_v, said_gone;
-    if (!guest_readable(data + (first << (wide ? 2 : 1)), n << (wide ? 2 : 1))) {
+    s_strip.active = 0;
+    if (!guest_readable(at, n << (wide ? 2 : 1))) {
         xb_fcap_skip("indices not in committed guest memory", s_vs_container, s_ps_container);
         if (said_gone++ < 8) port_log("d3d indexed draw skipped: indices %u..%u (%s) at %08x are not committed guest memory\n", first, first + n, wide ? "32-bit" : "16-bit", data);
         return 0;
     }
     if (((first + n) << (wide ? 2 : 1)) > isize && said_i++ < 8)
         port_log("d3d indexed draw: indices %u..%u (%s) past the index buffer's %u bytes, header %08x data %08x (drawn, as the GPU does)\n", first, first + n, wide ? "32-bit" : "16-bit", isize, rd32(ib), data);
-    if (idx_kept_min()) top = idx_top(data + (first << (wide ? 2 : 1)), n, wide);   /* XB_IDX_KEPT */
-    else
+    if (prim == 6u && xb_rs(328)) {   /* PrimitiveResetEnable and PrimitiveResetIndex */
+        cut = xb_rs(332);
+        first_real = cut;
         for (i = 0; i < n; i++) {
-            idx = wide ? rd32(data + (first + i) * 4) : (u32)rd16(data + (first + i) * 2);
-            if (idx > top) top = idx;
+            idx = draw_index_at(at, i, wide);
+            if (idx == cut) cuts++;
+            else {
+                if (first_real == cut) first_real = idx;
+                if (idx > top) top = idx;
+            }
         }
-    if (offset + (base + top + 1) * stride > vsize && said_v++ < 8)
+        if (cuts == n) return 0;
+    } else if (stride) top = idx_kept_min() ? idx_top(at, n, wide) : idx_top_loop(at, n, wide);
+    if (stride && offset + (base + top + 1) * stride > vsize && said_v++ < 8)
         port_log("d3d indexed draw: vertex %u (base %u, highest index %u) of stride %u at %08x past the vertex buffer's %u bytes (fetch %08x %08x), %u indices from %u, %s, index data %08x, shader %08x/%08x (drawn, as the GPU does)\n",
-                 base + top, base, top, stride, vat, vsize, rd32(b + 24), rd32(b + 28), n, first, wide ? "32-bit" : "16-bit", data, s_vs_container, s_ps_container);
+                 base + top, base, top, stride, vat, vsize, rd32(b + HDR_BUF_DATA), rd32(b + HDR_BUF_DATA + 4u), n, first, wide ? "32-bit" : "16-bit", data, s_vs_container, s_ps_container);
     /* The vertices must be in memory too: at frames 504-552, loading the town, a command buffer replayed on the render thread gathered from a vertex
      * buffer already given back (faults at 3882fa70, 38d28bd0, 3928f944, all inside memory handed out). Skipped like absent indices */
-    if (!guest_readable(vat + offset + base * stride, (top + 1) * stride)) {
+    if (stride && !guest_readable(vat + offset + base * stride, (top + 1) * stride)) {
         xb_fcap_skip("vertices not in committed guest memory", s_vs_container, s_ps_container);
         if (said_gone++ < 8) port_log("d3d indexed draw skipped: vertices %u..%u of stride %u at %08x are not committed guest memory\n", base, base + top, stride, vat);
         return 0;
+    }
+    if (cuts) {
+        static int said_strip;
+        s_strip.at = at;
+        s_strip.wide = wide;
+        s_strip.cut = cut;
+        s_strip.first = first_real;
+        s_strip.active = 1;
+        if (!said_strip++) port_log("d3d strip restart: %u cuts at index %08x in %u entries\n", cuts, cut, n);
     }
     return 1;
 }

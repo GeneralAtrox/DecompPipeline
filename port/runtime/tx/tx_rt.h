@@ -18,6 +18,7 @@ typedef struct {
     uint32_t s[8];
     uint32_t rlo[4];
 } PortTcArgs;
+uint32_t port_tx_branch_target(uint32_t target, PortTcArgs *args); /* a direct branch or argument-setting thunk */
 const PortTcArgs *port_hook_args(void); /* in a before hook: the arguments of the call */
 
 typedef struct {
@@ -26,8 +27,12 @@ typedef struct {
 } PortTcRet;
 
 typedef void (*PortTcGlue)(const PortTcArgs *a, PortTcRet *o);
+float port_tx_fr_arg(int reg);
+void port_tx_scratch_result(PortTcRet *o);
 /* A call to one of the boot ROM's system-call entries (runtime/bios_dc.c): 1 when answered (o set), else 0. */
 int port_bios_call(uint32_t target, const PortTcArgs *a, PortTcRet *o);
+void port_tx_interrupt_call(uint32_t target); /* no arguments, preserves the interrupted call's state */
+void port_gdfs_server_scope(int delta); /* generated guest GDFS server entry (+1) and return (-1) */
 
 typedef struct {
     uint32_t addr;
@@ -70,8 +75,12 @@ uint32_t port_tx_stack_word(const PortTcArgs *a, uint32_t off);
 extern uint32_t port_sh4_fr[16];
 extern uint32_t port_sh4_gs[7];
 extern uint32_t port_sh4_ro[4];
+extern uint32_t port_sh4_lo[4];
 extern volatile int port_tx_spin_on;
+extern uint32_t port_tx_spin_bits, port_tx_spin_mask; /* tx_spin.c: rd32's out-of-line pattern (SPG_STATUS, spin words) */
 uint32_t port_tx_rd32_slow(uint32_t addr);
 uint32_t port_tx_spin_read(uint32_t addr, uint32_t value); /* tx_spin.c: rd32's value through the spin words */
+extern uint32_t port_tx_call_seq; /* tx_rt.c's guest calls so far; tx_spin.c: a call made after one ended, a poll */
+void port_tx_poll_call(uint32_t target, const PortTcArgs *a, uint32_t r0, uint32_t seq);
 
 #endif

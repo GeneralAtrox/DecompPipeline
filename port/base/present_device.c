@@ -1,7 +1,8 @@
 /* The Direct3D 11 device and its swap chain on the host's window (base/host_window.cpp: full screen borderless at
  * the desktop mode by default, --window for a window). The device is on the high-performance adapter (--warp: the
  * WARP software rasterizer, the same images on any machine); --headless opens no window and draws only the frame
- * target. Everything runs on the game thread, which is the thread that made the window. */
+ * target. Everything runs on the game thread, which is the thread that made the window (a console whose game shows its
+ * frames from another thread than the one that made the device opens the window there: present_window_later.c). */
 #include <stdlib.h>
 #include <string.h>
 #include "present.h"
@@ -102,7 +103,7 @@ static void log_drawing_on(ID3D11Device *dev)
     IDXGIDevice_Release(xd);
 }
 
-static int create_device(IDXGIFactory2 *factory)
+int gfx_make_device(IDXGIFactory2 *factory)
 {
     static const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
     IDXGIFactory6 *f6 = NULL;
@@ -131,7 +132,7 @@ static int create_device(IDXGIFactory2 *factory)
     return 1;
 }
 
-static int create_swap_chain(IDXGIFactory2 *factory)
+int gfx_make_swap_chain(IDXGIFactory2 *factory)
 {
     HWND hwnd = (HWND)host_window_hwnd();
     IDXGIFactory5 *f5 = NULL;
@@ -183,7 +184,7 @@ static LARGE_INTEGER g_window_qpc;
 static double g_window_after_ms; /* the window made, ms after the process started */
 static int g_game_shown;
 
-static void window_made(void)
+void gfx_window_made(void)
 {
     FILETIME created, x1, x2, x3, now;
     QueryPerformanceCounter(&g_window_qpc);
@@ -204,7 +205,7 @@ static double ms_since_window(void)
     return (double)(now.QuadPart - g_window_qpc.QuadPart) * 1000.0 / (double)f.QuadPart;
 }
 
-static void startup_present(void)
+void gfx_startup_present(void)
 {
     float c[4];
     u32 b = gfx_border();
@@ -247,16 +248,16 @@ int gfx_init(void)
     } else if (!host_window_open(port_console.game, &g_gfx.out_w, &g_gfx.out_h, &g_gfx.fullscreen)) {
         return 0;
     } else {
-        window_made();
+        gfx_window_made();
     }
     if (FAILED(CreateDXGIFactory2(0, &IID_IDXGIFactory2, (void **)&factory))) {
         port_log("gfx: CreateDXGIFactory2 failed\n");
         return 0;
     }
-    ok = create_device(factory) && (g_gfx.headless || create_swap_chain(factory)) &&
+    ok = gfx_make_device(factory) && (g_gfx.headless || gfx_make_swap_chain(factory)) &&
          gfx_resize(g_gfx.out_w, g_gfx.out_h);
     IDXGIFactory2_Release(factory);
-    if (ok && g_gfx.swap) startup_present();
+    if (ok && g_gfx.swap) gfx_startup_present();
     if (ok)
         port_log("gfx: output %ux%u, frame %ux%u%s\n", g_gfx.out_w, g_gfx.out_h, g_gfx.frame_w, g_gfx.frame_h,
                  g_gfx.headless ? " (headless)" : g_gfx.tearing ? ", tearing allowed" : "");
@@ -282,7 +283,7 @@ int gfx_init_device(ID3D11Device *dev)
     } else if (!host_window_open(port_console.game, &g_gfx.out_w, &g_gfx.out_h, &g_gfx.fullscreen)) {
         return 0;
     } else {
-        window_made();
+        gfx_window_made();
     }
     ID3D11Device_AddRef(dev);
     g_gfx.dev = dev;
@@ -303,9 +304,9 @@ int gfx_init_device(ID3D11Device *dev)
         port_log("gfx: the game's device gives no DXGI factory for a swap chain\n");
         return 0;
     }
-    ok = (g_gfx.headless || create_swap_chain(factory)) && gfx_resize(g_gfx.out_w, g_gfx.out_h);
+    ok = (g_gfx.headless || gfx_make_swap_chain(factory)) && gfx_resize(g_gfx.out_w, g_gfx.out_h);
     if (factory) IDXGIFactory2_Release(factory);
-    if (ok && g_gfx.swap) startup_present();
+    if (ok && g_gfx.swap) gfx_startup_present();
     if (ok)
         port_log("gfx: output %ux%u, frame %ux%u%s\n", g_gfx.out_w, g_gfx.out_h, g_gfx.frame_w, g_gfx.frame_h,
                  g_gfx.headless ? " (headless)" : g_gfx.tearing ? ", tearing allowed" : "");

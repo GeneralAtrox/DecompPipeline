@@ -70,6 +70,6 @@ def check_folder(osname, label, p):
 
 
 if __name__ == "__main__":
-    assert rjoin("C:\\P\\G\\", ".work", "fetch") == "C:\\P\\G\\.work\\fetch" and rjoin("/h/u/G/", ".work") == "/h/u/G/.work"
-    assert str(rp("/a/b").parent) == "/a" and str(rp("C:\\a\\b").parent) == "C:\\a"
+    assert rjoin("D:\\P\\G\\", ".work", "fetch") == "D:\\P\\G\\.work\\fetch" and rjoin("/h/u/G/", ".work") == "/h/u/G/.work"
+    assert str(rp("/a/b").parent) == "/a" and str(rp("D:\\a\\b").parent) == "D:\\a"
     print("ok")

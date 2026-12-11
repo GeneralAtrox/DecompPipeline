@@ -259,6 +259,7 @@ extern "C" void host_online_match(int hosting, const char *status)
     g_now = std::string("Now: ") + (status ? status : "");
     g_run = hosting ? "on" : "join";
     g_lock = "locked during online play: it would change the game for both players";
+    port_speed_allow(0); /* fast forward and Game speed: never online (speed.c) */
     game_log_line("online: %s; the menu's entries that would change the game are locked until this run ends", g_now.c_str());
 }
 

@@ -64,7 +64,7 @@ def settings(name, bucket, prefix):
         gm_hosts.update(name, disc_bucket=None, disc_prefix=None)
         return "No disc bucket: discs are sent from this laptop."
     if not BUCKET.fullmatch(bucket):
-        raise ValueError("The bucket name looks like my-discs-123456789012 (lower case letters, digits, dots and dashes).")
+        raise ValueError("The bucket name looks like phangrade-discs-123456789012 (lower case letters, digits, dots and dashes).")
     if not PREFIX.fullmatch(prefix) or ".." in prefix:
         raise ValueError("The prefix is a folder name in the bucket, for example dreamcast (letters, digits, spaces and . _ - /).")
     gm_hosts.update(name, disc_bucket=bucket, disc_prefix=prefix or None)
@@ -353,7 +353,8 @@ def main():
     ap.add_argument("--region", default="")
     ap.add_argument("--disc", required=True)
     ap.add_argument("--root", default="", help="the Dreamcast Integrations folder when this kit copy has no machines.local.json")
-    ap.add_argument("--dest", default="C:\\Projects\\Phangrade\\Integrations\\DreamCast\\<Game>")
+    ap.add_argument("--dest", default=r"<Phangrade>\Integrations\DreamCast\<Game>",
+                    help="the game folder on the server: a placeholder until it is given")
     a = ap.parse_args()
     try:
         disc = Path(a.disc)

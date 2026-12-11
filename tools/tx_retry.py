@@ -12,7 +12,11 @@ cost 13 CPU-s, and every FAIL was judged twice) runs the translate step again (r
   or none kept): translated here, all of them, through core/translate_stage.translate (the kept child), nothing judged;
 and leaves a PASS whose C is unchanged alone (the same C, the same verdict). The judge is translate_backlog --record
 --rows over that list (Run.translate_chunk), so the newer row wins as for any pass; the stamp is written once it ends.
-NOVECTORS and NEEDS_INPUTS rows wait for vectors, not the translator: left alone. The verdict ("N retried after a
+NOVECTORS and NEEDS_INPUTS rows wait for vectors, not the translator: left alone. So does any row whose harness has
+no judge inputs here (no vectors.txt, or fewer than min_valid_vectors valid per set: judgeable()): a workspace judged
+elsewhere and copied without its vectors and runs/ (Sonic Adventure 2's 1ST_READ, translated on AWS, 868 of 5,864
+harnesses with vectors here, 2026-12-10) had all 5,617 PASS rows retried, judged NOVECTORS, the newer row won, and the
+NOVECTORS pass re-prepared them in Ghidra for hours, so the stage never reached the overlay workspaces. The verdict ("N retried after a
 translator change: X now pass, Y of them passed before") goes to the run's log, state/wave_game.json "tx_retry" and the
 summary. Cost (Dynamite Cop, 5,676 functions): one translation each, about a minute, plus the judge of the retried.
 
@@ -73,7 +77,10 @@ def plan(scope, jobs):
     if out["same"]:
         return out
     rows = wave_game.translate_rows(paths.ROOT)
+    mv = cfg["min_valid_vectors"]
     scope = [a for a in scope if a in rows and (paths.HARNESS / a / "meta.json").is_file()]
+    blind = [a for a in scope if not judgeable(paths, a, mv)]  # a judge here could only say NOVECTORS: row kept
+    scope = [a for a in scope if a not in set(blind)]
     fails = [a for a in scope if rows[a][0] in RETRY]
     passes = [a for a in scope if rows[a][0] == "PASS"]
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="tx_retry_", dir=paths.STATE))
@@ -90,7 +97,15 @@ def plan(scope, jobs):
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return dict(out, retry=sorted(set(fails) | set(changed)), fails=len(fails), passes=len(passes),
-                changed=changed)
+                changed=changed, blind=len(blind))
+
+
+def judgeable(paths, a, mv):
+    """Whether a's harness holds what the judge needs here: vectors.txt, and at least mv valid vectors in each set
+    (translate_backlog's NOVECTORS test, over oracle_summary.json)."""
+    h = paths.HARNESS / a
+    s = paths.read_json(h / "oracle_summary.json") or {}
+    return (h / "vectors.txt").is_file() and s.get("dev_valid", 0) >= mv and s.get("hidden_valid", 0) >= mv
 
 
 def reopen(run):
@@ -116,7 +131,8 @@ def retry(run, per, fn_s):
     if todo:
         before = wave_game().translate_rows(run.ws)
         run.log(f"translate: translator changed: {len(todo)} retried ({p['fails']} FAIL/NOTRANSLATE rows, "
-                f"{len(p['changed'])} of {p['passes']} PASS rows whose C changed)")
+                f"{len(p['changed'])} of {p['passes']} PASS rows whose C changed); {p.get('blind', 0)} row(s) kept "
+                f"as recorded, their harness has no judge inputs here (no vectors)")
         rc = run.translate_chunk(todo, per, fn_s)
         if rc != 0:
             raise SystemExit(f"translate_backlog.py ended rc {rc} in the translator-change retry: see {run.log_file}")
@@ -124,6 +140,9 @@ def retry(run, per, fn_s):
         ok = [a for a in todo if (now.get(a) or ("",))[0] == "PASS"]
         was = sum(1 for a in ok if (before.get(a) or ("",))[0] == "PASS")
         lost = [a for a in todo if (before.get(a) or ("",))[0] == "PASS" and a not in ok]
+        blinded = [a for a in lost if (now.get(a) or ("",))[0] == "NOVECTORS"]
+        assert not blinded, (f"tx_retry: {len(blinded)} PASS row(s) re-judged with no vectors ({blinded[:5]}): "
+                             "judgeable() should have kept them")
         msg = (f"{len(todo)} retried after a translator change: {len(ok)} now pass ({len(ok) - was} newly, {was} "
                f"passed before with other C)" + (f"; {len(lost)} passed before and do not now: {lost[:10]}" if lost
                                                  else ""))

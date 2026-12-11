@@ -31,7 +31,7 @@ def worker(spec):
     from core.lint import lint  # noqa: E402
     from ppctranslate import returns, workspace  # noqa: E402
     from ppctranslate.translate import TranslateError, translate_function  # noqa: E402
-    ws = workspace.Workspace(spec["ws"])
+    ws = workspace.Workspace(spec["ws"], generic_signatures=spec.get("generic_signatures", False))
     kinds = returns.analyse(ws, spec["cache"])
     cdir = pathlib.Path(spec["cdir"])
     with open(spec["log"], "a", encoding="utf-8") as log:
@@ -70,7 +70,7 @@ def read_log(p):
     return rows, started
 
 
-def translate_all(ws, addrs, out, workers, wtimeout):
+def translate_all(ws, addrs, out, workers, wtimeout, *, generic_signatures=False):
     cdir = out / "c"
     cdir.mkdir(parents=True, exist_ok=True)
     parts = [addrs[k::workers] for k in range(workers)]
@@ -82,7 +82,8 @@ def translate_all(ws, addrs, out, workers, wtimeout):
         if log.exists():
             log.unlink()
         while todo:
-            spec = {"ws": str(ws), "cdir": str(cdir), "log": str(log), "addrs": todo, "cache": str(out / "cache")}
+            spec = {"ws": str(ws), "cdir": str(cdir), "log": str(log), "addrs": todo, "cache": str(out / "cache"),
+                    "generic_signatures": generic_signatures}
             try:
                 subprocess.run([sys.executable, __file__, "--worker", json.dumps(spec)], timeout=wtimeout,
                                capture_output=True, text=True)

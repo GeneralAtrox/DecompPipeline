@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "xb.h"
+#include "xb_game.h"
 #include "console.h"
 #include "game_log.h"
 #include "scene_dump.h"
@@ -23,6 +24,7 @@ void xb_report(void)
     char p[540];
     unsigned i;
     port_log("touched %u of %u translated functions\n", xb_touched(), xb_fn_count);
+    port_log("d3d: %u draws since start\n", xb_gpu_draw_count(0));
     sprintf_s(p, sizeof p, "%s.touched", port_log_path());
     if (!fopen_s(&f, p, "w") && f) {
         for (i = 0; i < xb_fn_count; i++)
@@ -69,9 +71,12 @@ void port_exit(const char *why, int code)
 {
     static LONG exiting;
     if (InterlockedExchange(&exiting, 1)) return;
-    port_log("exit: %s (%d) after %u frames\n", why, code, xb_frame_number());
+    /* The base's exit line, the same text on every console (port/runtime/main.c; onboard_dc_bootsplit.EXIT_LINE reads it). A vertical blank
+     * here is a frame the game swapped (xb_frame_number, port_vblank_count) */
+    port_log("EXIT: %s after %u vertical blanks (code %d)\n", why, xb_frame_number(), code);
     if (xb_vmx_mode == 2) vmx_check_report("exit");
     xb_report();
+    xb_wait_report();   /* the nativiser's wait_loops: nothing when no loop was passed */
     xb_prof_write();
     xb_sound_close();
     play_stats_report();
@@ -123,18 +128,36 @@ static DWORD WINAPI sampler(LPVOID p)
     }
 }
 
-/* The kernel's KeTimeStampBundle, which the game's GetTickCount (821b8b48) reads straight from memory, so no call asks the kit: the game's 3-second
- * wait after it creates its first save never ended while this stayed 0. Each frame, from the run's clock: +0 and +8 the times in 100 ns, +0x10 the milliseconds. */
+/* GetTickCount reads the kernel's KeTimeStampBundle from guest memory. The
+ * real-time clock keeps advancing when a title polls it before its next Swap. */
+static u32 s_time_stamp;
+
 static void time_stamp_update(void)
 {
-    static u32 at;
+    if (!s_time_stamp) return;
     u64 ms = tc_timebase() / 49875u;
-    for (unsigned i = 0; !at && i < xb_var_count; i++)
-        if (xb_var_table[i].ord == 173 && !strcmp(xb_lib_name[xb_var_table[i].lib], "xboxkrnl.exe")) at = xb_var_table[i].value;
-    if (!at) return;
-    wr64(at, ms * 10000u);
-    wr64(at + 8u, ms * 10000u);
-    wr32(at + 0x10u, (u32)ms);
+    wr64(s_time_stamp, ms * 10000u);
+    wr64(s_time_stamp + 8u, ms * 10000u);
+    wr32(s_time_stamp + 0x10u, (u32)ms);
+}
+
+static void CALLBACK time_stamp_timer(void *unused, BOOLEAN fired)
+{
+    (void)unused;
+    (void)fired;
+    time_stamp_update();
+}
+
+static void time_stamp_start(void)
+{
+    for (unsigned i = 0; !s_time_stamp && i < xb_var_count; i++)
+        if (xb_var_table[i].ord == 173 && !strcmp(xb_lib_name[xb_var_table[i].lib], "xboxkrnl.exe"))
+            s_time_stamp = xb_var_table[i].value;
+    if (!s_time_stamp) return;
+    time_stamp_update();
+    HANDLE timer;
+    if (!host_fixed_clock() && !CreateTimerQueueTimer(&timer, NULL, time_stamp_timer, NULL, 4, 4, WT_EXECUTEINTIMERTHREAD))
+        xb_stop("time_stamp", "cannot start the kernel clock", GetLastError());
 }
 
 /* Each shown frame ends here, on the thread that pumps the window: the base's per-frame work, then the wait for the blank (the
@@ -142,6 +165,7 @@ static void time_stamp_update(void)
 void xb_tick_end(void)
 {
     u32 frame = xb_frame_number();
+    xb_xam_ui_tick(frame);
     game_log_poll(frame);
     scene_dump_poll(frame);
     {   /* XB_FCAP_AT=f[,f...] with XB_FCAP_DIR (bring-up): the frame capture of the frame after each, into XB_FCAP_DIR\fcap_<f>, several in one run (the
@@ -181,7 +205,7 @@ void xb_tick_end(void)
     else pace_next_tick(port_console.tick_hz, NULL);
     play_stats_wait(0);
     xb_pads_poll();
-    time_stamp_update();
+    if (host_fixed_clock()) time_stamp_update();
 }
 
 typedef struct KitRun {
@@ -200,6 +224,7 @@ static int kit_option(const char *a, const char *v, KitRun *r)
     else if (!strcmp(a, "--seconds")) r->seconds = (unsigned)atoi(v);
     else if (!strcmp(a, "--volume")) audio_set_volume(atoi(v), 0);
     else if (!strcmp(a, "--fixed-clock")) host_set_fixed_clock(atoi(v) != 0);
+    else if (!strcmp(a, "--wait-loops")) xb_wait_option(v);   /* the nativiser's wait_loops: pause (default) or off (xb_wait.c) */
     else if (!strcmp(a, "--game-dir") || !strcmp(a, "--save-dir")) (void)0;
     else return 0;
     return 2;
@@ -229,10 +254,17 @@ int port_main(int argc, char **argv)
         g_gfx.aspect_set = 1;
         g_gfx.aspect = 16.0f / 9.0f;
     }
+#ifdef XB_D3D_STATES_3529
+    /* The guest's submitting threads share the device context even in headless replays. */
+    gfx_lock_on();
+#endif
     if (!xb_mem_init(run.image, 0x82000000u)) {
         port_log("cannot set up guest memory from %s\n", run.image);
         return 2;
     }
+#ifdef XB_GAME_DIAGNOSTICS
+    XB_GAME_DIAGNOSTICS();
+#endif
     if (run.seconds) CreateThread(NULL, 0, watchdog, (LPVOID)(UINT_PTR)run.seconds, 0, NULL);
     { /* the vector helpers (runtime/xv_simd.h): SSE, unless XB_VMX_SCALAR=1 or the host lacks SSSE3 / SSE4.1 (cpuid 1: ecx 9,
        * 19); XB_VMX_CHECK=1 runs both and counts differing results (xb_vmx_check) */
@@ -255,7 +287,7 @@ int port_main(int argc, char **argv)
     xb_prof_start();
     /* No pad read here: the base decides once whether the host's devices can be read, at the first read, and before the window
      * opens the answer would be no for the whole run. xb_tick_end reads them. */
-    time_stamp_update();
+    time_stamp_start();
     memset(&a, 0, sizeof a);
     a.sp[0] = 0x700FFF00u;
     port_log("start %08x\n", run.entry);

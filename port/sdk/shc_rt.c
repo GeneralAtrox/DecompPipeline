@@ -1,14 +1,9 @@
 /* Platform layer: the SHC compiler's runtime helpers that have no readable C, written from their disassembly (any
  * SHC-built game links the same helpers). Needs from the game's headers: the registry names below (carried over to a
  * new game for byte-identical functions by xproject.py names), ShcDivResult {quot, rem}, g_errno and
- * SHC_ERRNO_DIV0.
- *
- * Shc_BlockCopy is the block move the compiler emits for a struct assignment: size bytes (r0) from src (r2) to dst
- * (r1); the original copies words, unrolled, and the sizes it gets are multiples of 4. */
+ * SHC_ERRNO_DIV0. Needs kit modules: shc_move. (Shc_BlockCopy, the struct-assignment block move, lives there) */
 #include "game.h"
 #include "platform.h"
-
-void Shc_BlockCopy(u32 size, void *dst, const void *src) { memmove(dst, src, size); }
 
 /* A second copy of the SHC library's memcpy, linked into Duck's movie library (FID memcpy, sh4nlfzz). */
 void *Sdk_MemCpyDuck(void *dst, const void *src, u32 n) { return memmove(dst, src, n); }

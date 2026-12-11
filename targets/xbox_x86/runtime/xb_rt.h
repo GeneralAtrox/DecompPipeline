@@ -5,6 +5,7 @@
    and reached only through rd and wr. Our own code: nothing here comes from another project. */
 #ifndef XB_RT_H
 #define XB_RT_H
+#include <setjmp.h>
 #include <stdint.h>
 
 typedef uint8_t u8;
@@ -31,6 +32,9 @@ typedef struct XbCpu {
     XbF80 st[8];                /* the x87 registers by physical number (xb_x87.h) */
     u32 fcw, fsw;               /* x87 control word; status word without TOP */
     u32 ftop, fempty;           /* top of the x87 stack; a bit per empty physical register */
+#ifdef XBP_PORT
+    u32 irq_disabled;           /* inverted EFLAGS.IF, so a zero-initialized port CPU starts with interrupts enabled */
+#endif
 } XbCpu;
 
 typedef struct XbEntry {
@@ -56,8 +60,34 @@ void xb_calli(XbCpu *c, u32 target, u32 site);
    not return. A port stops loudly; the judge drops the vector. */
 void xb_divide_fault(XbCpu *c, u32 addr);
 /* Taken at every backward jump: the judge's runner bounds a run with it; a port build defines it away. */
-void xb_tick(void);
-#define XB_TICK() xb_tick()
+void xb_tick(XbCpu *c, u32 esp); /* a backward jump: the port delivers interrupts here (esp: the live stack top) */
+#define XB_TICK() xb_tick(c, esp)
+
+/* The console's own instructions (lift_bits.py), which only port builds translate and the port's runtime answers:
+   int3 (kind 3) and hlt (0xf4) stop there; rdtsc, cpuid and the I/O ports answer as a retail console does. */
+/* port runtime (targets/xbox_x86/port/runtime/xbp_sj.c): a setjmp call site, translated to return a second time */
+jmp_buf *xb_sj_host(XbCpu *c);
+void xb_sj_mark(XbCpu *c);
+void xb_sj_landed(XbCpu *c);
+void xb_trap(XbCpu *c, u32 addr, u32 kind);
+u64 xb_rdtsc(void);
+void xb_cpuid(u32 leaf, u32 sub, u32 out[4]);
+u32 xb_port_in(u32 port, u32 bits);
+void xb_port_out(u32 port, u32 bits, u32 v);
+
+/* bsf and bsr of a value that is not zero. */
+static inline u32 xb_bsf(u32 v)
+{
+    u32 i = 0;
+    while (!(v & 1u)) v >>= 1, i++;
+    return i;
+}
+static inline u32 xb_bsr(u32 v)
+{
+    u32 i = 31;
+    while (!(v >> i)) i--;
+    return i;
+}
 
 /* PF: 1 when the low byte of v has an even number of 1 bits. */
 static inline u32 xb_par(u32 v)

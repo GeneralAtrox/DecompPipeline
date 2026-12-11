@@ -98,6 +98,16 @@ overlays only, and the C carries `tc_steps(K, S);` points (port/saturn/sat.h).
 - `--time-model calls` (sat_main.c) brings back the old model: `tc_steps` does nothing. `sat_steps_advance(n)` counts
   n steps from kit code, for a wait loop the kit skips.
 
+## Structured layout (`sh2translate/cfgstruct.py`)
+
+A function whose gotos the pattern rewrites (structure.py) do not all fit is laid out from its control flow graph:
+`cfggraph.py` (blocks, graph, dominators), `cfgtree.py` (the statement tree), `cfglower.py` (jumps to break, continue,
+copies, do-while(0), flag hops; render), `cfgsearch.py` (the cheapest layout), with `cfgstruct.structure_cfg` the entry.
+The search tries at most `SEARCH_TRIES` layouts and stops once `lower()` has read `SEARCH_WORK` statements over them
+(deterministic). Dragon Force II's 06036af8, a 383-block switch, read 63 million and took 120 s a search; every other
+function of Robo Pit, Saturn Bomberman, Dragon Force (main image and 17 overlays) and Dragon Force II reads at most 3.3
+million, and their C is byte-identical with the budget (2026-12-10). `tools/test_cfgsearch.py` checks it.
+
 ## Not supported
 
 - **Low work RAM in the readable stage.** The readable stage runs (runtime_rd, readable_task.md,

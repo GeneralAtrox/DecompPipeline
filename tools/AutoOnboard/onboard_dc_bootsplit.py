@@ -7,10 +7,11 @@ The gate: the boot stage's own build.py --run, with --stop-at at the pass line (
 blanks). The verdict waits only for it. The pass rule is unchanged (onboard_sat.ran_enough: an EXIT line and at least
 the pass line's vertical blanks, read from the run's log): a run that ends by itself before the pass line ends the same
 way with or without --stop-at, and its log is then the whole run (no gap boot needed).
-The gap boot: when the gate stopped at the pass line, the same port.exe runs again, the whole BOOT_RUN_S, in the
+The gap boot: when the gate stopped at the pass line, the same port.exe runs again, deep: to DEEP_VB vertical blanks (--stop-at), DEEP_S s of wall clock as its bound, in the
 background (tools/jobreg.py and tools/bounded.py, GAP_CAP), in port/build/onboard_gap. When it ends its log, the
 symbolized log, port.map and boot.bin replace onboard_run's, exactly where the single boot left them, and GAPS.md is
-written again if the gaps stage made one.
+refreshed. boot.json keeps the gate verdict and records the deep run's outcome and
+headless picture/input checks.
 The marker, port/build/onboard_run/gaps.json: {"state": pending | complete | failed, ...}. While a gap boot runs,
 onboard_run/port.log is absent (the gate's log is gate.log), so nothing reads a part of the list: the readers ask
 state() (GAPS.md says pending) or settled_log() (waits for the end, bounded). A pending marker whose job is gone or past
@@ -35,23 +36,42 @@ import time
 BOOT_DIR = "onboard"  # port/tools/build.py --build-dir: build/onboard*, never the user's build/x86
 SWITCH = "DP_BOOT_SPLIT"
 MARK, GATE_LOG, PID = "gaps.json", "gate.log", "gap.pid"
-GAP_CAP = 600  # seconds for the whole gap job: the run (BOOT_RUN_S + 60), symbolize (120), GAPS.md
+GAP_CAP = 900  # seconds for the whole gap job: the run (DEEP_S + 60), symbolize (120), the M2-M4 checks, GAPS.md
 STOPPED = "--stop-at reached"  # port/runtime/main.c port_exit's reason for --stop-at
 MOVED = ("port.log", "port_sym.log", "port.map", "boot.bin")
 ERROR_LINE = re.compile(r"error|fault|exception|must_work|stopped|missing|cannot|TIMEOUT|WATCHDOG", re.I)
 EXIT_LINE = re.compile(r"^EXIT: (.+?) after (\d+) vertical blanks", re.M)  # port/runtime/main.c
 STUB_LINE = re.compile(r"^STUB #(\d+) ([0-9a-f]{8}) (\S+)", re.M)  # port/runtime/port_stub.c
+NO_HOST_LINE = re.compile(r"^(?:tx: call|CALL) ([0-9a-f]{8})\b[^\n]*\bno host function\b", re.M | re.I)
+FAULT_LINE = re.compile(r"^FAULT [0-9a-f]{8}\b[^\n]*", re.M | re.I)
+SCENES_LINE = re.compile(r"^kamui_ta: vblank (\d+): (\d+) scenes drawn\b", re.M)
 TOOL = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(TOOL))
+from core.filelock import locked, read_json, write_atomic  # noqa: E402
+# The boot runs' presses (port/base/input_script.c --input), the same for every game: A, then Start, one every 2.5 s from
+# 5 s on, so a run gets past the screens that wait for a press (a memory-card notice, an intro movie, the title, the menus)
+# and its gaps come from what follows. Dynamite Cop (card dc-ingame7): A leaves the memory-card screen, the next press the
+# movie, Start the title. The presses go on to DEEP_VB, because the games reach play late (Dynamite Cop's mission after
+# vblank ~2,700, PenPen's race ~3,000-4,200, Hydro Thunder's ~1,300-2,400) and the A/Start alternation every 150 vblanks
+# carried all three through their menus. Scripted, so a run never reads the user's real input.
+DEEP_VB, DEEP_S = 4800, 170  # the gap boot's depth: it stops at DEEP_VB vertical blanks (fixed clock), --seconds is its wall bound
+PRESSES = ["--input", ",".join(f"{'START' if i % 2 else 'A'}@{300 + 150 * i}" for i in range((DEEP_VB - 300) // 150))]
 
 
 def port_log_facts(log):
-    """{exit, vertical blanks, stubs [(order, addr, name)], first error line} from a kit run's port.log."""
+    """Exit, progress, missing calls and faults from a kit run's port.log."""
     text = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
     ex = EXIT_LINE.findall(text)
     stubs = sorted((int(o), a, n) for o, a, n in STUB_LINE.findall(text))
     first = next((ln.strip() for ln in text.splitlines() if ERROR_LINE.search(ln) and not ln.startswith("STUB")), None)
-    return {"exit": ex[-1][0] if ex else None, "vb": int(ex[-1][1]) if ex else 0, "stubs": stubs, "first": first,
-            "scenes": len(re.findall(r"^ta: scene \d+", text, re.M))}
+    samples = SCENES_LINE.findall(text)
+    scenes = int(samples[-1][1]) if samples else 1 + max(map(int, re.findall(r"^ta: scene (\d+)", text, re.M)), default=-1)
+    progress = re.findall(r"\bvblank (\d+)\b", text)
+    vb = int(ex[-1][1]) if ex else 0
+    fault = FAULT_LINE.search(text)
+    return {"exit": ex[-1][0] if ex else None, "vb": vb, "stubs": stubs, "first": first, "scenes": scenes,
+            "progress": vb if ex else max(map(int, progress), default=0), "no_host": NO_HOST_LINE.findall(text),
+            "fault": fault[0] if fault else None}
 
 
 def on():
@@ -73,10 +93,7 @@ def gate_args():
 
 
 def _mark(port, **got):
-    f = rdir(port) / MARK
-    tmp = f.with_suffix(".tmp")
-    tmp.write_text(json.dumps(got, indent=1) + "\n", encoding="utf-8")
-    os.replace(tmp, f)
+    write_atomic(rdir(port) / MARK, json.dumps(got, indent=1) + "\n")
 
 
 def _alive(pid):
@@ -98,14 +115,11 @@ def _alive(pid):
 
 def state(port):
     """None (no split boot: today's single log), "complete", "pending" or "failed"."""
-    try:
-        m = json.loads((rdir(port) / MARK).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    m = read_json(rdir(port) / MARK, {})
     st = m.get("state")
     if st == "pending":
-        pid = rdir(port) / PID
-        gone = pid.is_file() and not _alive(int(pid.read_text().strip() or 0))
+        pid = read_pid(port)
+        gone = pid and not _alive(pid)
         if gone or time.time() > m.get("deadline", 0):
             return "failed"
     return st
@@ -117,6 +131,38 @@ def settle(port, wait=None):
     while state(port) == "pending" and time.time() < end:
         time.sleep(2)
     return state(port)
+
+
+def wait_in_press(port, remaining):
+    """Give a remote gap job the rest of the press, including its report write, when there is time."""
+    if remaining < 240:
+        return
+    pid = read_pid(port)
+    end = time.monotonic() + remaining - 10  # leave time to read and print the verdicts
+    while time.monotonic() < end and (state(port) == "pending" or pid and _alive(pid)):
+        time.sleep(1)
+
+
+def read_pid(port):
+    path = rdir(port) / PID
+    try:
+        return int(path.read_text().strip() or 0)
+    except (FileNotFoundError, ValueError):
+        return 0
+
+
+def gap_evidence(project):
+    """Relative paths of the settled gap boot files that the remote press can copy."""
+    port = project / "port"
+    boot = read_json(_boot_path(port), {})
+    if boot.get("status") != "ok" or boot.get("numbers", {}).get("gap boot") != "complete":
+        return {}
+    paths = {key: pathlib.Path(value) for key, value in boot.get("paths", {}).items()
+             if key in ("port.log", "port_sym.log", "checkpoint") or key.endswith(" frame")
+             or key.startswith(("start frame ", "gameplay frame"))}
+    paths.update({"gap marker": rdir(port) / MARK, "gaps": _boot_path(port).with_name("GAPS.md")})
+    return {key: path.relative_to(project).as_posix() for key, path in paths.items()
+            if path.is_relative_to(project) and path.is_file()}
 
 
 def settled_log(project):
@@ -131,6 +177,25 @@ def boot_log(project):
     port = pathlib.Path(project) / "port"
     st = state(port)
     return (None if st in ("pending", "failed") else rdir(port) / "port.log"), st
+
+
+def last_log(project):
+    """The last boot run's log to read what it called (STUB lines, calls with no host function): the whole run's, after a
+    pending gap boot ends (settle, bounded); the gate's up to the pass line when the gap boot failed or left no port.log;
+    None without a run. Dynamite Cop, 2026-12-08: the boot read its called list while the earlier gap boot was pending,
+    so auto_entries harvested none of the 9 calls with no host function its whole log held (called_no_host.txt empty)."""
+    port = pathlib.Path(project) / "port"
+    st = settle(port) if state(port) == "pending" else state(port)
+    whole = rdir(port) / "port.log"
+    return next((x for x in ((whole if st in (None, "complete") else None), rdir(port) / GATE_LOG) if x and x.is_file()), None)
+
+
+def called_addrs(log):
+    """The addresses a run called with no C, in call order: its STUB lines, then its calls with no host function (P1 form,
+    as the catalog writes them; tools/data_funcs.py --auto makes those functions)."""
+    f = port_log_facts(pathlib.Path(log))
+    out = [a for _, a, _ in f["stubs"]]
+    return out + [x for x in dict.fromkeys(f"{(int(a, 16) & 0x1FFFFFFF) | 0x80000000:08x}" for a in f["no_host"]) if x not in out]
 
 
 def settled_write(write, ws, console, out, name):
@@ -169,6 +234,8 @@ def after_gate(ctx, port, reused, seconds, port_args):
     boot starts. A gate that ended by itself: its log is the whole run (marker complete)."""
     rd = rdir(port)
     log = rd / "port.log"
+    if reused and (rd / GATE_LOG).is_file() and read_json(rd / MARK, {}).get("numbers"):
+        return rd / GATE_LOG
     if not on() or reused:
         return log if log.is_file() or not (rd / GATE_LOG).is_file() else rd / GATE_LOG
     f = port_log_facts(log)
@@ -185,26 +252,67 @@ def after_gate(ctx, port, reused, seconds, port_args):
            f"onboard gap boot of {ctx.name}: the whole {seconds} s headless run's STUB lines (DP_BOOT_SPLIT)",
            "--changed", f"gate run {time.strftime('%Y-%m-%d %H:%M:%S')}", "--", sys.executable,
            str(TOOL / "tools" / "bounded.py"), str(GAP_CAP), "--", sys.executable, str(pathlib.Path(__file__).resolve()),
-           "gap", "--port", str(port), "--seconds", str(seconds), "--name", ctx.name, "--", *port_args]
+           "gap", "--port", str(port), "--seconds", str(seconds), "--name", ctx.name, "--", *port_args,
+           "--stop-at", str(DEEP_VB)]
     flags = 0x08000000 | 0x00000200 if os.name == "nt" else 0  # CREATE_NO_WINDOW, CREATE_NEW_PROCESS_GROUP
     with open(rd / "gap_job.log", "w", encoding="utf-8") as out:
         p = subprocess.Popen(cmd, cwd=TOOL, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                              creationflags=flags)
-    (rd / PID).write_text(str(p.pid), encoding="utf-8")
+    write_atomic(rd / PID, str(p.pid))
     return rd / GATE_LOG
 
 
-def pending_nums(port):
+def pending_nums(log):
     """The verdict's stub numbers while the gap boot runs (the gate's are only the first pass-line's worth)."""
-    if state(port) != "pending":
+    if log.name != GATE_LOG:
         return {}
     return {"stubs hit": "pending (gap boot)", "first stubs": "pending (gap boot)",
-            "gap boot": f"running in the background: {rdir(port) / MARK} says when port.log is whole"}
+            "gap boot": f"running in the background: {log.parent / MARK} says when port.log is whole"}
+
+
+def _boot_path(port):
+    return port.parent / ".work" / "onboard" / "boot.json"
+
+
+def _apply_result(port, verdict, result):
+    nums = verdict.get("numbers", {})
+    if nums.get("stubs hit") != "pending (gap boot)" or "numbers" not in result:
+        return
+    nums.update(result["numbers"], **{"gap boot": result["state"]})
+    reason = nums["deep_fault"]
+    reached = f"{nums['deep_vb']} vertical blanks, " if nums['deep_vb'] is not None else ""
+    verdict["message"] = (f"Deep boot: {reached}{nums['deep_exit']}"
+                          + (f", {reason}" if reason else "") + ". " + verdict["message"])
+    if result["state"] == "complete":
+        paths = verdict.setdefault("paths", {})
+        paths.update(result.get("paths", {}))
+        paths.update({n: str(rdir(port) / n) for n in ("port.log", "port_sym.log") if (rdir(port) / n).is_file()})
+
+
+def save_boot(project, verdict):
+    """Publish a boot verdict, merging the worker's result if it beat the gate to disk."""
+    port = project / "port"
+    path = _boot_path(port)
+    with locked(path):
+        if verdict.get("console") == "dreamcast" and not verdict.get("remote_project"):
+            _apply_result(port, verdict, read_json(rdir(port) / MARK, {}))
+        write_atomic(path, json.dumps(verdict, indent=1) + "\n")
+
+
+def publish_deep(port, result):
+    """Publish a gap result and settle the gate verdict if it has already been written."""
+    path = _boot_path(port)
+    with locked(path):
+        verdict = read_json(path, {})
+        if verdict.get("status") == "ok" and verdict.get("numbers", {}).get("stubs hit") == "pending (gap boot)":
+            _apply_result(port, verdict, result)
+            write_atomic(path, json.dumps(verdict, indent=1) + "\n")
+        _mark(port, **result)
 
 
 def calls():
     return [f"{SWITCH} on: the run stops at the pass line (--stop-at {pass_vb()}); the whole run again in the "
-            f"background (jobreg, bounded {GAP_CAP} s) writes port.log, {MARK} pending until then"] if on() else []
+            f"background (to --stop-at {DEEP_VB}, {DEEP_S} s wall bound; jobreg, bounded {GAP_CAP} s) writes port.log, {MARK} pending until then"] if on() else []
 
 
 def gap_run(port, seconds, port_args, name):
@@ -230,11 +338,22 @@ def gap_run(port, seconds, port_args, name):
     for n in MOVED:
         if (gd / n).is_file():
             os.replace(gd / n, rd / n)
-    _mark(port, state="complete", vb=f["vb"], exit=f["exit"], stubs=len(f["stubs"]), rc=rc,
-          run_s=round(time.monotonic() - t0, 1), finished=time.time())
+    run_s = round(time.monotonic() - t0, 1)
+    from onboard_dc_checks import start_check
+    try:
+        checks, paths = start_check(bdir / "port.exe", cfg["disc"], _boot_path(port).parent / "start_check")
+    except OSError as exc:
+        checks, paths = {"start_check_error": str(exc)}, {}
+    stubs = len(f["stubs"])
+    numbers = {"stubs hit": stubs, "first stubs": ", ".join(f"{a} {n}" for _, a, n in f["stubs"][:5]) or "none",
+               "no_host_calls": len({addr.lower() for addr in f["no_host"]}), "deep_vb": f["progress"],
+               "deep_exit": f["exit"] or f"no EXIT line (rc {rc})", "deep_fault": f["fault"],
+               "scenes drawn": f["scenes"], **checks}
+    publish_deep(port, dict(state="complete", numbers=numbers, paths=paths, vb=f["progress"], exit=f["exit"],
+                            stubs=stubs, rc=rc, run_s=run_s, finished=time.time()))
     shutil.rmtree(gd, ignore_errors=True)
     gaps = port.parent / ".work" / "onboard" / "GAPS.md"
-    if gaps.is_file():  # the gaps stage ran meanwhile and said pending: written again, whole
+    if gaps.is_file() or (port.parent / "decomp" / "state" / "catalog.json").is_file():
         import onboard_dc_multi
         tmp = gaps.with_suffix(".tmp")
         onboard_dc_multi.gaps_write(port.parent / "decomp", "dreamcast", tmp, name)
@@ -244,7 +363,8 @@ def gap_run(port, seconds, port_args, name):
                 break
             except PermissionError:
                 time.sleep(1)
-    print(f"gap boot: exit {rc}, {f['vb']} vertical blanks, ended by {f['exit']}, {len(f['stubs'])} stub(s)")
+    print(f"gap boot: exit {rc}, {f['progress']} vertical blanks, {stubs} stub(s), "
+          f"{numbers['no_host_calls']} no-host targets; {f['fault'] or numbers['deep_exit']}")
     return 0
 
 
@@ -261,7 +381,11 @@ def main(argv=None):
     try:
         return gap_run(port, a.seconds, [x for x in a.port_args if x != "--"], a.name)
     except Exception as e:  # the marker says failed rather than pending until its deadline
-        _mark(port, state="failed", why=f"{type(e).__name__}: {e}", finished=time.time())
+        if state(port) != "complete":
+            why = f"{type(e).__name__}: {e}"
+            publish_deep(port, dict(state="failed", why=why, finished=time.time(), numbers={
+                "stubs hit": "unavailable", "first stubs": "unavailable", "no_host_calls": None,
+                "deep_vb": None, "deep_exit": why, "deep_fault": None}))
         raise
 
 

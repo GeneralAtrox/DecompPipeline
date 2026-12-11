@@ -12,3 +12,6 @@ tests/patterns.local.json
 
 # the own translators' working output (targets/<target>/translator/tools write to out/, out_regress/)
 targets/*/translator/out*/
+
+# junctions to a game workspace whose path Ghidra refuses (core/paths._ghidra_base)
+ghidra_links/

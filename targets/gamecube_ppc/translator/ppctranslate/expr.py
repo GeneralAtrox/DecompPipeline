@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import struct
 
+from . import tautology
+
 INT_BITS = {"u8": 8, "u16": 16, "u32": 32, "u64": 64, "s8": 8, "s16": 16, "s32": 32, "s64": 64,
             "bool": 32, "flag": 32}
 SIGNED = {"s8", "s16", "s32", "s64"}
@@ -430,6 +432,9 @@ def compare(op, a, b):
                      "bool")
     if _int(a) and not _int(b):
         return compare(SWAP[op], b, a)
+    if a == b and not a.has_load():
+        # x op x: the game's own constant test (addic rX,rX,0's carry, cmplw r3,r3); clang -Wtautological-compare
+        return Const(int(op in ("==", "<=", ">=")), "bool")
     if op in ("==", "!=") and a.ty in TRUTH and _int(b) and b.v in (0, 1):
         # flag == 0 -> !flag, flag != 0 -> flag
         return a if (op == "!=") == (b.v == 0) else lnot(a)
@@ -466,7 +471,32 @@ def logic(op, a, b):
         if op == "&&":
             return truthy(a) if b.v else Const(0, "bool")
         return Const(1, "bool") if b.v else truthy(a)
+    k = constant_logic(op, a, b)
+    if k is not None:
+        return Const(k, "bool")
     return Bin(op, a, b, "bool")
+
+
+def _domain(ta, tb):
+    """(bits, signed) of the comparison C makes of two integer types (the usual arithmetic conversions)."""
+    ts = [{"flag": "u32", "bool": "s32"}.get(t, t) for t in (ta, tb)]
+    if any(INT_BITS[t] == 64 for t in ts):
+        return 64, "u64" not in ts
+    return 32, "u32" not in ts
+
+
+def constant_logic(op, a, b):
+    """0 or 1 when `a op b` (&& or ||) never changes: a test and its negation, or two tests of one operand against
+    constants that always agree (clang -Wtautological-negation-compare / -overlap-compare; tautology.py). None else."""
+    if a.has_load() or b.has_load():
+        return None
+    if b == lnot(a) or a == lnot(b):
+        return 0 if op == "&&" else 1
+    if (isinstance(a, Bin) and isinstance(b, Bin) and a.op in CMP and b.op in CMP and a.a == b.a and _int(a.b)
+            and _int(b.b) and a.a.ty not in FLOAT and a.b.ty == b.b.ty):
+        bits, signed = _domain(a.a.ty, a.b.ty)
+        return tautology.pair_value(a.op, a.b.v, op, b.op, b.b.v, bits, signed)
+    return None
 
 
 def truthy(a):

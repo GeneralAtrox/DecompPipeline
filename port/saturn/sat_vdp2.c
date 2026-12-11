@@ -15,6 +15,7 @@
 #include "work_count.h"
 #include "bands.h"
 #include "sat_gpu.h"
+#include "sat_fcap.h"
 
 u32 sat_frame[SAT_MAX_W * SAT_MAX_H];
 u32 sat_frame_w = 320, sat_frame_h = 224;
@@ -429,6 +430,7 @@ void sat_compose(void)
     int how = sat_v2g_begin(sat_v1_display_fb(), w); /* 1 the GPU places the sprite (sat_v2g.c); 2 it composes the planes too (sat_v2p.c), 6 checked */
     if (!(g_tvmd & 0x8000u)) {
         memset(sat_frame, 0, g_ww * h * sizeof(u32)), sat_text_frame(NULL, 0, 0, 0);
+        if (g_fcap_on) sat_fcap_v2(g_ww, h);
         return;
     }
     for (int i = 0; i < 5; i++) nbg_setup(i);
@@ -456,6 +458,7 @@ void sat_compose(void)
     if (how & 2) sat_v2p_draw(&f, how);
     sat_text_frame(text_dots(how, h), g_ww, h, g_ox); /* clearer text's pictures over this one */
     sat_v2g_frame(how, g_ww, h, g_ox); /* the game's drawing over the picture (sat_hooks.h frame; sat_v2g.c watches it) */
+    if (g_fcap_on) sat_fcap_v2(g_ww, h); /* the frame capture's pass 1 (sat_fcap_v2.c) */
 }
 
 /* after a compose, for a kit screen (sat_screen.c): plane n's registers (NBG0..NBG3, RBG0); the sprite layer at a dot */

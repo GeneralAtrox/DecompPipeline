@@ -46,7 +46,7 @@ import ghidra.program.model.symbol.*;
 import java.util.*;
 
 public abstract class TcVectors extends TcOracle {
-    static final int MAX_REPAIRS = 12, MAX_REPAIRS_RESCUE = 32; // repairs per vector (TcInputs.repairVec, TcCalls.repair); the wide rescue's (TcRescue.wide)
+    static final int MAX_REPAIRS = 12, MAX_REPAIRS_RESCUE = 32; // repairs per vector (TcInputs.repairVec, TcCalls.repair); the wide rescue's (TcRescue.wide); more if listed (TcRepair.cap)
     static final int CAP_FAIL_FAST = 64; // tries per set before the call-cap fail-fast may end a pass
     String capNote = null;  // the call-cap fail-fast ended a pass; TcPrepare refuses with it when no vector is left
     static final int STEP_FAIL_FAST = 16; // first-pass dev tries before the step-limit fail-fast may end it
@@ -194,7 +194,7 @@ public abstract class TcVectors extends TcOracle {
         int repairs = 0;
         TcCount.Cuts cuts = new TcCount.Cuts();
         TcSentinel ends = new TcSentinel();
-        while (!r.ok && (r.faultAddr >= 0 || ((countRepair || extra && rescue) && r.stepLimited) || r.callCapped || r.sled != null) && repairs < (wide ? MAX_REPAIRS_RESCUE : MAX_REPAIRS)) {
+        while (!r.ok && (r.faultAddr >= 0 || ((countRepair || extra && rescue) && r.stepLimited) || r.callCapped || r.sled != null) && repairs < TcRepair.cap(this)) {
             if (r.sled != null) { if (!TcSledRun.repair(this, v, r, h)) break; repairs++; r = runOracle(v); continue; }  // its index, redrawn inside it
             // a table walk past its end: plant the end marker (TcSentinel); a rescue run falls back to a count cut
             if (r.callCapped || r.stepLimited && ends.walksToMarker(this, r, h)) {

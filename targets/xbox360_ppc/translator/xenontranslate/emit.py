@@ -27,8 +27,9 @@ HELPERS = {
     # path is one compare and the cast. GameCube's px_lfs text, inlined: out of line at /O1 it cost the port
     # +1.75 ms a gameplay frame (lead, 2026-11-14); the rare signalling-NaN path stays in px_b2f.
     "px_lfs": "static __forceinline f64 px_lfs(f32 f)\n{\n    union { f32 f; u32 w; } v;\n    v.f = f;\n"
-              "    if ((v.w & 0x7f800000u) == 0x7f800000u && (v.w & 0x7fffffu) != 0u)\n"
+              "    if ((v.w & 0x7f800000u) == 0x7f800000u && (v.w & 0x7fffffu) != 0u) {\n"
               "        return px_b2f(((u64)(v.w >> 31) << 63) | 0x7ff0000000000000ull | ((u64)(v.w & 0x7fffffu) << 29));\n"
+              "    }\n"
               "    return (f64)f;\n}",
     # the 8 stack-argument doublewords of a call, at r1 + 0x50
     "px_sargs": "static void px_sargs(TcArgs *a, u32 ea)\n{\n    int k;\n"

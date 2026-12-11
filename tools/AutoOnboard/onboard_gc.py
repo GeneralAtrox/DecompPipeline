@@ -24,6 +24,7 @@ import hashlib
 import io
 import json
 import pathlib
+import shutil
 import struct
 import sys
 
@@ -145,8 +146,13 @@ class Extract(S.Built):
                                    [f"{ws / 'disc'} removed"], f"delete {ws / 'disc'} (it holds only that extract), "
                                    "then run again")
             else:
+                rel_args = ["--rels", "none"] if getattr(ctx, "coverage", False) else []
                 rc, tail = S.run_tool(ctx, "extract", ["tools/game_setup.py", "setup", image, ws, "--no-ghidra",
-                                                       "--name", ctx.name], 900)
+                                                       *rel_args, "--name", ctx.name], 900)
+                if rc and not rel_args and any("do not fit below" in ln for ln in tail):
+                    shutil.rmtree(ws, ignore_errors=True)
+                    rc, tail = S.run_tool(ctx, "extract", ["tools/game_setup.py", "setup", image, ws, "--no-ghidra",
+                                                           "--rels", "none", "--name", ctx.name], 900)
                 if rc:
                     raise S.StageError(f"game_setup.py setup exited {rc}: {' | '.join(tail[-3:])}",
                                        ["a workspace from game_setup.py (gcdisc.setup)"],
@@ -219,7 +225,7 @@ class Census(DC.Census):
         ws = S.ws_of(ctx)
         funcs = json.loads((ws / "state" / "catalog.json").read_text(encoding="utf-8"))["functions"]
         rels, problems = rel_check(ws, funcs)
-        if problems:
+        if problems and not getattr(ctx, "coverage", False):
             raise S.StageError("the census cannot catalogue REL code: " + "; ".join(problems), problems,
                                "game_setup.py setup --rels ID,ID... (gcdisc.setup links them into linked.dol), or "
                                "a person decides the module is not the game's")

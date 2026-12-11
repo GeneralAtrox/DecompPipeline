@@ -10,49 +10,102 @@ answer ('r', 'f', or nothing for a void or unknown callee). The states that reac
   only 'r' (or nothing)  -> 'r'          only 'f' (or nothing)  -> 'f'
   nothing at all         -> 'v'          both 'r' and 'f'       -> '?' (the caller keeps its own rule)
 Callees' answers feed their callers, so the whole executable is iterated until nothing changes. A value the caller
-left untouched in r3 (an identity function) counts as nothing: the analysis never guesses a result that the
-function's own code did not produce.
+left in r3 and f1 counts as both, so '?': the entry block's bindings of the arguments are one event, not a write of
+r3 then f1 (as two, the later f1 won and an identity function came out 'f': Skies of Arcadia's MusyX hwTransAddr,
+a bare blr whose caller reads r3, returned a stale r3 and every sample went to ARAM from address 0).
+
+The later write decides, except where it is plainly scratch: compiled code reuses r3 and f1 as working registers. When
+r3 and f1 were both written since the last call, the later one was read again by the function's own code, and the
+earlier one reaches the return unread, the earlier one is the result: a value written and never read can only be
+there for the caller. (Unread alone is not enough: a loop's last write of a register it reads at the loop head is
+unread on the way out. __kernel_rem_pio2 leaves f1 that way and returns r3.) Skies of Arcadia's 801a51a8 makes a
+menu object, sets r3 = the object (mr r3,r31), then loads f1 for two stfs and returns: as 'f' its caller 801a15cc
+stored r3 = 0 and the save screen wrote through 0 + 0x28 (STOP 00000048 in 801c368c).
 """
 import hashlib
 import json
 import os
 import pathlib
+import re
 
 from .ir import CallS, Ret, Switch
 from .translate import Clobber, FunctionTranslator, Signature, TranslateError
 
 ROUNDS = 12
+PS1 = re.compile(r"p\d+")  # a paired single's second half (ps1 of fN)
 
 
 def summarise(blocks):
     """Per block: the events in order, ('w', 'r'|'f') for an own write or ('c', target address or None) for a call;
     then the successor labels and whether the block returns."""
     out = {}
-    for b in blocks:
+    for n, b in enumerate(blocks):
         ev = []
         sts = list(b.stmts) + (list(b.term.default) if isinstance(b.term, Switch) else [])
         for s in sts:
             if isinstance(s, CallS):
                 t = s.target
                 ev.append(("c", t.v & 0xFFFFFFFF if hasattr(t, "v") else None))
-            elif not isinstance(s, Clobber):
-                w = s.writes()
+            elif not isinstance(s, (Clobber, Ret)):
+                rd, w = s.reads(), s.writes()
+                if w and all(PS1.fullmatch(x) for x in w):
+                    rd = ()             # lfs f1 then p1 = f1: the load's paired-single copy, not a use of f1
+                for reg, k in (("r3", "r"), ("f1", "f")):
+                    if reg in rd:
+                        ev.append(("u", k))  # read before the statement's own write (addi r3,r3,4 still writes)
                 if "r3" in w:
                     ev.append(("w", "r"))
                 if "f1" in w:
                     ev.append(("w", "f"))
             if isinstance(s, Ret):
                 ev.append(("ret", None))
+        if n == 0:  # the entry: the arguments bound, the caller's r3 and f1 in place (both, as one event)
+            got = "".join(sorted({x for k, x in ev if k == "w"}))
+            ev = [e for e in ev if e[0] != "w"] + ([("w", got)] if got else [])
         succ = list(b.term.succs())
+        if not isinstance(b.term, (Ret, Switch)) and hasattr(b.term, "reads"):  # a branch on r3 or f1 reads it
+            tr = b.term.reads()
+            ev += [("u", k) for reg, k in (("r3", "r"), ("f1", "f")) if reg in tr]
         if isinstance(b.term, Ret):
             ev.append(("ret", None))
         out[b.label] = (ev, succ)
     return out
 
 
+UNSET, READ, UNREAD = 0, 1, 2   # r3 / f1 since the last call: not written, written and read since, written and not
+
+
+def _step(el, k, x, kinds):
+    """One event on a path state (r3 state, f1 state, the later of the two writes)."""
+    rs, fs, last = el
+    if k == "w":
+        if x == "fr":                   # the entry's arguments: present, but no result of this function's own
+            return READ, READ, "fr"
+        return (UNREAD, fs, "r") if x == "r" else (rs, UNREAD, "f")
+    if k == "u":
+        return (READ if x == "r" and rs == UNREAD else rs, READ if x == "f" and fs == UNREAD else fs, last)
+    if k == "c":                        # only the callee's result is meaningful after a call
+        c = kinds.get(x)
+        return (READ, UNSET, "r") if c == "r" else (UNSET, READ, "f") if c == "f" else (UNSET, UNSET, None)
+    return el
+
+
+def _result(el):
+    """The register a path's state at a return leaves for the caller: 'r', 'f', '?' or None (nothing)."""
+    rs, fs, last = el
+    if last == "fr":
+        return "?"
+    if last == "f" and fs == READ and rs == UNREAD:   # f1 scratch after the result went to r3
+        return "r"
+    if last == "r" and rs == READ and fs == UNREAD:   # r3 scratch after the result went to f1
+        return "f"
+    return last
+
+
 def answer(summary, entry, kinds):
     """The function's answer given its callees' current answers."""
-    state = {entry: {None}}
+    start = (UNSET, UNSET, None)
+    state = {entry: {start}}
     work = [entry]
     rets = set()
     while work:
@@ -60,13 +113,10 @@ def answer(summary, entry, kinds):
         ev, succ = summary[lab]
         cur = set(state[lab])
         for k, x in ev:
-            if k == "w":
-                cur = {x}
-            elif k == "c":
-                c = kinds.get(x)
-                cur = {c if c in ("r", "f") else None}
+            if k == "ret":
+                rets |= {_result(el) for el in cur}
             else:
-                rets |= cur
+                cur = {_step(el, k, x, kinds) for el in cur}
         for s in succ:
             if s not in summary:
                 continue

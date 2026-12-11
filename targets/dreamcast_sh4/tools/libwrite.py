@@ -99,18 +99,21 @@ def host_name(name):
 
 
 def shape_rows(ws, rows, others, used):
-    """Adds libshape.py's rows (setjmp and longjmp by their code) to rows where no other registry file names the place;
-    a matched name there gives way (it is a C library name, which the registry does not take). Returns how many."""
+    """Adds libshape.py's names where no other registry file names the place. Returns how many."""
     import libshape
     from core import xmatch
     n = 0
     kit_names = {libmatch.name_of({"proto": p}) for p in libshape.NAMES.values()}
     for a in [a for a, e in rows.items() if libmatch.name_of(e) in kit_names]:
         del rows[a]  # a source game's shape row names the kit's answer, not the code: only libshape gives these (Hydro Thunder's guest_setjmp on Dynamite Cop's other copy)
+    used = used | {libmatch.name_of(e) for e in rows.values()}
     for a, (proto, kind) in libshape.find(xmatch.Image(ws)).items():
         if a in others or libmatch.name_of({"proto": proto}) in used:
             continue
-        rows[a] = {"proto": proto, "machine": "dclib", "tier": "shape", "source": f"shape {kind} (libshape.py)"}
+        row = {"proto": proto, "machine": "dclib", "tier": "shape", "source": f"shape {kind} (libshape.py)"}
+        if kind in libshape.STORAGE:
+            row["storage"] = list(libshape.STORAGE[kind])
+        rows[a] = row
         n += 1
     return n
 

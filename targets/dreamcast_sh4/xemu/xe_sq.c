@@ -89,7 +89,9 @@ u32 xe_rd(u32 a, int size)
 
 void xe_wr(u32 a, u32 v, int size)
 {
-    if (tcrt_sq_window && in_window(a)) {
+    /* A misaligned store into the window is an SH-4 address error as anywhere else: it goes to wr16/wr32 below, whose
+     * fault drops the vector (a junk TA list pointer made an odd queue address; the C's store faulted, this one not). */
+    if (tcrt_sq_window && in_window(a) && !(a & (u32)(size - 1))) {
         for (int i = 0; i < size; i++) {
             g_sq[(a >> 5) & 1][(a + (u32)i) & 31] = (u8)(v >> (8 * i));
             g_sq_stored[(a >> 5) & 1][(a + (u32)i) & 31] = 1;

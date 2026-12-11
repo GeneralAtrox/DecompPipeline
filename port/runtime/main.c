@@ -11,7 +11,7 @@
  *                                  window instead of full screen, the headless output size; default 640x480)
  *            [--dump-frames N,N,..] [--dump-every N] [--dump-dir DIR] [--dump-hashes FILE]   (frame PNGs, gfx_capture.c)
  *            [--input START@300,A@600+30,..]   (scripted presses at vertical blanks, gfx/gfx_input.c)
- *            [--save-dir DIR] [--vmu A1,B1,..|none]   (save files, default data\saves beside port.exe and none
+ *            [--save-dir DIR] [--vmu A1,B1,..|off|none]   (save files, default data\saves beside port.exe and none
  *                                  kept by a --fixed-clock run; the memory card sockets, sdk/bu_vmu.c, default A1)
  *            [--vmu-screen off|side|over]   (the cards' LCDs beside or over the picture, gfx/gfx_vmu.c; default off)
  *            [--settings FILE|none]   (the saved options, base/host_settings.cpp; default data\settings.txt)
@@ -50,6 +50,7 @@
 #include "frame_cost.h"
 #include "work_count.h"
 #include "survey.h"
+#include "aica.h"
 
 #ifdef PORT_CHECKED
 #include <rtcapi.h>
@@ -109,7 +110,7 @@ static void log_game_thread(void)
     if (VirtualQuery(sp, &mi, sizeof mi))
         left = (u32)((const u8 *)mi.BaseAddress + mi.RegionSize - (const u8 *)sp) / 4u;
     if (left < words) words = left;
-    for (u32 i = 0, n = 0; i < words && n < 32; i++)
+    for (u32 i = 0, n = 0; i < words && n < 160; i++)
         if (sp[i] >= lo && sp[i] < hi) {
             port_log("  stack+%04x: port.exe+%08x\n", i * 4, (u32)(sp[i] - img));
             n++;
@@ -143,6 +144,7 @@ void port_exit(const char *why, int code)
     xcost_report();
     pvr_oit_report();
     pvr_tex_report();
+    dc_wait_report(); /* the nativiser's wait_loops: nothing when no loop was passed */
     prof_report();
     lockstep_close();
     port_log_flush();
@@ -233,7 +235,42 @@ const u8 *port_boot_image(u32 *size)
 }
 
 /* Called by the host's main (base/host_main.cpp) with the saved settings and the defaults before the command line. */
+/* The loader puts the main thread's stack (CMakeLists /STACK, 16 MB reserved) at a low address, covering the
+ * guest's low P0 windows through the external G2 slot at 01000000. The stack keeps the loader's file views out
+ * of those addresses. Create the startup fiber while that stack is still reserved so its own stack lands
+ * elsewhere, then free the loader stack and hold the guest windows there until they are mapped. The window,
+ * the pump fiber (base/host_modal.cpp) and coro.c stay on the same thread. The startup fiber exits the process.
+ * If fiber creation fails, startup continues on the loader stack and logs any unavailable guest views. */
+#define START_STACK 0x800000u
+static int start_main(int argc, char **argv);
+static struct { int argc; char **argv; void *loader_stack; } g_start;
+
+static VOID CALLBACK start_fiber(void *unused)
+{
+    (void)unused;
+    if (g_start.loader_stack) VirtualFree(g_start.loader_stack, 0, MEM_RELEASE);
+    host_hold(0x005f0000u, 0x10000u);        /* guest_mem.c HW_REGS_PHYS */
+    host_hold(0x00600000u, 0x10000u);        /* guest_mem.c G2_MODEM_PHYS */
+    host_hold(AICA_RAM_PHYS, AICA_RAM_SIZE); /* aica.h */
+    host_hold(GUEST_G2_EXT_PHYS, GUEST_G2_WINDOW_SIZE);
+    int code = start_main(g_start.argc, g_start.argv);
+    if (code) host_stopped("the start-up stopped before the game ran (the log above says why)", code, HOST_STOPPED_AUTO);
+    exit(code);
+}
+
 int port_main(int argc, char **argv)
+{
+    MEMORY_BASIC_INFORMATION mi;
+    void *self = IsThreadAFiber() ? GetCurrentFiber() : ConvertThreadToFiber(NULL);
+    void *f = self ? CreateFiberEx(0, START_STACK, FIBER_FLAG_FLOAT_SWITCH, start_fiber, NULL) : NULL;
+    if (!f) return start_main(argc, argv);
+    g_start.argc = argc, g_start.argv = argv;
+    g_start.loader_stack = VirtualQuery(&mi, &mi, sizeof mi) ? mi.AllocationBase : NULL;
+    SwitchToFiber(f);
+    return 0; /* not reached: start_fiber exits */
+}
+
+static int start_main(int argc, char **argv)
 {
     const char *image = NULL, *log = "port.log", *fsca = NULL, *dump = NULL, *must = NULL;
     host_set_args(argc, argv);
@@ -256,6 +293,7 @@ int port_main(int argc, char **argv)
         }
         else if (!strcmp(a, "--save-dir") && v) host_set_save_dir(v);
         else if (!strcmp(a, "--thunks") && v) g_thunks = strcmp(v, "off") != 0;
+        else if (!strcmp(a, "--wait-loops") && v) dc_wait_option(v); /* the nativiser's wait_loops (dc_wait.c) */
         else if ((used = input_option(a, v)) == 0 && (used = audio_option(a, v)) == 0 && (used = gfx_option(a, v)) == 0
                  && (used = extra_option(a, v)) == 0 && (used = session_option(a, v)) == 0 &&
                  (used = scene_dump_option(a, v)) == 0 && (used = game_log_option(a, v)) == 0 &&

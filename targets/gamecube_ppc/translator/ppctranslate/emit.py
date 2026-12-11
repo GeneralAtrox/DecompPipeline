@@ -156,11 +156,7 @@ class Emitter:
                 vt = {"wr8": "u8", "wr16": "u16", "wr32": "u32", "wr64": "u64", "wrf32d": "f64", "wrf64": "f64"}[s.fn]
                 out.append(f"{ind}{s.fn}({self.r(s.addr)}, {self.r(coerce(s.val, vt))});")
         elif isinstance(s, CallS) and s.selfc:
-            kinds = {n: k for n, k, _, _ in self.ft.sig.params}
-            vals = {k: e for _, k, e in s.args}
-            rf = [self.r(coerce(vals["f1_"], "f64"))] if "f1_" in vals else []  # frames.recursive_f1
-            c = "px_rec(" + ", ".join([self.r(vals["sp_"])] + [self.r(coerce(vals[n], kinds[n])) for n in kinds] + rf) + ")"
-            out.append(f"{ind}{c};" if s.note == "dead" else f"{ind}f1 = {c};" if s.kind == "f" else f"{ind}r3 = {c};")
+            out.append(f"{ind}px_rec(state_);")
         elif isinstance(s, CallS):
             args = [(fld, k, e) for fld, k, e in s.args if not zero_const(e)]
             if self.dense and len(args) <= 3 and [(fld, k) for fld, k, _ in args] == [("r", j) for j in range(len(args))]:
@@ -230,13 +226,17 @@ class Emitter:
         named = {m for x in out for m in GOTO_TARGET.findall(x)}
         return [x for x in out if not (x.endswith(":;") and x[:-2] not in named)]
 
-    def ret_lines(self, t):
+    def ret_lines(self, t, wrapper=False):
         """The exit-register reports (a value of 0 is the runtime's default) and the return."""
+        if self.ft.recursive and not wrapper:
+            return ["    return;"]
         out = []
         for k, kind, x in t.xr:
             if kind == "m":
                 out.append(f"    tc_xmsr({self.r(coerce(x, 'u32'))});")
-            elif not zero_const(x):
+            elif (kind, k) == ("f", 2) and (getattr(x, "fn", None) == "tc_lastf2" or getattr(x, "name", None) == "arg_f2"):
+                continue  # f2 as the runtime already holds it (frames.exit_f2)
+            elif not zero_const(x) or (kind, k) in (("f", 1), ("f", 2)):  # f1/f2 at exit (frames): a 0.0 is a value too
                 out.append(f"    tc_xr({k}u, {self.r(coerce(x, 'u32'))});" if kind == "r" else
                            f"    tc_xrf({k}u, {self.r(coerce(x, 'f64'))});")
         return out + [f"    {self.ret(t)}"]
@@ -250,9 +250,7 @@ class Emitter:
 DECL_TYPES = ("u32", "u64", "s32", "f64", "f32")
 
 
-def declarations(names, fn, init=None):
-    """init: {name: C text} for a local that starts with something other than 0 (the caller's f1 in px_rec)."""
-    init = init or {}
+def declarations(names, fn):
     by = {}
     for n in sorted(names, key=natural):
         t = CTYPE.get(fn.ty(n), fn.ty(n))
@@ -262,7 +260,7 @@ def declarations(names, fn, init=None):
         z = "0.0" if t in X.FLOAT else "0"
         names_ = by[t]
         for k in range(0, len(names_), 12):
-            out.append(f"    {t} " + ", ".join(f"{n} = {init.get(n, z)}" for n in names_[k:k + 12]) + ";")
+            out.append(f"    {t} " + ", ".join(f"{n} = {z}" for n in names_[k:k + 12]) + ";")
     return out
 
 
@@ -309,10 +307,18 @@ def function_text(ft, fn, structured=True, lean=False, dense=False):
     ucopies = []
     if dense:
         body, ucopies = densify(body, {p[0] for p in ft.sig.params})
-    code = "\n".join(x for x in ucopies + body if not x.strip().startswith("/*"))
+    entry, exit_lines = [], []
+    if ft.recursive:
+        for bind in ft.entry_bindings:
+            if bind.dst in ft.rec_regs and not zero_const(bind.e):
+                em.stmt(bind, entry)
+        exit_lines = em.ret_lines(ft.rec_exit, wrapper=True)
+    code = "\n".join(x for x in ucopies + body + entry + exit_lines if not x.strip().startswith("/*"))
     named = set(IDENT.findall(code))
     params = {p[0] for p in ft.sig.params}
     local = [n for n in named if n in fn.types and n not in params and n not in ("g_", "sp_")]
+    if ft.recursive:
+        local = [n for n in local if n not in ft.rec_regs]
     for extra in ("ct_", "sw_", "fl_", "jt_"):
         if extra in named and extra not in local:
             local.append(extra)
@@ -331,35 +337,46 @@ def function_text(ft, fn, structured=True, lean=False, dense=False):
         if h in need:
             out += [HELPERS[h], ""]
     if ft.recursive:
-        ps = sig.text[sig.text.index("(") + 1:sig.text.rindex(")")].strip()
-        rt = "void" if sig.ret == "void" else "f64" if sig.ret in ("f32", "f64") else "u32"
-        f1p = ", f64 f1_" if getattr(ft, "rec_f1", False) else ""  # the caller's f1 (frames.recursive_f1)
-        out.append(f"static {rt} px_rec(u32 sp_" + ("" if ps in ("", "void") else ", " + ps) + f1p + ")")
+        out += recursive_struct(ft, fn)
+        out.append("static void px_rec(PxState *state_)")
+        body = state_refs(body, ft.rec_regs, "state_->")
     else:
         out.append(sig.text)
     out.append("{")
-    rec_f1 = ft.recursive and getattr(ft, "rec_f1", False)
-    # px_rec's f1 starts as the caller's f1_ (frames.recursive_f1): a local f1 (one a merge keeps) is declared with
-    # it, and f1_ is marked used when nothing reads it (MSVC /W4 /WX C4100)
-    out += declarations(local, fn, {"f1": "f1_"} if rec_f1 else None)
-    if rec_f1 and "f1_" not in named and "f1" not in local:
-        out.append("    (void)f1_;")
+    out += declarations(local, fn)
     out += ucopies
     if "tc_call" in named or "tc_callf" in named:
         out.append("    TcArgs a = {0};")
         if lean or dense:
             out.append("    TcArgs za = {0};")
-    for n, _, _, _ in sig.params:
-        if n not in named:
-            out.append(f"    (void){n};")
+    unused = [f"    (void){n};" for n, _, _, _ in sig.params if n not in named]
+    if not ft.recursive:
+        out += unused
     out += body
     out.append("}")
     if ft.recursive:
-        f1a = ["tc_lastf()"] if getattr(ft, "rec_f1", False) else []
-        call = "px_rec(" + ", ".join([f"0x{ft.facts.entry_sp:x}u"] + [p[0] for p in sig.params] + f1a) + ")"
-        conv = {"void": "", "u32": "return ", "f64": "return ", "s32": "return (s32)", "f32": "return (f32)"}
-        out += ["", sig.text, "{", f"    {conv[sig.ret]}{call};", "}"]
+        out += ["", sig.text, "{", "    PxState state_ = {0};", *unused]
+        out += state_refs(entry, ft.rec_regs, "state_.")
+        out.append("    px_rec(&state_);")
+        out += state_refs(exit_lines, ft.rec_regs, "state_.") + ["}"]
     return "\n".join(out) + "\n"
+
+
+def recursive_struct(ft, fn):
+    fields = {}
+    for n in sorted(ft.rec_regs, key=natural):
+        ty = fn.ty(n)
+        fields.setdefault(CTYPE.get(ty, ty), []).append(n)
+    return ["typedef struct {", *(f"    {t} {', '.join(ns)};" for t, ns in fields.items()), "} PxState;", ""]
+
+
+def state_refs(lines, registers, prefix):
+    return [line if line.lstrip().startswith("/*") else
+            IDENT.sub(lambda m: prefix + m[0] if m[0] in registers else m[0], line) for line in lines]
+
+
+# a control statement's header with no body on its line (a compacted source line): if(c) / while(c) / for(...) / else
+HEADER = re.compile(r"^(?:\}?else(?:if\(.*\))?|(?:\}?else)?(?:if|while|for)\(.*\))$")
 
 
 def compact(src):
@@ -382,7 +399,13 @@ def compact(src):
                 if not (idc(left) and idc(right)) and not (left in ops and right in ops):
                     continue
             r.append(ch)
-        out.append("".join(r))
+        x = "".join(r)
+        if out and HEADER.match(out[-1]) and x and not x.startswith("#"):
+            # clang -Wmisleading-indentation: `if(c)` ending one joined line, its body and the next statement on
+            # the next (px_lfs: batch-20261210, 29 GameCube functions failed at build). Header and body are one unit.
+            out[-1] += (" " if idc(out[-1][-1]) and idc(x[0]) else "") + x
+        else:
+            out.append(x)
     joined, cur = [], ""
     for x in out:
         if x.startswith("#") or not x:

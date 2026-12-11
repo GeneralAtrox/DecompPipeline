@@ -7,10 +7,13 @@
 // the function. The walk shows in the run's load log: one load pc whose effective addresses step by a constant stride
 // in both the first and the last LOAD_LOG loads. Such a walker gets its end marker planted, as TcCount cuts a loop
 // count: at iteration k (0..SMALL-1, from the vector's own random) of every walker load, the value is the immediate of
-// a `cmp/eq #imm,r0` within LOOKAHEAD instructions after a walker load, then -1, then 0 (a NULL-terminated list), one
-// candidate per rerun. The plant goes into the patch holding the word, else into a new patch of its own, and is kept
+// a `cmp/eq #imm,r0` within LOOKAHEAD instructions after a walker load, or the constant of a register-register `cmp/eq`
+// there whose other register a literal-pool load or `mov #imm` set within LOOKAHEAD instructions before it (a halfword
+// command list ended by 0xff: `mov.w @(pool),r3; mov.w @r10+,r14; cmp/eq r3,r14`), then -1, then 0 (a NULL-terminated
+// list), one candidate per rerun. The plant goes into the patch holding the word, else into a new patch of its own, and is kept
 // through the vector's later repairs (restore). A loop whose end is a callee result (the mocks return 0 after 16 calls)
 // shows no walker and is refused as before.
+import ghidra.program.model.lang.Register;
 import ghidra.program.model.listing.Instruction;
 import ghidra.program.model.scalar.Scalar;
 import java.util.*;
@@ -75,7 +78,9 @@ final class TcSentinel {
 
     private void find(TcVectors g, TcOracle.Result r) {
         Map<Long, List<Long>> fp = new HashMap<>();
-        Map<Long, long[]> last = strides(r.loads, new HashMap<>()), first = strides(r.firstLoads, fp);
+        // The first loads may step any distance one way: a list whose record sizes are random input words (a halfword
+        // size times 4) leaps through memory at first, and only the zero memory it reaches last steps evenly.
+        Map<Long, long[]> last = strides(r.loads, new HashMap<>(), MAX_STRIDE), first = strides(r.firstLoads, fp, 0xffffffffL);
         Set<Long> marks = new LinkedHashSet<>();
         for (Map.Entry<Long, long[]> e : last.entrySet()) {
             long[] f = first.get(e.getKey()), l = e.getValue();
@@ -95,7 +100,7 @@ final class TcSentinel {
     // or (stride 0) move one way by at most MAX_STRIDE a step: a walk over records of two sizes (Spawn 8c021748: a -1
     // record carries six floats), planted at the address it read at iteration k (path). A walk counts when its first
     // and last loads agree: the same stride, or the same direction where either is uneven.
-    private static Map<Long, long[]> strides(List<long[]> loads, Map<Long, List<Long>> path) {
+    private static Map<Long, long[]> strides(List<long[]> loads, Map<Long, List<Long>> path, long maxStride) {
         Map<Long, List<long[]>> by = new LinkedHashMap<>();
         for (long[] ld : loads) by.computeIfAbsent(ld[0], x -> new ArrayList<>()).add(ld);
         Map<Long, long[]> out = new LinkedHashMap<>();
@@ -103,12 +108,12 @@ final class TcSentinel {
             List<long[]> l = e.getValue();
             if (l.size() < MIN_STEPS) continue;
             long stride = l.get(1)[1] - l.get(0)[1];
-            boolean even = stride != 0 && Math.abs(stride) <= MAX_STRIDE, oneWay = even;
+            boolean even = stride != 0 && Math.abs(stride) <= maxStride, oneWay = even;
             List<Long> at = new ArrayList<>(List.of(l.get(0)[1]));
             for (int i = 1; i < l.size(); i++) {
                 long d = l.get(i)[1] - l.get(i - 1)[1];
                 even &= d == stride;
-                oneWay &= Long.signum(d) == Long.signum(stride) && Math.abs(d) <= MAX_STRIDE;
+                oneWay &= Long.signum(d) == Long.signum(stride) && Math.abs(d) <= maxStride;
                 at.add(l.get(i)[1]);
             }
             if (!oneWay) continue;
@@ -118,17 +123,39 @@ final class TcSentinel {
         return out;
     }
 
-    // The immediates of the `cmp/eq #imm,r0` compares just after the load at pc (as `size` bytes, unsigned).
+    // The end markers of the `cmp/eq` compares just after the load at pc (as `size` bytes, unsigned): an `#imm`, or a
+    // compared register that holds a constant (constant).
     private static List<Long> compares(TcVectors g, long pc, int size) {
         List<Long> out = new ArrayList<>();
         Instruction in = g.listing.getInstructionAt(g.toAddr(pc));
         for (int i = 0; in != null && i < LOOKAHEAD; i++, in = in.getNext()) {
             if (i == 0 || !in.getMnemonicString().toLowerCase().replace("_", "").equals("cmp/eq")) continue;
-            for (Object o : in.getOpObjects(0)) {  // getScalar(0) is null for SH-4's `#imm`
-                if (o instanceof Scalar) out.add(mask(((Scalar) o).getSignedValue(), size));
+            for (int op = 0; op < in.getNumOperands(); op++) {
+                for (Object o : in.getOpObjects(op)) {  // getScalar(0) is null for SH-4's `#imm`
+                    Long c = o instanceof Scalar ? Long.valueOf(((Scalar) o).getSignedValue())
+                        : o instanceof Register ? constant(g, in, (Register) o) : null;
+                    if (c != null) out.add(mask(c, size));
+                }
             }
         }
         return out;
+    }
+
+    // The value reg holds at the compare cmp when the nearest instruction before it (at most LOOKAHEAD back, in address
+    // order) that writes reg is a literal-pool load or a `mov #imm`; null when it is anything else, or none is found.
+    private static Long constant(TcVectors g, Instruction cmp, Register reg) {
+        Instruction in = cmp.getPrevious();
+        for (int i = 0; in != null && i < LOOKAHEAD; i++, in = in.getPrevious()) {
+            boolean writes = false;
+            for (Object o : in.getResultObjects()) writes |= o instanceof Register && ((Register) o).getName().equalsIgnoreCase(reg.getName());
+            if (!writes) continue;
+            Long pool = g.poolValue(in);
+            if (pool != null) return pool;
+            if (!in.getMnemonicString().toLowerCase().replace("_", "").equals("mov")) return null;
+            for (Object o : in.getOpObjects(0)) if (o instanceof Scalar) return ((Scalar) o).getSignedValue();
+            return null;
+        }
+        return null;
     }
 
     private static long mask(long value, int size) {

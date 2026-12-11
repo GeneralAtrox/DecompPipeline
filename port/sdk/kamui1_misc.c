@@ -11,8 +11,9 @@
  * way) go to pvr/ in the hardware's own terms. The colour clamp, the culling value and the fog vertex colour have no pvr/ counterpart yet: they are kept, and a call
  * that sets them to something the picture would show goes to the to-do log (pvr_todo, each text once per run).
  *
- * Needs from the game's headers: KmCallbackFunc (void (*)(void *)), KMPACKEDARGB (u32), KMVERTEXCONTEXT and the
- * function names below as the game's registry has them. */
+ * Needs from the game's headers: none.
+ * Needs game.json: kamui1.
+ * Needs kit modules: kamui1_scene. */
 #include "game.h"
 #include "platform.h"
 #include "port.h"

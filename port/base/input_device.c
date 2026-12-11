@@ -30,6 +30,7 @@ int input_rumble(void) { return g_rumble; }
 
 int input_sdl_ready(void)
 {
+    if (g_sdl < 0 && !SDL_WasInit(SDL_INIT_VIDEO) && gfx_window_pending()) return 0; /* the window (and SDL's video) opens later */
     if (g_sdl < 0) {
         g_sdl = SDL_WasInit(SDL_INIT_VIDEO) != 0 && SDL_InitSubSystem(SDL_INIT_GAMEPAD);
         if (!g_sdl) port_log("input: no host devices (headless or no SDL gamepad support): scripted input only\n");

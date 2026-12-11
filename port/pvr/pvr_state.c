@@ -6,6 +6,7 @@
 #include "pvr_int.h"
 #include "platform.h"
 #include "lockstep.h"
+#include "pvr_fcap.h"
 
 PvrState g_pvr = {
     .fog_color = 0xff000000u,
@@ -13,7 +14,8 @@ PvrState g_pvr = {
     .clip = {0, 0, 639, 479},
     .shadow = -1,
 };
-static u8 g_vram[PVRX_VRAM_SIZE];
+static u8 g_vram_own[PVRX_VRAM_SIZE];
+static u8 *g_vram = g_vram_own; /* or the platform's storage (pvr_vram_use) */
 u32 g_pvr_debug;
 
 /* game.json vram_init: bytes the game reads from texture memory without uploading them (the console holds the frame
@@ -45,6 +47,12 @@ u8 *pvr_vram(void)
     }
 #endif
     return g_vram;
+}
+
+void pvr_vram_use(u8 *storage)
+{
+    memcpy(storage, g_vram, PVRX_VRAM_SIZE);
+    g_vram = storage;
 }
 
 void pvr_vram_written(u32 offset, u32 size)
@@ -199,6 +207,14 @@ void pvr_todo(const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
+    if (g_pvr_fcap_scene) {
+        char reason[256];
+        va_list copy;
+        va_copy(copy, ap);
+        vsnprintf(reason, sizeof reason, fmt, copy);
+        va_end(copy);
+        pvr_capture_skip(reason, 0);
+    }
     log_once("TODO ", fmt, ap);
     va_end(ap);
 }

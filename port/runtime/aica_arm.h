@@ -14,7 +14,8 @@
  *     Pending bits: 5 the SH-4's (a write of bit 5 to SCIPD), 6..8 the timers, 10 each sample.
  *   - Time: the ARM runs 512 cycles a sample (its 22.5792 MHz over 44,100 Hz), sample by sample with the timers, in
  *     the vertical blank's mix (aica.c's slice hook) up to each slice's frames. While the SH-4 polls a sound-RAM word
- *     (aica_arm_poll) it runs ahead of the mix, up to one blank's frames, then the poll waits for the next blank.
+ *     (aica_arm_poll) it runs ahead of the mix, up to one blank's frames, then the poll waits for the next blank; from
+ *     the vertical blank's handler it runs on, up to eight blanks' frames, as a wait there would nest blanks.
  *     So the same input gives the same sound, run after run.
  *   - The effects DSP is not run: a game whose driver uses it audibly needs it first (audio_check.py reports the
  *     DSP's share of the emulator's output). */

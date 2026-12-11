@@ -1,11 +1,14 @@
 """The exit frame and self-recursion of a translated function (translate.translate_function): the generic return
-kind, the callee-saved registers each return reports, and the f1 an inner px_rec frame starts with. Kept out of
-translate.py, which is over the 400-line cap (tools/sizes.py)."""
+kind, the callee-saved registers each return reports, and the registers shared by recursive calls."""
+import pathlib
 import re
 
 from .expr import Call, Var
 from .ir import CallS, Ret, Switch
-from .regs import F
+
+# the port runtime hands a call's f2 back (tc_lastf2) once the runtime header declares it
+_RT_H = pathlib.Path(__file__).resolve().parents[2] / "runtime" / "tc_rt.h"
+HAS_LAST2 = _RT_H.exists() and "tc_lastf2" in _RT_H.read_text(encoding="utf-8", errors="replace")
 
 CALLEE_SAVED = re.compile(r"([rf])(1[4-9]|2[0-9]|3[01])")
 
@@ -43,24 +46,78 @@ def attach_exit_regs(blocks, types):
             r.xr = list(xr)
 
 
-def recursive_f1(ft, blocks, entry_vals, has_last):
-    """px_rec runs each frame of a self-call as a C call. A body whose f1 only a call sets enters an inner frame with
-    the f1 the last mocked call returned (the oracle's callee sets r3 and f1 and the code never touches f1), and a
-    pointer call there passes it on: 80211298's hidden vector 96 passed 0.0 where the original passes the previous
-    call's f1 (expected.txt "CA ... f1"). The outermost frame reads tc_lastf()'s 0 before any call.
-    A body that also sets f1 itself (an lfs) enters an inner frame with the caller's f1 at the self-call, which a
-    pointer call there passes on: px_rec takes it as f1_ (ft.rec_f1) and each self-call passes its live f1. Skies
-    80288de4 (lfs f1 at 80288eb0) passed 0.0 to its callback inside the recursion, where the original passes the
-    outer callback's f1 (r5d vector 20, call #6). The outermost frame gets tc_lastf(), as before."""
-    ft.rec_f1 = False
-    if not (ft.recursive and has_last and "f1" in entry_vals):
+def exit_f1(blocks, types, kind, ret):
+    """A generic function the return analysis could not settle ('?': r3 and f1 both written before its returns) and
+    typed u32 also reports f1 at exit (tc_xrf(1u, f1)): the judge's runtime ignores it, it keeps the f1 the body leaves
+    alive through the passes, and a port runtime hands it back beside r3. Skies' script evaluator 801f6120 returns its
+    value with lfs f1,0x28(r1) just before blr, but typed u32 that load was dead and every caller read a stale f1."""
+    if kind != "?" or ret != "u32" or "f1" not in types:
         return
-    if not any("f1" in s.writes() for b in blocks for s in b.stmts if not isinstance(s, CallS)):
-        entry_vals["f1"] = Call("tc_lastf", [], "f64")
-        return
-    entry_vals["f1"] = Var("f1_", "f64")
-    ft.rec_f1 = True
     for b in blocks:
-        for s in b.stmts:
-            if isinstance(s, CallS) and s.selfc:
-                s.args.append(("p", "f1_", F(1)))
+        rets = [b.term] if isinstance(b.term, Ret) else []
+        if isinstance(b.term, Switch):
+            rets += [s for s in b.term.default if isinstance(s, Ret)]
+        for r in rets:
+            r.xr = [(1, "f", Var("f1", types["f1"]))] + [x for x in r.xr if x[:2] != (1, "f")]
+
+
+def recursive_state(ft, fn):
+    """Bind entry registers in the wrapper. Self-calls enter with the caller's live guest registers."""
+    from .passes import HAS_LAST, live_out, liveness
+    from .translate import all_stmts
+
+    entry, *body = fn.blocks
+    if HAS_LAST and not any(not isinstance(s, CallS) and "f1" in s.writes() for s in all_stmts(fn.blocks)):
+        # With no incoming f1 or instruction writing it, only mocked calls set f1.
+        # Read that result from the runtime at each use as a call argument.
+        for s in all_stmts(body):
+            if isinstance(s, CallS) and not s.selfc:
+                s.args = [(f, k, Call("tc_lastf", [], "f64") if isinstance(e, Var) and e.name == "f1" else e)
+                          for f, k, e in s.args]
+    ft.entry_bindings, entry.stmts = entry.stmts, []
+    live_in = liveness(fn)
+    shared = set(live_in[entry.label]) | {"lr"}
+    calls, exits = [], []
+    for b in body:
+        paths = [b.stmts]
+        if isinstance(b.term, Ret):
+            exits.append(b.term)
+        elif isinstance(b.term, Switch):
+            paths.append(b.term.default)
+            exits.extend(s for s in b.term.default if isinstance(s, Ret))
+        for statements in paths:
+            live = live_out(fn, live_in, b)
+            for s in reversed(statements):
+                if isinstance(s, CallS) and s.selfc:
+                    shared.update(live)
+                    calls.append(s)
+                live -= s.writes()
+                live |= s.reads()
+
+    # The wrapper observes the return and exit registers only after the outer frame finishes.
+    shared.update(n for r in exits for n in r.reads())
+    ft.rec_regs = frozenset(shared - set(ft.temps) - {"g_"})
+    ft.rec_exit = Ret(exits[0].e, exits[0].xr) if exits else Ret()
+    for r in exits:
+        r.e = None
+        r.xr = []
+        r.state = ft.rec_regs
+    for call in calls:
+        call.state = ft.rec_regs
+
+
+def exit_f2(blocks, types):
+    """A body that writes f2 itself reports it at exit (tc_xrf(2u, f2)), and its callers read it as tc_lastf2(): the
+    PowerPC ABI leaves f2 to the callee, and some return a second float there. SA2B's sine/cosine lookup 8011bba8 loads
+    sin to f1 and cos to f2 before blr; with f2 dead at the return the cosine load was dropped and each caller read 0,
+    so every rotation lost its axes, the collision meshes built through them collapsed to points and Sonic fell
+    through City Escape. Writes by calls (their clobber is already tc_lastf2()) do not count."""
+    if "f2" not in types or not any(type(s).__name__ not in ("CallS", "Clobber") and "f2" in s.writes()
+                                    for b in blocks for s in b.stmts):
+        return
+    for b in blocks:
+        rets = [b.term] if isinstance(b.term, Ret) else []
+        if isinstance(b.term, Switch):
+            rets += [s for s in b.term.default if isinstance(s, Ret)]
+        for r in rets:
+            r.xr = [x for x in r.xr if x[:2] != (2, "f")] + [(2, "f", Var("f2", types["f2"]))]

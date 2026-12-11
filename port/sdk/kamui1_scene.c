@@ -14,7 +14,9 @@
  * [start, write pointer) to pvr_render and rewinds the pointers; kmFlipFrameBuffer shows the frame at the vertical
  * blank the vsync count asks for (kmSetWaitVsyncCount: 1 is 60 Hz, 2 is 30 Hz).
  *
- * Needs from the game's headers: the function names below as the game's registry has them. */
+ * Needs from the game's headers: none.
+ * Needs game.json: kamui1.
+ * Takes over the game's library only with: kmSetSystemConfiguration, kmRender, kmFlipFrameBuffer. */
 #include "game.h"
 #include "platform.h"
 #include "port.h"

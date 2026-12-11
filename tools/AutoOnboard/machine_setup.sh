@@ -7,7 +7,7 @@
 # spot-remove | spot-status (the take-back watcher, server_agent.py under systemd), awscli-check | awscli-install.
 # The tools, at the versions the Windows machines run where the result depends on them: Python 3.12 (the system's) in a venv with the kit's
 # pins, Git, 7-Zip (7z), Temurin JDK 21.0.12.1+1 and Ghidra 12.1.2 (the same zip and SHA-256 as Windows) in <root>/.work/tools, clang 19
-# (the judge's compiler on Linux, core/ccdriver.py), the AWS command line (snap, opt-in like on Windows). For the Xbox 360 route it also
+# (the judge's compiler on Linux, core/ccdriver.py), the GameCubeLoader extension and the AWS command line (snap, opt-in like on Windows). For the Xbox 360 route it also
 # checks Ghidra's stock PowerPC language and OpenSSL's libcrypto (the XEX decrypt; without it a slow pure-Python one), takes 7-Zip under
 # either name (7z or 7zz) and writes "xdk_kits" (<root>/kits, filled per game from the bucket by onboard_xdklib.py); for the original Xbox
 # "xbox_xdk_kits" (<root>/xbox-kits, filled per game from the bucket, or with no bucket by the queue: onboard_xdksend.py), the line
@@ -28,6 +28,10 @@ JDK_URL="https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21
 JDK_SHA="ce79869e1307ed8ee1e2baa86a412b1eb5b75d10a01006d788a6f968bcfaee94"
 GHIDRA_URL="https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.1.2_build/ghidra_12.1.2_PUBLIC_20260605.zip"
 GHIDRA_SHA="b62e81a0390618466c019c60d8c2f796ced2509c4c1aea4a37644a77272cf99d"
+GC_LOADER_URL="https://github.com/Cuyler36/Ghidra-GameCube-Loader/releases/download/1.3.1/GameCubeLoader-1.3.0-921504c-Ghidra_12.1.zip"
+GC_LOADER_SHA="9892f28fc1e7f19bb3fcec7cfb4ad2ab7504503b571d93de8b142a6f7bec8ed0"
+GC_EXTENSIONS="$TOOLS/$GHIDRA/Ghidra/Extensions"; GC_LOADER="$GC_EXTENSIONS/GameCubeLoader"
+GC_SLEIGH="$GC_LOADER/data/languages/ppc_gekko_broadway"
 PINS="numpy==2.5.4 Pillow==13.0.0 networkx==3.7 psutil==7.2.2 pycparser==3.12 zstandard==0.25.0"
 APT="python3.12-venv clang-19 git unzip 7zip curl ca-certificates"
 CC=/usr/bin/clang-19; SEVENZIP=$(command -v 7z 2>/dev/null || command -v 7zz 2>/dev/null || echo /usr/bin/7z)  # the 7zip package (7-Zip 23.01): 7z, on some images only 7zz
@@ -53,6 +57,10 @@ t_7zip() { [ -x "$SEVENZIP" ] && "$SEVENZIP" 2>/dev/null | awk '/^7-Zip/{print $
 t_jdk() { [ -x "$TOOLS/$JDK/bin/java" ] && echo "${JDK#jdk-}"; }
 t_ghidra() { [ -x "$TOOLS/$GHIDRA/support/analyzeHeadless" ] && [ -x "$TOOLS/$GHIDRA/Ghidra/Features/Decompiler/os/linux_x86_64/decompile" ] && echo 12.1.2; }
 t_ghidra_ppc() { grep -qs "$PPC_LANG" "$TOOLS/$GHIDRA/Ghidra/Processors/PowerPC/data/languages/ppc.ldefs" && echo PowerPC:BE:64:64-32addr; }
+t_ghidra_gc() {
+    grep -qs '^version=12\.1\.2$' "$GC_LOADER/extension.properties" && [ -s "$GC_LOADER/lib/GameCubeLoader.jar" ] &&
+        [ -s "$GC_LOADER/lib/lz4-java-1.5.1.jar" ] && [ -s "$GC_SLEIGH.sla" ] && echo 12.1.2
+}
 t_ghidra_x86() { grep -qs "$X86_LANG" "$TOOLS/$GHIDRA/Ghidra/Processors/x86/data/languages/x86.ldefs" && echo x86:LE:32:default; }  # optional
 t_xbox() {  # how many XDK builds the original Xbox kits folder holds (filled per game by the queue or the bucket)
     python3 -c 'import json,os,sys
@@ -88,7 +96,7 @@ spot_state() { unit_on "$SPOT_UNIT.service" && echo on || echo off; }
 
 write_tests() {
     t0=$(date +%s.%N); probes=""
-    for t in python:t_python python-packages:t_packages git:t_git 7-zip:t_7zip jdk:t_jdk ghidra:t_ghidra ghidra-ppc:t_ghidra_ppc ghidra-x86:t_ghidra_x86 clang:t_clang libcrypto:t_libcrypto config:t_config; do
+    for t in python:t_python python-packages:t_packages git:t_git 7-zip:t_7zip jdk:t_jdk ghidra:t_ghidra ghidra-ppc:t_ghidra_ppc ghidra-gamecube:t_ghidra_gc ghidra-x86:t_ghidra_x86 clang:t_clang libcrypto:t_libcrypto config:t_config; do
         n="${t%%:*}"; s=$(date +%s.%N); v=$(${t#*:} | head -1)
         if [ -n "$v" ]; then echo "TOOL ok $n $v"; elif [ "$n" = ghidra-x86 ]; then echo "TOOL optional $n"; else echo "TOOL missing $n"; fi
         probes="$probes $n=$(awk -v a="$s" -v b="$(date +%s.%N)" 'BEGIN{printf "%.1f", b-a}')"
@@ -135,7 +143,7 @@ install_job() {
         run tar -xzf "$SETUP/jdk.tar.gz" -C "$TOOLS/_x_jdk"; [ -d "$TOOLS/_x_jdk/$JDK" ] || fail "jdk.tar.gz holds $(ls "$TOOLS/_x_jdk"), expected $JDK"
         mv "$TOOLS/_x_jdk/$JDK" "$TOOLS/$JDK"; rm -rf "$TOOLS/_x_jdk" "$SETUP/jdk.tar.gz"
     fi
-    step 5 "Ghidra 12.1.2 (the zip the Windows machines use)"
+    step 5 "Ghidra 12.1.2 and GameCubeLoader"
     if [ -n "$(t_ghidra)" ]; then wlog "already there"; else
         fetch "$GHIDRA_URL" ghidra.zip "$GHIDRA_SHA"; rm -rf "$TOOLS/_x_ghidra"
         run unzip -q "$SETUP/ghidra.zip" -d "$TOOLS/_x_ghidra"; [ -d "$TOOLS/_x_ghidra/$GHIDRA" ] || fail "ghidra.zip holds $(ls "$TOOLS/_x_ghidra"), expected $GHIDRA"
@@ -144,6 +152,15 @@ install_job() {
             "$TOOLS/$GHIDRA"/Ghidra/Features/Decompiler/os/linux_x86_64/* 2>>"$LOG"
     fi
     [ -n "$(t_ghidra)" ] || fail "Ghidra's analyzeHeadless or its Linux decompiler is not runnable after the unzip"
+    if [ -z "$(t_ghidra_gc)" ]; then
+        fetch "$GC_LOADER_URL" gamecube-loader.zip "$GC_LOADER_SHA"
+        run unzip -oq "$SETUP/gamecube-loader.zip" -d "$GC_EXTENSIONS"
+        # The 12.1 release has the same classes and language sources as the working 12.1.2 installation.
+        run sed -i 's/^version=12\.1\r*$/version=12.1.2/' "$GC_LOADER/extension.properties"
+        run env JAVA_HOME="$TOOLS/$JDK" "$TOOLS/$GHIDRA/support/sleigh" "$GC_SLEIGH.slaspec" "$GC_SLEIGH.sla"
+        [ -n "$(t_ghidra_gc)" ] || fail "GameCubeLoader or its Gekko SLEIGH language is missing after installation"
+        rm -f "$SETUP/gamecube-loader.zip"
+    fi
     step 6 "clang 19, 7-Zip, and for Xbox 360 games Ghidra's PowerPC language and libcrypto"
     [ -n "$(t_clang)" ] || fail "clang-19 is not version 19 after apt ($($CC --version 2>&1 | head -1))"
     SEVENZIP=$(command -v 7z 2>/dev/null || command -v 7zz 2>/dev/null || echo /usr/bin/7z)

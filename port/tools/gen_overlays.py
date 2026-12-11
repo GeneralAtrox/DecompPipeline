@@ -6,7 +6,7 @@ game loads at run time over guest RAM that another unit may also use.
 overlays.json: {"overlays": [{"id": "intro", "decomp": "../decomp/ovl", "ranges": [["<lo>", "<hi>"]]}, ..],
                 "translator_c": {"dir": "<ROOT>", "mode": "mix"}}
 "ranges" ([lo, hi) hex) defaults to the workspace's project.json game_ranges; "slot" ({"base": "<hex>", "region":
-["<lo>", "<hi>"], "align": "<hex>"}) makes a slot unit, code loaded at any align boundary (overlay_slots.py). "prefix"
+["<lo>", "<hi>"], "align": "<hex>"}) makes a slot unit (overlay_slots.py, as name-headed units are). "prefix"
 (default: the workspace's folder name) names the workspace's symbols. "native" ({"<addr>": "<C name>"}) replaces those
 functions with the game's own C (its port/src): neither their readable file nor their translator C is compiled, and
 <prefix>/stubs.c's entry for each calls the C name with the registry prototype's arguments, so calls by name, the
@@ -284,7 +284,7 @@ def worker(ws, ranges, prefix, out, tx_dir=None, tx_mode="mix", rebase=(), nativ
     gen_port.write_if_changed(d / "tramp.c", tramp_c(prefix, tramps))
     if tx_dir is not None:
         info["tx_files"], info["glue"] = overlay_tx.write(d, reg, prefix, txs, texts, protos, metas, names, tx_why,
-                                                         [*files, *native])
+                                                         [*files, *native], wrapped=wrap)
     rows =[(x, f"{prefix}__{names[x]}", names[x]) for x in sorted(own) if names[x] in rename]
     rows += [(x, f"{prefix}__fn_{x}", f"fn_{x}") for x in bare]
     counts = {"files": len(files), "stubs": len(stubs), "bare": len(bare), "trampolines": len(tramps),
@@ -343,8 +343,8 @@ def generate(game_dir, out, timeout=600, tx_root=None, tx_mode=None):
     windows, rows = [], []
     for i, u in enumerate(units):
         info, inu = infos[u["prefix"]], lambda a, u=u: any(lo <= a < hi for lo, hi in u["ranges"])
-        rivals = slots.rivals_of(units, grp, reads, i)
-        windows.append(pick_windows(u["id"], reads[i], u["ranges"], [b for b in info["blocks"] if inu(b[0])], rivals))
+        rivals, blocks = slots.rivals_of(units, grp, reads, i), [b for b in info["blocks"] if inu(b[0])]
+        windows.append(slots.off_header(u, pick_windows(u["id"], reads[i], u["ranges"], blocks, rivals)))
         rows.append([(int(a, 16), s, n) for a, s, n in info["rows"] if inu(int(a, 16))])
     table = out / "overlay_table.c"
     glue = [(f"{u['prefix']}__txglue", len(infos[u["prefix"]]["glue"])) if infos[u["prefix"]]["glue"] else None

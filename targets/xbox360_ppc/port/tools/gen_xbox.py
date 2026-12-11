@@ -1,7 +1,7 @@
 """Xbox 360 port kit: translate the game, build the runtime, run it, and loop until the next stop is not a missing game function
 (an import, a library function to replace, a fault).
 
-usage: python gen_xbox.py bringup --ws WORKSPACE --out DIR [--entry HEX] [--rounds N] [--depth D] [--seconds S]
+usage: python gen_xbox.py bringup --ws WORKSPACE --out DIR [--game NAME | --game-dir PORT_DIR] [--entry HEX] [--rounds N] [--depth D] [--seconds S]
        python gen_xbox.py translate --ws WORKSPACE --out DIR ADDR...     (translate, write the tables; no build)
        python gen_xbox.py translate --all [--jobs N] --ws WORKSPACE --out DIR   (every catalogue function, in worker processes; no build)
        python gen_xbox.py translate --again REGEX --ws WORKSPACE --out DIR   (the gen/ functions whose C matches, after a translator change)
@@ -63,7 +63,7 @@ from xenontranslate import keeps, returns, workspace  # noqa: E402
 from xenontranslate.translate import Signature, TranslateError, translate_function  # noqa: E402
 
 BASE = REPO / "port" / "base"                 # the port base every kit stands on (window, device, log, pads, pacing)
-KIT_RUNTIME = [KIT / "runtime" / n for n in ("xb_mem.c", "xb_call.c", "xb_imports.c", "xb_file.c", "xb_flow.c", "xb_prof.c", "xb_xact.c", "xb_sound.c", "xb_sound_out.c", "xb_xma_dll.c", "xb_xma_hw.c", "xb_state.c", "xb_content.c", "xb_d3d.c", "xb_vconv.c", "xb_gpu.c", "xb_main.c", "console_x360.c")]
+KIT_RUNTIME = [KIT / "runtime" / n for n in ("xb_mem.c", "xb_call.c", "xb_imports.c", "xb_file.c", "xb_flow.c", "xb_prof.c", "xb_xact.c", "xb_sound.c", "xb_sound_out.c", "xb_xma_dll.c", "xb_xma_hw.c", "xb_state.c", "xb_content.c", "xb_d3d.c", "xb_vconv.c", "xb_gpu.c", "xb_main.c", "console_x360.c", "xb_wait.c")]
 SHARED_RUNTIME = [X360 / "runtime" / "tc_ppc.c"]
 BASE_LIBS = ["user32.lib", "gdi32.lib", "winmm.lib", "kernel32.lib", "shell32.lib", "advapi32.lib", "ole32.lib", "d3d11.lib", "dxgi.lib", "dxguid.lib",
              "comctl32.lib", "bcrypt.lib", "dbghelp.lib", "ws2_32.lib"]
@@ -96,7 +96,11 @@ def eh(game, wsdir):
 
 class Kit:
     def __init__(self, ws, out, game="mega_man_10"):
-        self.game = KIT / "games" / game
+        # game: a folder name in port/games, or a path to a project's port/ folder (--game-dir), which holds the same files
+        g = pathlib.Path(game)
+        self.game = g.resolve() if g.is_absolute() or len(g.parts) > 1 else KIT / "games" / game
+        if not self.game.is_dir():
+            raise SystemExit(f"no game folder {self.game}")
         self.wsdir = pathlib.Path(ws)
         self.out = pathlib.Path(out)
         self.gen = self.out / "gen"
@@ -127,7 +131,7 @@ class Kit:
     def open(self):
         if self.ws is not None:
             return
-        self.ws = workspace.Workspace(self.wsdir, target=X360 / "target.json")
+        self.ws = workspace.Workspace(self.wsdir, target=X360 / "target.json", port=True)
         # catalogue functions cut inside a loop are joined (xb_join) before any analysis, so keeps, return kinds and the C all see one body
         self.joined = xb_join.join(self.ws.bodies, (self.wsdir / "image.bin").read_bytes(),
                                    json.loads((self.wsdir / "image.json").read_text()).get("load_address", 0x82000000))
@@ -135,9 +139,10 @@ class Kit:
             self.ws.bodies[f] = [lohi]
         (cache := self.out / "cache").mkdir(exist_ok=True)
         self.keeps = keeps.analyse(self.ws, cache, self.body_of)
-        self.kinds = returns.cached_kinds(self.ws, cache, meta=False)
-        if self.kinds is None:
-            self.kinds = returns.analyse(self.ws, cache, meta=False, keeps=self.keeps)
+        # functions off the catalogue (mid and leaf entries) join the return kinds: a wrapper that tail-calls one takes its answer
+        imports = {i["thunk"] for i in self.ws.imports if i.get("thunk")}
+        self.kinds = returns.analyse(self.ws, cache, meta=False, keeps=self.keeps, log=print,
+                                     body_of=lambda a: None if a in imports or self.replaced(a) else self.body_of(a))
         self.ws.facts.port = True        # after the return kinds: the summaries are keyed by the judge's facts
         self.ws.facts.read_first_map = read_first.load(self.gen, cache)   # fn_parts.hand_over: what a call hands on
         self.ws.facts.jumps = jumps(self.game)   # an attribute, not a field: the return-kind cache key (repr of the facts) stays
@@ -275,7 +280,7 @@ class Kit:
         libs = sorted({i["library"] for i in self.ws.imports})
         out = ['#include "xb.h"', ""]
         out += [f"void xg_{a:08x}(const u64 *r, const f64 *f, u64 *out_r3, f64 *out_f1);" for a in fns]
-        out += ["", "const XbFn xb_fn_table[] = {"]
+        out += ["", "XbFn xb_fn_table[] = {"]
         out += [f"    {{0x{a:08x}u, xg_{a:08x}}}," for a in fns] or ["    {0, 0}"]
         out += ["};", f"const unsigned xb_fn_count = {len(fns)};", ""]
         out += ["const char *const xb_lib_name[] = {" + ", ".join(f'"{n}"' for n in libs) + "};",
@@ -310,7 +315,7 @@ class Kit:
         # XB_SHADER_EXTRA: more folders of <key>.bin (;-separated), such as a run's shader_capture in its data folder: the shaders the game made
         # that the packs did not give (xb_d3d_th.h made_shader_key keeps them)
         blobs = [self.wsdir / "shaders"] + [pathlib.Path(x) for x in os.environ.get("XB_SHADER_EXTRA", "").split(";") if x.strip()]
-        made = shader_convert.c_table(self.wsdir / "image.bin", base, blobs, code=code)   # and the packs, shader_convert.py --packs
+        made = shader_convert.c_table(self.wsdir / "image.bin", base, blobs, code=code, report=self.gen / "shaders.json")   # and the packs, shader_convert.py --packs
         text, blob = made if code else (made, b"")
         p = self.gen / "shaders.c"
         if not p.exists() or p.read_text(encoding="utf-8") != text:
@@ -343,7 +348,15 @@ class Kit:
         nat_p = self.game / "native.json"
         native = {self.gen / f"fn_{a}.c" for a in (json.loads(nat_p.read_text()) if nat_p.exists() else {})}
         game_c = sorted(self.game.glob("*.c"))
-        srcs = sorted(self.gen.glob("*.c")) + KIT_RUNTIME + SHARED_RUNTIME + base + game_c
+        gen_c = sorted(self.gen.glob("*.c"))
+        gj = self.game / "game.json"   # "native": ["wait_loops"]: the files with a taken wait loop build from a copy (out/wait); off: gen/ as it is
+        if gj.exists():
+            sys.path.insert(0, str(REPO / "port" / "tools"))
+            import nativiser_wait, nativiser_wait_flow   # noqa: E401,E402
+            if nativiser_wait.console_native(json.loads(gj.read_text(encoding="utf-8")).get("native")):
+                gen_c, nfn, taken, cands = nativiser_wait_flow.gen_apply(gen_c, self.out, native | {self.gen / n for n in O2_FILES})
+                print(f"wait_loops: {taken} of {cands} candidate loops taken, in {nfn} functions (out/wait)", flush=True)
+        srcs = gen_c + KIT_RUNTIME + SHARED_RUNTIME + base + game_c
         incs = [X360 / "runtime", KIT / "runtime", self.game, BASE, sdl / "include"]
         flags = ["/nologo", "/c", "/O1", "/fp:strict", "/W3", "/MP","/DTC_PORT", x360_check.fma_define(cfg),
                  *prof_flags(),
@@ -389,14 +402,16 @@ class Kit:
         return True, [], len(stale)
 
     # ---------------------------------------------------------------------------------------------- run
-    def run(self, entry, seconds):
+    def run(self, entry, seconds, stop_at=0, fixed_clock=False):
         log = self.out / "run.log"
         stop = pathlib.Path(str(log) + ".stop")
         stop.unlink(missing_ok=True)
         t0 = time.time()
         rc, out, reason = paths.run_bounded([str(self.out / "xbox_run.exe"), "--headless", "--size", "2560x1600", "--image", str(self.wsdir / "image.bin"),
                                              "--entry", f"{entry:08x}", "--log", str(log), "--seconds", str(seconds),
-                                             *(["--input", os.environ["XB_INPUT"]] if os.environ.get("XB_INPUT") else [])], seconds + 60, cwd=self.out)
+                                             *(["--input", os.environ["XB_INPUT"]] if os.environ.get("XB_INPUT") else []),
+                                             *(["--stop-at", str(stop_at)] if stop_at else []), *(["--fixed-clock", "1"] if fixed_clock else [])],
+                                            seconds + 60, cwd=self.out)
         txt = log.read_text(encoding="utf-8", errors="replace") if log.exists() else out
         kind, val = (stop.read_text().split() + ["", ""])[:2] if stop.exists() else ("exit" if rc == 0 else f"rc{rc}", "")
         if kind == "rc4":   # the time limit, but a side thread stopped at a missing function first (Too Human's audio thread 82d42b78): that one
@@ -475,7 +490,7 @@ def bringup(k, a):
             print("\n".join(errs))
             return 1
         for t in range(max(1, a.tries)):   # a race can stop some runs early (Too Human's "0000" fill): run again until a stop the loop can act on
-            r = k.run(entry, a.seconds)
+            r = k.run(entry, a.seconds, a.stop_at, a.fixed_clock)
             if r["kind"] == "exit" or (r["kind"] == "missing_function" and k.findable(int(r["value"] or "0", 16))):
                 break
             if r["kind"] in ("rc4", "library_entry", "import"):   # the time limit, or a call the kit has no case for: every run meets it
@@ -518,9 +533,12 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--entry")
     ap.add_argument("--game", default="mega_man_10", help="the folder in port/games")
+    ap.add_argument("--game-dir", help="a project's port/ folder (boundary.json, kept.json, xb_game.h, ...); overrides --game")
     ap.add_argument("--rounds", type=int, default=30)
     ap.add_argument("--depth", type=int, default=1)
     ap.add_argument("--seconds", type=int, default=60)
+    ap.add_argument("--stop-at", type=int, default=0, help="run and bringup: end the run once this vertical blank is shown (the base's --stop-at, exit 0)")
+    ap.add_argument("--fixed-clock", action="store_true", help="run and bringup: the base's fixed clock (--fixed-clock 1), as checks and M1 runs use")
     ap.add_argument("--tries", type=int, default=1, help="bringup: runs per round while the stop is a fault or an address that is no function")
     ap.add_argument("--xma-dll", help="xma_decoder.dll to put beside the exe (a separate work, not in this repository)")
     ap.add_argument("--all", action="store_true", help="translate: every catalogue function outside the boundary")
@@ -530,7 +548,7 @@ def main():
     ap.add_argument("--code-pointers", action="store_true", help="translate: function addresses other functions build with lis+addi (ppcscan.code_built_starts), not yet in gen/")
     ap.add_argument("addrs", nargs="*")
     a = ap.parse_args()
-    k = Kit(a.ws, a.out, a.game)
+    k = Kit(a.ws, a.out, a.game_dir or a.game)
     if a.cmd == "bringup":
         return bringup(k, a)
     if a.cmd == "translate":
@@ -565,7 +583,7 @@ def main():
         print("built" if ok else "build failed", n, "files compiled")
         print("\n".join(errs))
         return 0 if ok else 1
-    r = k.run(k.entry(a.entry), a.seconds)
+    r = k.run(k.entry(a.entry), a.seconds, a.stop_at, a.fixed_clock)
     print(json.dumps(r, indent=1))
     return 0
 

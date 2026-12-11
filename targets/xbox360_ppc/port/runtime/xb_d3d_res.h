@@ -2,6 +2,12 @@
 
 /* A device's command ring with no GPU behind it: translated library code (kept.json) writes packets at +0x30 (the last word written) up to +0x38, and nothing reads them */
 #define RING_BYTES 0x10000u
+#ifndef XB_D3D_DEVICE_HOLDER   /* the library's word that points at its current device (xb_game.h); Too Human's when a game names none */
+#define XB_D3D_DEVICE_HOLDER 0x820008bcu
+#endif
+#ifndef XB_D3D_RES_DESTROY   /* the library's destroy a resource's Release calls at zero (xb_game.h); Too Human's 82744058 when a game names none */
+#define XB_D3D_RES_DESTROY 0x82744058u
+#endif
 static u32 s_ring;
 /* The device's fences with no GPU behind it. +0x2a9c is the next fence: the ring setup the kit skips (82746f28) starts it at 3 (827471e4), and each kick
  * (827465b0, under 82746938) writes it into the ring and moves it on. +0x2a90 points at the completed value the GPU writes back. The render thread waits on
@@ -223,7 +229,7 @@ static int entry_res(u32 target, const TcArgs *a, u64 *r3)
          * (+0x39e8) when EnableAutoDepthStencil (+0x24), its front buffer (+0x39ec) unless DisableAutoFrontBuffer (+0x3c). The kit makes none of them */
         port_log("d3d device start: auto depth %u, disable auto back buffer %u, disable auto front buffer %u\n", rd32((u32)a->r[1] + 0x24),
                  rd32((u32)a->r[1] + 0x38), rd32((u32)a->r[1] + 0x3c));
-        wr32(rd32(0x820008bcu), (u32)a->r[0]);   /* the library's current device, as the body stores it: 82744270 (a texture's cache flush) and 18 more read it back */
+        wr32(rd32(XB_D3D_DEVICE_HOLDER), (u32)a->r[0]);   /* the library's current device, as the body stores it: 82744270 (a texture's cache flush) and 18 more read it back */
         xb_state_init((u32)a->r[0]);
         /* The ring the body would set up through 82746f28: 82744270, on the thread 829a47d8 makes the device's owner (+0x2a88), writes its flush packets at
          * +0x30. Room for a few hundred packets; 82746938 below starts it again */
@@ -309,7 +315,7 @@ static int entry_res(u32 target, const TcArgs *a, u64 *r3)
         } else {
             TcArgs c = *a;
             c.r[0] = h;
-            (void)tc_call(0x82744058, &c);
+            (void)tc_call(XB_D3D_RES_DESTROY, &c);
         }
         *r3 = 0;
         return 1;
@@ -464,6 +470,7 @@ static int entry_res(u32 target, const TcArgs *a, u64 *r3)
         u32 f = (u32)a->r[0];
         D3D_LOG("d3d vertex shader container %08x magic %08x size %x\n", f, rd32(f), rd32(f + 4));
         *r3 = make_res("vertex shader", a, target);
+        made_from_container((u32)*r3, f);   /* read at run time: keyed by its bytes (xb_d3d_th.h) */
         return 1;
     }
     case 0x821ca348: {   /* SetRenderTarget(device, index, surface): first stop, 82093970 (from 82093cf0) at 82093994 with index 0 and the
@@ -512,13 +519,19 @@ static int entry_res(u32 target, const TcArgs *a, u64 *r3)
                                      s_target[0], dst, col, lib_up(0), lib_up(1), lib_up(2), t_replay ? " (as recorded)" : "");
         resolve_sig('E', fl, s_target[0], dst);
         if (dst && s_target[0]) xb_edram_sync_host(s_target_host[0]);
-        if (dst) xb_gpu_resolve(s_target_host[0] ? s_target_host[0] : host_tex(s_target[0], 0), host_tex(dst, 0), 0);
+        if (dst) {
+            if (s_target_host[0]) {
+                resolve_colour(s_target_host[0], dst, 0, XB_RESOLVE_TILED, NULL);
+            } else {
+                xb_fcap_resolve_skip("no render target bound", dst);
+            }
+        }
         if (col)
             for (i = 0; i < 4; i++) {
                 u32 w = rd32(col + 4 * i);
                 memcpy(&rgba[i], &w, 4);
             }
-        if (fl & 0x100) edram_clear_value(s_target[0], rgba), xb_gpu_clear(0xF0, rgba, 0, 0);
+        if (fl & 0x100) clear_surface_value(s_target[0], rgba), xb_gpu_clear(0x10, rgba, 0, 0);
         if (fl & 0x200) xb_gpu_clear(0x300, rgba, a->f[0], (u32)a->r[5]);
         if (fl & 0x300) clear_diag("end tiling", fl, s_target[0], col, rgba, (float)a->f[0], (u32)a->r[5]);
         *r3 = 0;
@@ -556,7 +569,7 @@ static int entry_res(u32 target, const TcArgs *a, u64 *r3)
                 u32 w = rd32(col + 4 * i);
                 memcpy(&rgba[i], &w, 4);
             }
-            xb_gpu_clear((col ? 0xF0 : 0) | 0x300, rgba, a->f[0], (u32)a->r[5]);
+            xb_gpu_clear((col ? 0x10 : 0) | 0x300, rgba, a->f[0], (u32)a->r[5]);
         }
         D3D_LOG("d3d BeginTiling flags %x, %u tiles: %s\n", fl, (u32)a->r[2], fl & 1 ? "the first tile keeps the Clear before it" : "cleared");
         *r3 = 0;

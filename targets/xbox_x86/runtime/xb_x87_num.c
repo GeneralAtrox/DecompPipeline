@@ -214,7 +214,15 @@ static XbRes nan2(XbCpu *c, XbF80 ra, XbF80 rb, XbNum a, XbNum b)
     if (an && bn) {
         if (a.k != b.k) x.v = a.k == XK_QNAN ? ra : rb;
         else if (ra.sig != rb.sig) x.v = ra.sig > rb.sig ? ra : rb;
-        else if (ra.se != rb.se) xb_x87_stop(c, "x87: two NaNs with equal significands and different signs");
+        else if (ra.se != rb.se) {
+#ifdef XBP_PORT
+            /* Measured with FADDP for both operand orders and both NaN kinds. */
+            (void)c;
+            x.v.se &= 0x7FFFu;
+#else
+            xb_x87_stop(c, "x87: two NaNs with equal significands and different signs");
+#endif
+        }
     }
     x.v.sig |= (u64)1 << 62;
     return x;
@@ -226,7 +234,11 @@ XbRes xbn_arith(XbCpu *c, u32 op, XbF80 ra, XbF80 rb, u32 den)
     XbNum a = xbn_unpack(c, ra), b = xbn_unpack(c, rb);
     den |= a.den | b.den;
     if (a.k >= XK_QNAN || b.k >= XK_QNAN) {
+#ifndef XBP_PORT
         if (den) xb_x87_stop(c, "x87: a denormal operand with a NaN");
+#endif
+        /* In the port, use the measured x87 priority for basic arithmetic: propagate the NaN with
+         * only its invalid-operation flag if signaling. The second operand does not raise DE. */
         return nan2(c, ra, rb, a, b);
     }
     if (op == XB_FSUB) b.s ^= 1u;

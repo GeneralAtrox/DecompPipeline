@@ -26,9 +26,10 @@
 #define QUEUE_MAX (8u * TICK_BYTES) /* ~133 ms queued: further ticks are dropped until the device catches up */
 #define OUT_RATE ((double)AICA_RATE * PORT_VBLANK_HZ * 1001.0 / 60000.0) /* frames the device takes a second */
 #define LOOKAHEAD_MAX (0.5 * AICA_RATE) /* the most a slow scene queues ahead: 500 ms */
+#define REALTIME_HEADROOM (5u * AICA_VBLANK_MAX_FRAMES) /* ~83 ms covers a single late tick */
 #define QUEUE_HARD (LOOKAHEAD_MAX * 1.5 * 4u + 4 * TICK_BYTES) /* bytes: the stream's own limit */
 #define SLOW_SCENE_GAP (1.5 / PORT_VBLANK_HZ) /* a mean gap over this is a slow scene: 40 blanks a second */
-#define LONG_GAP (2.0 / PORT_VBLANK_HZ) /* a gap the queue's floor cannot cover */
+#define LONG_GAP (2.0 / PORT_VBLANK_HZ)
 #define LONG_GAPS_SLOW 1.5 /* two long gaps inside about a second are a slow scene too; one is a spike, which must not raise the mix */
 #define MIX_BUDGET_NS 6000000u /* the most a tick spends mixing ahead: a dear mix must cost a gap, not the game's time */
 
@@ -103,11 +104,12 @@ static void dump_header(void)
 
 static void open_device(void)
 {
-    static const s16 silence[2 * AICA_VBLANK_MAX_FRAMES * 2] = {0};
+    static const s16 silence[2 * REALTIME_HEADROOM] = {0};
+    u32 initial = !host_fixed_clock() && g_ahead ? REALTIME_HEADROOM : 2u * AICA_VBLANK_MAX_FRAMES;
     g_stream = audio_out_open(AICA_RATE);
     if (!g_stream) return;
-    audio_out_put(g_stream, silence, (u32)sizeof silence); /* two ticks of headroom */
-    g_put_frames = sizeof silence / 4u;
+    audio_out_put(g_stream, silence, initial * 4u);
+    g_put_frames = initial;
     g_t0 = g_win_t0 = audio_out_now_ns();
     audio_out_ratio(g_stream, (float)(PORT_VBLANK_HZ * 1001u) / 60000.0f); /* blanks to ticks */
     audio_out_start(g_stream);
@@ -161,7 +163,7 @@ static double backlog_now(u64 now)
  * drops to a half or less, and its gaps outrun a fixed queue: the device starves with the game still running. So
  * the mix is kept ahead of the clock instead: when a tick finds the backlog under a look-ahead, more blanks are
  * mixed, which is the chip running on between the game's ticks as on the console. The look-ahead follows the longest
- * recent gap between ticks (decaying), so 60 blanks a second keeps its ~2-tick queue and a slow scene gets what it
+ * recent gap between ticks (decaying), so 60 blanks a second keeps its five-tick queue and a slow scene gets what it
  * needs, up to LOOKAHEAD_MAX; a backlog well over the look-ahead drops the blank, which brings the latency back.
  * Only a slow scene gets it, by the mean gap or by repeated long gaps: a spike in a game near 60 blanks a second used to raise the look-ahead
  * and the extra mixing then held its ticks over a slot (46 blanks a second where the old queue held 59.5). */
@@ -175,7 +177,7 @@ static void tick_realtime(s16 *frames, u32 n)
     g_mean_gap += (gap - g_mean_gap) * 0.02;
     g_long_gaps += (gap > LONG_GAP ? 1.0 : 0.0) - g_long_gaps * 0.01;
     double look = g_ahead && (g_mean_gap > SLOW_SCENE_GAP || g_long_gaps > LONG_GAPS_SLOW) ? g_peak_gap * 1.25 * OUT_RATE : 0.0;
-    look = look < 2.0 * AICA_VBLANK_MAX_FRAMES ? 2.0 * AICA_VBLANK_MAX_FRAMES : look > LOOKAHEAD_MAX ? LOOKAHEAD_MAX : look;
+    look = look < REALTIME_HEADROOM ? REALTIME_HEADROOM : look > LOOKAHEAD_MAX ? LOOKAHEAD_MAX : look;
     double backlog = backlog_now(now);
     if (g_ahead ? backlog <= look + 2.0 * AICA_VBLANK_MAX_FRAMES && audio_out_queued(g_stream) < (u32)QUEUE_HARD
                 : audio_out_queued(g_stream) < QUEUE_MAX) {

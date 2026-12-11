@@ -17,9 +17,9 @@
  * frame waited for this way takes the kit's frame, on the real clock or the fixed one alike.
  *
  * The vertical blank: Kamui puts its interrupt handler at VBR + 0x224 (the level 6 vector of Shinobi's table) and
- * counts vertical blanks in it (vsync_count), which kmiWaitVlank and the frame flip wait on. The port has no VBR and
- * no interrupts, so the handler is kept here and called at each vertical blank the kit waits for, with the interrupt
- * status register (0x005f6900) showing only "vertical blank in" (bit 3) while it runs and cleared after it. The
+ * counts vertical blanks in it (vsync_count), which kmiWaitVlank and the frame flip wait on. The kit calls the
+ * registered handler directly at each vertical blank, with bit 3 of the interrupt status register set while it runs.
+ * The interrupted SH-4 state is restored afterward so Kamui's handler cannot leave G2 interrupts masked. The
  * other sources (render end, TA list ends, channel 2 DMA end) come from kamui_ta.c, through kamui_hw_raise.
  * kmiWaitVlank waits for the kit's next vertical blank, which runs the handler, instead of spinning on the count.
  *
@@ -29,6 +29,7 @@
 #include "game.h"
 #include "platform.h"
 #include "port.h"
+#include "sh4_context.h"
 
 #define PVR_REGS 0xa05f8000u
 #define CHIP_ID 0x000
@@ -40,7 +41,7 @@
 #define BLANK_LINE 480u
 #define SYNC_VSYNC 0x2000u
 #define SYNC_FIELD 0x400u
-#define INT_STATUS 0xa05f6900u
+#define INT_STATUS (0x6900u / 4u) /* SB_ISTNRM, in the kit's unguarded register view */
 #define INT_VBLANK_IN 0x08u
 
 static u32 g_handler;  /* the guest address of Kamui's interrupt handler, 0 before it registers one */
@@ -73,9 +74,16 @@ u32 kmiReadRegister(s32 reg)
 void kamui_hw_raise(u32 bits)
 {
     if (!g_handler) return;
-    *(volatile u32 *)(uintptr_t)INT_STATUS = bits;
+    volatile u32 *r = guest_hw_regs();
+    if (!r) return;
+    Sh4Context context;
+    sh4_context_save(&context);
+    /* This callback services the supplied Kamui sources. Keep other Holly sources pending for their dispatchers. */
+    u32 pending = r[INT_STATUS];
+    r[INT_STATUS] = bits;
     ((s32(*)(void))(uintptr_t)guest_fold(g_handler))();
-    *(volatile u32 *)(uintptr_t)INT_STATUS = 0u;
+    r[INT_STATUS] = pending | (r[INT_STATUS] & ~bits);
+    sh4_context_load(&context);
 }
 
 static void vblank(void *unused)
@@ -88,6 +96,7 @@ static void vblank(void *unused)
 void kmiRegisterPhIntHandler(u32 handler)
 {
     g_handler = handler;
+    holly_sdk_vblank(handler != 0);
     if (!g_task) {
         port_add_vblank_task(vblank, NULL);
         g_task = 1;

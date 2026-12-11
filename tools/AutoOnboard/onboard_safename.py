@@ -20,7 +20,7 @@ import sys
 import unicodedata
 
 TOOL = pathlib.Path(__file__).resolve().parents[2]
-ALLOWED = re.compile(r"[A-Za-z0-9 ()._-]")
+ALLOWED = re.compile(r"[A-Za-z0-9 ()'._-]")
 WORDS = {"&": " and ", "+": " plus ", "@": " at "}
 LIGATURES = str.maketrans({"ß": "ss", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE", "ø": "o", "Ø": "O",
                            "đ": "d", "Đ": "D", "ł": "l", "Ł": "L", "’": "'", "‘": "'"})

@@ -12,7 +12,7 @@
  * reads (82a6f128) run at once, and two seeks before two reads gave each the other's data */
 #define FILE_BASE 0x7FFF0000u
 #define FILE_MAX 1024
-typedef struct { int used; char path[MAX_PATH]; HANDLE find; int started, listed; HANDLE h; SRWLOCK at; } XbFile;   /* listed: a directory query gave an entry */
+typedef struct { int used, disc; char path[MAX_PATH]; HANDLE find; int started, listed; HANDLE h; SRWLOCK at; } XbFile;   /* listed: a directory query gave an entry */
 static XbFile s_files[FILE_MAX];
 static SRWLOCK s_files_lock = SRWLOCK_INIT;
 
@@ -45,7 +45,7 @@ void xb_file_reads_since(void)
     last = n;
 }
 
-static u32 file_new(const char *path)
+static u32 file_new(const char *path, int disc)
 {
     unsigned i;
     AcquireSRWLockExclusive(&s_files_lock);
@@ -53,6 +53,7 @@ static u32 file_new(const char *path)
     if (i == FILE_MAX) xb_stop("out_of_memory", "open files", i);
     memset(&s_files[i], 0, sizeof s_files[i]);
     s_files[i].used = 1;
+    s_files[i].disc = disc;
     s_files[i].find = INVALID_HANDLE_VALUE;
     strcpy(s_files[i].path, path);
     ReleaseSRWLockExclusive(&s_files_lock);
@@ -81,17 +82,17 @@ static const char *const s_kit_only[] = {
     0
 };
 
-/* struct { u32 root, u32 name, u32 attributes } * to a host path, or "" for a name on a drive a retail console lacks, which every host call finds missing */
-static void host_path(u32 attrs, char *out, unsigned room)
+/* Resolve the host path and return whether it belongs to the read-only game mount. An absent development drive leaves an empty path. */
+static int host_path(u32 attrs, char *out, unsigned room)
 {
     char name[MAX_PATH];
     const char *dir = getenv("XB_GAME_DIR");
     size_t n, at = 5;
     unsigned k;
     ansi_of(rd32(attrs + 4), name, sizeof name);
-    if (xb_content_path(name, out, room)) return;
+    if (xb_content_path(name, out, room)) return 0;
     for (k = 0; s_kit_only[k]; k++)
-        if (!_strnicmp(name, s_kit_only[k], strlen(s_kit_only[k]))) { out[0] = 0; return; }
+        if (!_strnicmp(name, s_kit_only[k], strlen(s_kit_only[k]))) { out[0] = 0; return 0; }
     if (!_strnicmp(name, "d:", 2)) at = 2;   /* the disc the title started from, the same files: Too Human, first stop 8312ecec on its loader thread 82767520, d:\datatables\ */
     else if (_strnicmp(name, "game:", 5)) {
         port_log("file path on another drive: \"%s\"\n", name);
@@ -104,11 +105,26 @@ static void host_path(u32 attrs, char *out, unsigned room)
     strcat(out, name + at);
     n = strlen(out);
     while (n && out[n - 1] == '\\') out[--n] = 0;
+    return 1;
 }
 
 static void io_done(u32 io, u32 status, u32 information)
 {
     if (io) { wr32(io, status); wr32(io + 4, information); }
+}
+
+/* Xbox class 5 uses three big-endian words and an ANSI filesystem name. The mounted files keep their console volume type. */
+static u32 file_fs_attributes(const XbFile *f, u32 io, u32 rec, u32 room)
+{
+    const char *name = f->disc ? "GDFX" : "FATX";
+    enum { name_size = 4, record_size = 12 + name_size };
+    if (room < record_size) return 0xC0000004u;   /* STATUS_INFO_LENGTH_MISMATCH */
+    wr32(rec, 0);
+    wr32(rec + 4, f->disc ? 255u : 42u);
+    wr32(rec + 8, name_size);
+    for (u32 i = 0; i < name_size; ++i) wr8(rec + 12 + i, (u8)name[i]);
+    io_done(io, 0, record_size);
+    return 0;
 }
 
 /* With XB_SAMPLE set, every name the game asks for and whether it was there: which file a stalled screen waits for, or looks for and misses */
@@ -156,7 +172,7 @@ int xb_file_import(unsigned ord, const TcArgs *a, u64 *r3)
                    * game:\media\bin. Options 0x4021 are a directory opened for listing */
         char path[MAX_PATH];
         DWORD at;
-        host_path((u32)a->r[2], path, sizeof path);
+        int disc = host_path((u32)a->r[2], path, sizeof path);
         at = port_file_attributes(path);
         open_log("open", (u32)a->r[2], at != INVALID_FILE_ATTRIBUTES);
         if (at == INVALID_FILE_ATTRIBUTES) {
@@ -164,7 +180,7 @@ int xb_file_import(unsigned ord, const TcArgs *a, u64 *r3)
             *r3 = XB_STATUS(0xC0000034u);                   /* STATUS_OBJECT_NAME_NOT_FOUND */
             return 1;
         }
-        wr32((u32)a->r[0], file_new(path));
+        wr32((u32)a->r[0], file_new(path, disc));
         io_done((u32)a->r[3], 0, 1);
         *r3 = 0;
         return 1;
@@ -178,7 +194,7 @@ int xb_file_import(unsigned ord, const TcArgs *a, u64 *r3)
         int writes = disposition != 1u || (access & 0x40000002u);
         HANDLE h;
         u32 g;
-        int existed;
+        int existed, disc;
         ansi_of(rd32((u32)a->r[2] + 4), name, sizeof name);
         if (!_strnicmp(name, "\\Device\\Harddisk0\\", 18)) {   /* the port is a console with no hard disk: Too Human, first stop 82a70748 (XMountUtilityDrive) opening
                                                                 * \Device\Harddisk0\partition0 to read and write; its caller 82810710 goes on without the utility drive */
@@ -187,7 +203,19 @@ int xb_file_import(unsigned ord, const TcArgs *a, u64 *r3)
             return 1;
         }
         if (disposition > 5u || (writes && !xb_content_path(name, ignored, sizeof ignored))) xb_stop("file_write", "a file written outside saved content", disposition);
-        host_path((u32)a->r[2], path, sizeof path);
+        disc = host_path((u32)a->r[2], path, sizeof path);
+        if (!writes) {   /* a folder opened through NtCreateFile (Soulcalibur IV, under 823c2108, D:\cdata and each folder its listing of D:\ names): the host's
+                          * CreateFile opens no folder without backup semantics, so it is the path-only handle NtOpenFile (223) gives; options 0x40 (not a folder) refuse it */
+            DWORD at = port_file_attributes(path);
+            if (at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY)) {
+                u32 refuse = ((u32)a->r[8] & 0x40u) ? 0xC00000BAu : 0;   /* STATUS_FILE_IS_A_DIRECTORY */
+                open_log("create", (u32)a->r[2], 1);
+                if (!refuse) wr32((u32)a->r[0], file_new(path, disc));
+                io_done((u32)a->r[3], refuse, refuse ? 0 : 1);
+                *r3 = XB_STATUS(refuse);
+                return 1;
+            }
+        }
         h = port_create_file(path, writes ? GENERIC_READ | GENERIC_WRITE : GENERIC_READ, FILE_SHARE_READ, NULL, how[disposition], FILE_ATTRIBUTE_NORMAL, NULL);
         existed = GetLastError() == ERROR_ALREADY_EXISTS;   /* CREATE_ALWAYS and OPEN_ALWAYS say so when the file was there */
         open_log("create", (u32)a->r[2], h != INVALID_HANDLE_VALUE);
@@ -205,7 +233,7 @@ int xb_file_import(unsigned ord, const TcArgs *a, u64 *r3)
                 port_log("file: %s opened at %.1f s, frame %u\n", name, (GetTickCount64() - t0) / 1000.0, port_vblank_count());
         }
         xb_flow_file(name);
-        g = file_new(path);
+        g = file_new(path, disc);
         file_of(g)->h = h;
         wr32((u32)a->r[0], g);
         {   /* the status's Information, as NT gives it (XAPI's CreateFile sets ERROR_ALREADY_EXISTS from it): superseded 0, opened 1, created 2, overwritten 3 */
@@ -232,11 +260,33 @@ int xb_file_import(unsigned ord, const TcArgs *a, u64 *r3)
         *r3 = 0;
         return 1;
     }
-    case 247: {   /* NtSetInformationFile(file, io status *, record *, room, class): first stop 821b87b0 (SetFilePointer) under the UI library's loader, room 8: class 14,
-                   * the position. Another class stops */
+    case 247: {   /* NtSetInformationFile(file, io status *, record *, room, class): class 14 sets the position. Full Auto sets EOF (20)
+                   * and allocation size (19) after writing its profile (824989e8 under 821fb118). */
         XbFile *f = file_of((u32)a->r[0]);
+        u32 cls = (u32)a->r[4];
         LARGE_INTEGER at;
-        if ((u32)a->r[4] != 14u || !f->h) xb_stop("file_info", "a file information class not written", (u32)a->r[4]);
+        if (cls == 19u || cls == 20u) {
+            FILE_INFO_BY_HANDLE_CLASS info = cls == 19u ? FileAllocationInfo : FileEndOfFileInfo;
+            DWORD error = ERROR_SUCCESS;
+            u32 status = 0;
+            if ((u32)a->r[3] < 8u) status = 0xC0000004u;   /* STATUS_INFO_LENGTH_MISMATCH */
+            else if (!f->h) status = 0xC000000Du;          /* STATUS_INVALID_PARAMETER */
+            else {
+                LARGE_INTEGER size;   /* Both host records consist of one signed 64-bit size. */
+                size.QuadPart = (LONGLONG)rd64((u32)a->r[2]);
+                AcquireSRWLockExclusive(&f->at);
+                if (!SetFileInformationByHandle(f->h, info, &size, sizeof size)) error = GetLastError();
+                ReleaseSRWLockExclusive(&f->at);
+                if (error == ERROR_ACCESS_DENIED) status = 0xC0000022u;
+                else if (error == ERROR_INVALID_PARAMETER || error == ERROR_NEGATIVE_SEEK) status = 0xC000000Du;
+                else if (error == ERROR_DISK_FULL) status = 0xC000007Fu;
+                else if (error != ERROR_SUCCESS) status = 0xC0000001u;
+            }
+            io_done((u32)a->r[1], status, 0);
+            *r3 = XB_STATUS(status);
+            return 1;
+        }
+        if (cls != 14u || !f->h) xb_stop("file_info", "a file information class not written", cls);
         at.QuadPart = (LONGLONG)rd64((u32)a->r[2]);
         AcquireSRWLockExclusive(&f->at);
         SetFilePointerEx(f->h, at, NULL, FILE_BEGIN);
@@ -250,6 +300,12 @@ int xb_file_import(unsigned ord, const TcArgs *a, u64 *r3)
         XbFile *f = file_of((u32)a->r[0]);
         u32 rec = (u32)a->r[2];
         BY_HANDLE_FILE_INFORMATION d;
+        if ((u32)a->r[4] == 27u) {   /* FileXctdCompressionInformation: host-backed files have no XCTD filesystem compression metadata. */
+            u32 status = (u32)a->r[3] < 4u ? 0xC0000004u : 0xC000000Du;
+            io_done((u32)a->r[1], status, 0);
+            *r3 = XB_STATUS(status);
+            return 1;
+        }
         if ((u32)a->r[4] == 14u && f->h) {
             LARGE_INTEGER zero, now;
             zero.QuadPart = 0;
@@ -301,6 +357,10 @@ int xb_file_import(unsigned ord, const TcArgs *a, u64 *r3)
         DWORD per_unit, per_sector, free_units, units;
         ULARGE_INTEGER avail, total, free_all;
         static int told;
+        if (cls == 5u) {
+            *r3 = XB_STATUS(file_fs_attributes(f, (u32)a->r[1], rec, (u32)a->r[3]));
+            return 1;
+        }
         if (cls == 1u && (u32)a->r[3] >= 20u) {
             DWORD serial = 0;
             char dir[MAX_PATH], *cut;

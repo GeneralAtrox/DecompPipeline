@@ -81,7 +81,10 @@ void arm7_block(Arm7 *a, u32 op)
     if (BIT(op, 23)) addr = BIT(op, 24) ? base + 4u : base;
     else addr = BIT(op, 24) ? base - span : base - span + 4u;
     int user = BIT(op, 22) && !(BIT(op, 20) && BIT(list, 15));
-    a->cycles -= (s64)count + 1;
+    /* Beyond the fetch cycle arm7_step_op charges: 1, then 3 a word loaded or 2 a word stored (the sound RAM's wait
+     * states); set_reg adds 2 for an LDM that loads the PC. tools/arm7_translate.py's block_worst (a native block's
+     * pre_max) is this charge: keep the two the same. */
+    a->cycles -= 1 + (s64)count * (BIT(op, 20) ? 3 : 2);
     if (BIT(op, 20)) {
         if (BIT(op, 21)) a->r[rn] = after;
         for (u32 i = 0; i < 16; i++) {

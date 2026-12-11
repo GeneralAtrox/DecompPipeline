@@ -163,6 +163,7 @@ public class TcLoads {
         for (Operand o : writesAt(pca)) {
             long ea = address(emu, o);
             if (ea >= TcBase.MEM_LO && ea < TcBase.RAM_HI || ea >= TcBase.P4_OCA_LO && ea < TcBase.P4_OCA_HI) continue;
+            if (ea >= TcBase.P4_QACR_LO && ea < TcBase.P4_QACR_HI) continue;  // QACR0/1: logged, as TcExit.p4 does
             if (TcHw.written(ea, ea + 1)) continue;
             String b = o.regB != null && "r0".equals(o.regA) ? o.regB : o.regA;
             base[0] = b != null ? reg(emu, b) : -1;

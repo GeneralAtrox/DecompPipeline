@@ -129,7 +129,7 @@ int sat_sys_virtual(void) { return g_virtual; }
  * did not wait for its blank (boot, a loading screen) gets it at the same place. Nothing is kept on the fixed clock or
  * --det: those repeat by themselves, and their recordings stay as they were. On the real clock the replay's blank then waits
  * for its time at that safe point (replay_pace). */
-enum { CK_BLANK = 1, CK_FRT = 2, CK_RASTER = 3 };
+enum { CK_BLANK = 1, CK_FRT = 2, CK_RASTER = 3, CK_TIMER0 = 6 };
 static u32 g_polls, g_kept_last[SESSION_CLOCK_KINDS];
 static int clock_kept(int kind) { return session_clock_replay(kind) || (!g_virtual && !g_det && !g_fast); }
 u32 sat_sys_kept(int kind, u32 v)
@@ -185,6 +185,33 @@ static LONGLONG replay_pace(LONGLONG now)
     return now;
 }
 
+/* Timer 0 counts HBlank-in edges from VBlank-out. The kit puts VBlank-out at the frame boundary.
+ * Record only the interrupt's safe point, so real-clock replays need no stream of raster polls. */
+static void timer0_poll(LONGLONG now, int boundary)
+{
+    u32 total = g_hz >= 55u ? 263u : 313u, compare = sat_scu_timer0_compare(), want_vb, want_poll;
+    u32 count;
+    LONGLONG period, into;
+    if (compare > total) return;
+    if (boundary) count = total;
+    else if (g_det) count = g_det_polls * total / DET_POLLS;
+    else {
+        period = (LONGLONG)g_period_us * g_freq.QuadPart / 1000000;
+        into = now - (g_next.QuadPart - period);
+        count = into <= 0 ? 0u : into >= period ? total : (u32)(into * total / period);
+    }
+    int match = sat_scu_timer0_match(count);
+    if (session_clock_peek(CK_TIMER0, 0, 0, &want_vb) && session_clock_peek(CK_TIMER0, 1, 0, &want_poll))
+        match = want_vb == g_vblanks && want_poll == g_polls;
+    if (match) {
+        if (clock_kept(CK_TIMER0)) {
+            session_clock(CK_TIMER0, g_vblanks, 0);
+            session_clock(CK_TIMER0, g_polls, 0);
+        }
+        sat_scu_raise(3u);
+    }
+}
+
 /* delivers pending SCU interrupts the mask allows; the highest-level one first */
 void sat_irq_poll(void)
 {
@@ -193,7 +220,9 @@ void sat_irq_poll(void)
     LONGLONG now;
     if (g_hold_until) hold(); /* a loading picture's second (sat_sys_hold): its waits poll here as well as in sat_spin */
     if (g_det) {
-        if (++g_det_polls >= DET_POLLS) {
+        g_det_polls++;
+        timer0_poll(0, g_det_polls >= DET_POLLS);
+        if (g_det_polls >= DET_POLLS) {
             g_det_polls = 0;
             g_det_reads = 0;
             sat_net_vblank(); /* online play: the frame's pads, once both players' are in (sat_net.c) */
@@ -210,6 +239,7 @@ void sat_irq_poll(void)
         now = clock_now();
         if (!port_extra_drawing()) g_polls++;
         due = counted ? session_clock_peek(CK_BLANK, 0, 0, &want) && g_polls >= want : now >= g_next.QuadPart;
+        timer0_poll(now, due);
         if (due) {
             if (clock_kept(CK_BLANK)) session_clock(CK_BLANK, g_polls, 0);
             g_polls = 0;

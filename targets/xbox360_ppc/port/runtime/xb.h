@@ -9,7 +9,7 @@
 /* One translated function: the original's address and the thunk gen_xbox.py wrote beside it (xg_ADDR). */
 typedef void (*XbThunk)(const u64 *r, const f64 *f, u64 *out_r3, f64 *out_f1);
 typedef struct { u32 addr; XbThunk fn; } XbFn;
-extern const XbFn xb_fn_table[];   /* sorted by addr */
+extern XbFn xb_fn_table[];   /* sorted by addr; only startup diagnostics may replace thunks */
 extern const unsigned xb_fn_count;
 
 /* One import: the thunk the game calls, the library and the ordinal (the XEX holds no names). */
@@ -83,6 +83,7 @@ void xb_sound_driver_frame(u32 samples); /* xb_sound_out.c: one frame the game's
 /* runtime/xb_state.c: the device's render and sampler states */
 enum { XB_CLASS_RS = 6, XB_CLASS_SS = 7, XB_RS_COUNT = 101, XB_SS_COUNT = 20, XB_SAMPLERS = 26 };
 unsigned xb_frame_number(void);   /* frames swapped so far */
+void xb_xam_ui_tick(u32 frame);   /* publish deferred XAM UI notifications */
 void xb_state_init(u32 device);
 int xb_state_call(u32 target, const TcArgs *a, u64 *r3);
 int xb_state_row_call(u32 target, const TcArgs *a, u64 *r3);
@@ -91,10 +92,13 @@ void xb_state_recorded(u32 target, u32 entry, const TcArgs *a);   /* a setter a 
 void xb_state_replaying(int on);   /* this thread runs a command buffer: its setters change only what draws see */
 void xb_ss_set(unsigned sampler, unsigned slot, u32 value);
 u32 xb_rs(unsigned state);
+void xb_blend_packed(u32 value);
 u32 xb_ss(unsigned sampler, unsigned state);
-extern u32 xb_tex_gamma[16];   /* xb_d3d_tex.h: each fetch slot's gamma channels, 4 bits, for the Kit constant buffer (xb_gpu_draw.h) */
-extern u32 xb_slot_fetch[16][4];
-extern u32 xb_slot_fetch_w05[16][3];   /* xb_d3d_tex.h: each fetch slot's constant words 0 (clamp x/y/z bits 10..18) and 5 (border colour bits 0..1) at its last bind, then 1 when this draw's texture came from the fetch constant (XB_FETCH_CLAMP) */   /* xb_d3d_tex.h: each fetch slot's constant words 1..3 at its last bind, then 1 decoded or 2 a resolve's host copy (XB_DIAG_REGION) */
+enum { XB_VS_TEX_STAGE = 16, XB_TEX_SLOTS = 17 };
+extern u32 xb_tex_gamma[XB_TEX_SLOTS];   /* each fetch slot's gamma channels, 4 bits, for the Kit constant buffer */
+extern u32 xb_tex_bias[XB_TEX_SLOTS];    /* each fetch slot's unsigned-biased channels, in sampled lane order */
+extern u32 xb_slot_fetch[XB_TEX_SLOTS][4];   /* fetch words 1..3, then 1 decoded or 2 for a resolve copy */
+extern u32 xb_slot_fetch_w05[XB_TEX_SLOTS][3];   /* fetch words 0 and 5, then 1 when bound from the fetch constant */
 int xb_content_import(unsigned ord, const TcArgs *a, u64 *r3);   /* runtime/xb_content.c: saved content */
 u32 xb_overlapped_finish(u32 overlapped, u32 error, u32 information);   /* runtime/xb_content.c: what a call that finishes now returns */
 int xb_content_path(const char *name, char *out, unsigned room);
@@ -119,7 +123,9 @@ u32 xb_alloc(u32 size);              /* committed, zeroed guest memory (64 KB al
 u32 xb_alloc_block(u32 size, u32 align);   /* the same for a block the game may give back (4 KB pages, at least align) */
 u32 xb_alloc_block_large(u32 size, u32 align);   /* the same from 0x40000000, the console's 64 KB-page range */
 u32 xb_free_block(u32 at);           /* gives back an xb_alloc_block block, zeroed for reuse; its size, or 0 when it is not one */
+u32 xb_block_size(u32 at);           /* size of a live block at its base address, or 0 */
 int xb_mem_readable(u32 a, u32 n);   /* every byte of a..a+n-1 is committed guest memory (the kit's page map, xb_mem.c) */
+int xb_mem_in_image(u32 a, u32 n);
 
 /* One vertex input of a draw, planned once a draw (xb_d3d_vconv.h) and converted by xb_vconv_run (xb_vconv.c, built /O2) */
 typedef struct {
@@ -139,7 +145,7 @@ void xb_mem_uncommit(u32 at, u32 size);   /* decommits those pages, out of the p
 #define XB_WW_PAGES 4096u   /* xb_mem_write_gen's largest range in pages (16 MB) */
 u64 xb_mem_write_gen(u32 a, u32 n, u64 *now);   /* the highest write generation of a page of a..a+n-1, after collecting the writes there; *now the
                                                  * current one. ~0 when not known (no write watch, or over XB_WW_PAGES): hash again (xb_mem.c) */
-void *xb_host_object(u32 guest, unsigned size);   /* the host object standing for the guest structure at an address (made zeroed on first use) */
+void *xb_host_object(u64 key, unsigned size);   /* a guest address, optionally with host view metadata in the high word */
 extern __declspec(thread) u32 tc_sp;
 extern __declspec(thread) u32 tc_r13;   /* the guest thread's processor block */
 u64 xb_setjmp_landed(void);                /* xb_call.c: the game's setjmp / longjmp (jumps.json); xb_setjmp_slot is declared where setjmp.h is */
@@ -152,10 +158,16 @@ extern const XbSeh xb_eh_seh[];
 extern const unsigned xb_eh_seh_count;
 int xb_eh_raise(const TcArgs *a);         /* xb_call.c (xb_eh.h): RtlRaiseException of a C++ throw; 0 for any other raise */
 void xb_tls_new(u32 pcr);
+#define XB_KPROCESS 0x7FFF2000u   /* the title's one process block (KPROCESS), in the processor region xb_mem.c commits: every thread block's +0x84 */
 
 u32 xb_touched_addr(unsigned table_index);   /* the address when the run called that translated function, else 0 */
 unsigned xb_touched(void);          /* functions called at least once */
 void xb_report(void);               /* the run summary lines of the game log */
+/* xb_wait.c, the nativiser's wait_loops (port/tools/nativiser_wait_flow.py): after a pass of a wait loop that goes round again,
+ * the values its exit tests read; a pass that saw the same values as the one before is followed by a growing pause */
+void xb_wait_pass(u32 fn, u32 loop, const u64 *v, u32 n);
+void xb_wait_report(void);          /* at exit: "wait loops:" and a line per loop */
+void xb_wait_option(const char *v); /* --wait-loops pause (default) | off: no pause, the counts still logged */
 void xb_stack_line(char *buf, unsigned size);   /* xb_call.c: this thread's innermost calls, for a log line */
 void xb_trace_dump(void);           /* the last calls, for a stop */
 void xb_file_reads_over(u32 lo, u32 hi);   /* xb_file.c: the recent reads that landed in [lo, hi), for a stop */
@@ -186,7 +198,19 @@ void xb_d3d_times_since(void);    /* runtime/xb_d3d.c: the host time each graphi
 #define XB_MADE_SHADER 0xF0000000u
 /* code_off/code_len, gs_off/gs_len: the shader and its rectangle-list geometry shader compiled at build time (gen_xbox.py, shader_convert.py
  * Bytecode), their place in xb_shader_dxbc; a length of 0 has the host compile the HLSL itself */
-typedef struct { u32 addr; u32 is_ps, n_inputs, n_interp_in; const char *hlsl, *gs_rect; u32 fetch[32]; const char *why; u32 code_off, code_len, gs_off, gs_len; u64 cgrp; u32 cgrp_ok; } XbShader;   /* why: the converter's reason when hlsl is NULL;
+typedef struct {
+    u32 addr, is_ps, n_inputs, n_interp_in;
+    const char *hlsl, *gs_rect;
+    u32 fetch[32];
+    const char *why;
+    u32 code_off, code_len, gs_off, gs_len;
+    u64 cgrp;
+    u32 cgrp_ok, vertex_texture;
+    u16 fetch_semantics[32];   /* 2417 usage | (usage index << 4), plus one. Zero when the shader has no input records. */
+    u32 fetch_divisor, fetch_quotient;   /* indexed particle mesh: divisor and mask of fetches that use the quotient */
+    u32 ucode_hash, memexport;   /* FNV-1a of the microcode (shaders.json's ucode_hash); 1: a vertex shader that writes memory (o32..o37, shader_extra.py) */
+    u32 pixel_texture16;   /* The pixel shader samples the extra 2D texture without consuming a host sampler slot. */
+} XbShader;   /* why: the converter's reason when hlsl is NULL;
                                                                                 * cgrp: the groups of four constant registers the HLSL reads, when cgrp_ok (XB_CONST_USE) */
 extern const XbShader xb_shader_table[];
 extern const unsigned xb_shader_count;
@@ -195,17 +219,30 @@ const XbShader *xb_shader_find(u32 container);
 /* runtime/xb_gpu.c: the host Direct3D 11 device, window and swap chain */
 typedef struct XbHostTex XbHostTex;
 XbHostTex *xb_gpu_tex(u32 guest, unsigned w, unsigned h, int format, int target, int depth);   /* target 1 a texture a resolve writes, 2 a surface */
-XbHostTex *xb_gpu_tex_plain(u32 guest, unsigned w, unsigned h);
-XbHostTex *xb_gpu_tex_cube(u32 guest, unsigned size);   /* six square faces, +X -X +Y -Y +Z -Z, sampled through a cube view */
+#define XB_FETCH_SIGNED (1ull << 32)   /* a decoded texture with signed channels uses a floating-point host view */
+XbHostTex *xb_gpu_tex_plain(u64 key, unsigned w, unsigned h);
+XbHostTex *xb_gpu_tex_cube(u64 key, unsigned size);   /* six square faces, +X -X +Y -Y +Z -Z */
+XbHostTex *xb_gpu_tex_volume(u64 key, unsigned w, unsigned h, unsigned d);
 void xb_gpu_upload_face(XbHostTex *t, unsigned face, const void *rgba, unsigned pitch);
+XbHostTex *xb_gpu_resolved_cube(u32 key);
+XbHostTex *xb_gpu_resolved_face(u32 key, unsigned face, unsigned level);
 int xb_depth_resolve_on(void);   /* XB_DEPTH_RESOLVE=1: a Resolve of the depth surface copies the host's depth (xb_gpu.c) */
+XbHostTex *xb_gpu_depth_scene(void);   /* XB_DEPTH_RESOLVE: the bound depth surface's host texture its draws wrote last, or 0 */
+int xb_gpu_depth_zconv(const XbHostTex *t);   /* 1 when that texture holds 1 - the console's depth */
 XbHostTex *xb_gpu_depth_now(void);   /* the depth texture the draws use now, or 0 */
 unsigned xb_mark_frame(void);            /* the frame the scene marker last started at (XB_MARK, xb_d3d.c), or ~0u */
-int xb_edram_on(void);                    /* XB_EDRAM=1: colour targets keyed by their EDRAM tiles (xb_d3d_edram.h) */
-void xb_edram_cleared(XbHostTex *t, const float *rgba);   /* a whole clear: the tiles hold one value */
+/* The standalone stream addresses distinct host textures directly, with no guest surface aliases. */
+#ifdef XB_GPU_REPLAY
+#define XB_SURFACE_HOOK(type, name, args, body) static inline type name args body
+#else
+#define XB_SURFACE_HOOK(type, name, args, body) type name args;
+#endif
+XB_SURFACE_HOOK(int, xb_edram_on, (void), { return 0; }) /* XB_EDRAM=1: colour targets keyed by tiles (xb_d3d_edram.h) */
+XB_SURFACE_HOOK(void, xb_edram_cleared, (XbHostTex *t, const float *rgba), { (void)t; (void)rgba; }) /* whole clear */
+XB_SURFACE_HOOK(void, xb_edram_written, (XbHostTex *t), { (void)t; }) /* this texture is now its tiles' newest writer */
+XB_SURFACE_HOOK(void, xb_edram_sync_host, (XbHostTex *t), { (void)t; }) /* resolve the tiles' newest writer */
+#undef XB_SURFACE_HOOK
 void xb_gpu_clear_tex(XbHostTex *t, const float *rgba);   /* XB_EDRAM: clear one host texture */
-void xb_edram_written(XbHostTex *t);      /* a draw or clear wrote the host texture: its record is the newest writer of its tiles */
-void xb_edram_sync_host(XbHostTex *t);    /* before a resolve reads it: the picture of the tiles' newest writer at the same base */
 int xb_depth_on(void);   /* the game's depth states and cull mode on the host, depth-only passes drawn; on by default, XB_DEPTH=0 turns it off */
 u32 xb_caller(unsigned up);   /* xb_call.c: the guest function `up` calls out on this thread's stack (0 the innermost), or 0 */
 int xb_cube_on(void);   /* XB_CUBE, on unless 0: cube shaders and textures; 0 refuses them as before 2026-11-07 */
@@ -224,7 +261,14 @@ void xb_gpu_set_constants(int pixel, unsigned first, unsigned count, const float
 long xb_gpu_const_epoch(int pixel);   /* XB_CONST_DIRTY: writes of the host's constants so far, so a thread sees another's (xb_d3d_tex.h) */
 void xb_gpu_filter_reset(void);       /* XB_SET_FILTER: every draw state is set again at the next draw (xb_gpu.c) */
 const float *xb_gpu_constants(int pixel);   /* the host's registers as the next draw sends them (XB_CONST_CHECK) */
+void xb_gpu_query_issue(u32 guest, int begin);
+int xb_gpu_query_result(u32 guest, u64 *samples);
+void xb_gpu_query_release(u32 guest);
+void xb_gpu_wait_commands(void);
+void xb_gpu_memexport_indices(u32 first, const u32 *indices);
+void xb_gpu_draw_patches(unsigned prim, unsigned first, unsigned count, unsigned stride, const float *rows);
 void xb_gpu_draw(unsigned prim, unsigned nverts, unsigned nattr, const float *vdata);
+void xb_gpu_bool_constants(const u32 words[8]);
 void xb_gpu_draw_kept(unsigned prim, unsigned nverts, unsigned nattr, const float *vdata, void **keep);   /* keep: where the host's buffer of these vertices stays between draws (made when 0 there), or 0 */
 void xb_gpu_draw_indexed(unsigned prim, unsigned nrows, unsigned nattr, const float *vdata, unsigned nidx, const u32 *idx, void **keep, void **ikeep);   /* nrows rows drawn by nidx 32-bit indices into them (XB_VTX_UNIQUE); ikeep: as keep, for the index buffer */
 void xb_gpu_buffer_free(void *vb);   /* a buffer xb_gpu_draw_kept made */
@@ -232,10 +276,18 @@ void xb_gpu_depth_word(u32 word);    /* the draw's device depth-control word (XB
 void xb_gpu_dev_words(u32 colour_mask, u32 colour_control, u32 mode_control);   /* its colour mask, colour control and mode control words (XB_DEV_COLORMASK ..), the same way */
 int xb_gpu_draw_nothing(void);       /* the draw bound now can change nothing (no pixel shader, z off): counted as drawn, to be left before its vertices are read */
 int xb_draw_fast(void);              /* xb_gpu.c: XB_DRAW_FAST=0 turns the draw path's shortcuts off */
-void xb_gpu_resolve(XbHostTex *src, XbHostTex *dst, int exp_bias);
+typedef enum { XB_RESOLVE_DEFAULT = 0, XB_RESOLVE_CLAMP = 1, XB_RESOLVE_TILED = 2, XB_RESOLVE_UNORM8 = 4 } XbResolveMode;
+int xb_gpu_read_pixel(XbHostTex *texture, u32 *rgba);
+void xb_gpu_resolve(XbHostTex *src, XbHostTex *dst, int exp_bias, u32 dst_guest, XbResolveMode mode);
+void xb_gpu_resolve_rect(XbHostTex *src, XbHostTex *dst, int bias, u32 guest, XbResolveMode mode, u32 rect, u32 point);
+void xb_gpu_resolve_depth(XbHostTex *src, XbHostTex *dst, u32 dst_guest, unsigned alias_half);
+int xb_gpu_resolve_cube(XbHostTex *src, XbHostTex *base, int bias, u32 dst_guest, XbResolveMode mode,
+                        unsigned face, unsigned level, unsigned levels, u32 rect, u32 point);
+int xb_d3d_texture_format(u32 header);
 void xb_gpu_target_format(unsigned i, int fmt);   /* the guest colour format of the target in slot i (RB_COLOR_INFO bits 16..19, -1 unknown): what its texels can hold */
-void xb_gpu_target_bias(unsigned i, int exp_bias);   /* the exponent bias of the target in slot i (RB_COLOR_INFO), used with XB_COGBOX_RT_BIAS=1 */
+void xb_gpu_target_bias(unsigned i, int exp_bias);   /* the exponent bias of the target in slot i (RB_COLOR_INFO), applied unless XB_COGBOX_RT_BIAS=0 */
 void xb_gpu_present(XbHostTex *front);
+void xb_gpu_scissor(int left, int top, int right, int bottom);
 void xb_gpu_gamma_ramp(const u32 *pairs);   /* the display's piecewise-linear gamma ramp for the next presents, 384 entries (xb_xenos_gamma.h), or 0 for none */
 /* The frame capture (port/base/frame_capture.h, xb_gpu_fcap.h): a draw the host makes or leaves (why 0: drawn), a draw the d3d layer leaves, a resolve it leaves */
 void xb_fcap_draw(unsigned prim, unsigned nverts, unsigned nattr, const char *why);
@@ -249,15 +301,23 @@ void xb_flow_close(const char *path);     /* one it closed (the host path) */
 void xb_flow_movie_picture(void);         /* the movie quad (XB_MOVIE_PS) drew in this frame */
 void xb_flow_frame(void);                 /* a frame was shown */
 int xb_flow_auto_set(void);               /* XB_AUTO_A is set: pad 1 is there for its presses */
-int xb_flow_auto_a(void);                 /* XB_AUTO_A holds A now */
+u32 xb_flow_auto_a(void);                 /* the buttons XB_AUTO_A holds now (A, or XB_AUTO_BUTTONS), 0 between presses */
 void xb_flow_call(u32 target, const TcArgs *a);   /* XB_FLOW_CALLS: a call into the game's script functions */
 void xb_prof_start(void);   /* xb_prof.c: XB_PROF, the real-clock sampler */
 void xb_prof_write(void);
 int xb_gpu_capture(const char *path);   /* the frame as shown, to a 24-bit BMP; 0 on failure */
 void xb_tick_end(void);                 /* xb_main.c: a shown frame's end, the base's per-frame work and the wait for the blank */
 void xb_pads_poll(void);                /* console_x360.c: samples the host's pads */
-typedef struct XbPadState { u16 buttons; u8 lt, rt; s16 lx, ly, rx, ry; } XbPadState;   /* XInput's */
+typedef struct XbPadState {
+    u16 buttons;
+    u8 lt, rt;
+    s16 lx, ly, rx, ry;
+    s8 host_x, host_y, host_rx, host_ry;
+    u8 host_lt, host_rt;
+} XbPadState;
 int xb_pad_state(u32 user, XbPadState *out);   /* 0: no pad at that user */
+int xb_padlog_on(void);   /* xb_call.c: whether XB_PADLOG is set */
+void xb_pad_log(u32 user, const XbPadState *pad);   /* import 401, after writing the game's state */
 void xb_gpu_dump(XbHostTex *t, const char *path);
 XbHostTex *xb_gpu_main_target(void);
 unsigned xb_gpu_draw_count(int frame);   /* xb_gpu_draw.h: 1 the frame being shown, 0 all since the start */

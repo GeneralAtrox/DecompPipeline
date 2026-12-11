@@ -52,7 +52,7 @@ size	1478	targets/gamecube_ppc/translator/ppctranslate/translate.py
 size	1524	targets/xbox360_ppc/translator/xenontranslate/translate.py	
 size	1711	targets/saturn_sh2/translator/sh2translate/translate.py	
 size	2064	tools/AutoOnboard/onboard_sat.py	
-size	3244	targets/dreamcast_sh4/translator/sh4translate/translate.py	
+size	2931	targets/dreamcast_sh4/translator/sh4translate/translate.py	
 size	401	targets/gamecube_ppc/translator/ppctranslate/emit.py	
 size	402	targets/saturn_sh2/ghidra_scripts/TcVectors.java	
 size	403	port/runtime/gdi.c	
@@ -96,10 +96,10 @@ size	492	core/sz_entry.py
 size	504	targets/xbox360_ppc/translator/xenontranslate/structure.py	
 size	506	targets/saturn_sh2/translator/sh2translate/structure.py	
 size	510	targets/saturn_sh2/translator/sh2translate/simplify.py	
-size	532	targets/dreamcast_sh4/translator/sh4translate/structure.py	
+size	459	targets/dreamcast_sh4/translator/sh4translate/structure.py	
 size	521	targets/gamecube_ppc/translator/ppctranslate/structure.py	
 size	523	tests/test_own_translators.py	
-size	540	targets/dreamcast_sh4/translator/sh4translate/simplify.py	
+size	510	targets/dreamcast_sh4/translator/sh4translate/simplify.py	
 size	533	targets/xbox360_ppc/port/runtime/xb_mem.c	
 size	538	port/saturn/sat_scsp.c	
 size	542	targets/saturn_sh2/runtime/tc_rt.c	

@@ -18,6 +18,10 @@ include("${PORT_GEN}/port_files.cmake")
 file(GLOB PORT_GENERATED CONFIGURE_DEPENDS "${PORT_GEN}/stubs_*.c" "${PORT_GEN}/dispatch_*.c"
      "${PORT_GEN}/scene_map.c" "${PORT_GEN}/fsca_table.c" "${PORT_GEN}/port_media.c")
 file(GLOB PORT_RUNTIME CONFIGURE_DEPENDS runtime/*.c runtime/gfx/*.c pvr/*.c)
+# runtime/maple_bus.c keeps its memory cards in sdk/vmu_flash.c's layout: built in once, whether or not game.json "sdk" lists it
+if(NOT "${PORT_SDK_SOURCES}" MATCHES "vmu_flash\.c")
+  list(APPEND PORT_RUNTIME sdk/vmu_flash.c)
+endif()
 # The port base (base/, README.md "The port base"): the window, menu bar, settings, log, session, scene dump, pads and
 # clock every console kit stands on. Its C joins the kit's C; its C++20 is the desktop host: entry, data folder,
 # settings, crash reports (laid out after Lodoss's port, MIT, the user's own). The guest runtime, the renderer and the
@@ -170,7 +174,7 @@ if(PORT_TX)
   target_include_directories(txc BEFORE PRIVATE runtime/tx "${PORT_GEN}/include" "${PORT_TC_RT}")
   target_compile_definitions(txc PRIVATE "PORT_TC_RT_H=\"${PORT_TC_RT}/tc_rt.h\"")
   target_compile_options(txc PRIVATE "/FI${CMAKE_CURRENT_SOURCE_DIR}/runtime/tx/tc_rt_inline.h")
-  target_compile_options(txc PRIVATE ${PORT_C_BASE} ${PORT_GAME_OPT} /TC)
+  target_compile_options(txc PRIVATE ${PORT_C_BASE} ${PORT_GAME_OPT} /TC /wd4702)  # generated C: unreachable code after a no-return call is no fault
   set_property(TARGET txc PROPERTY C_STANDARD 11)
 endif()
 if(PORT_TX_ALL)  # the translated build, also when every wrapper went to natc (PORT_TX empty)
@@ -255,8 +259,9 @@ endif()
 target_link_libraries(port PRIVATE readable legacy_stdio_definitions SDL3::SDL3 d3d11 dxgi dxguid windowscodecs ole32 uuid
                       dbghelp comctl32 bcrypt)
 # /BASE keeps the executable clear of guest RAM and its mirrors (runtime/guest_mem.c), which are mapped at fixed
-# addresses (0x0c000000, 0x8c000000, 0xac000000).
+# addresses (0x0c000000, 0x8c000000, 0xac000000). A 16 MB /STACK reservation covers the low P0 windows through
+# the external G2 slot at 0x01000000 until runtime/main.c switches to its own fiber stack and claims those windows.
 target_link_options(port PRIVATE /WX /LARGEADDRESSAWARE /NXCOMPAT /DYNAMICBASE:NO /BASE:0x5a000000
-                    /MAP:${CMAKE_CURRENT_BINARY_DIR}/port.map /STACK:8388608)
+                    /MAP:${CMAKE_CURRENT_BINARY_DIR}/port.map /STACK:16777216)
 # The game's overlays (tools/gen_overlays.py from <game>/overlays.json), each compiled as its own library.
 include("${PORT_GEN}/overlays/overlays.cmake" OPTIONAL)

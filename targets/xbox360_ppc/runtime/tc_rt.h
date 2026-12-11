@@ -40,23 +40,29 @@ typedef double f64;
 extern u8 *tc_base;
 u32 ppc_single_bits(f64 x);
 u64 tc_timebase(void);               /* mftb: the host clock at the console's 49.875 MHz */
-static __forceinline u8 rd8(u32 a) { return tc_base[a]; }
-static __forceinline u16 rd16(u32 a) { return _byteswap_ushort(*(const u16 *)(tc_base + a)); }
-static __forceinline u32 rd32(u32 a) { return _byteswap_ulong(*(const u32 *)(tc_base + a)); }
-static __forceinline u64 rd64(u32 a) { return _byteswap_uint64(*(const u64 *)(tc_base + a)); }
+/* The write-combined view of physical memory aliases the port's 0x20000000 allocation line.
+ * Full Auto's race worker reads this view directly after the XDK address calculation at 821b0664. */
+static __forceinline u32 tc_port_address(u32 a)
+{
+    return (a & 0xe0000000u) == 0xc0000000u ? a ^ 0xe0000000u : a;
+}
+static __forceinline u8 rd8(u32 a) { return tc_base[tc_port_address(a)]; }
+static __forceinline u16 rd16(u32 a) { return _byteswap_ushort(*(const u16 *)(tc_base + tc_port_address(a))); }
+static __forceinline u32 rd32(u32 a) { return _byteswap_ulong(*(const u32 *)(tc_base + tc_port_address(a))); }
+static __forceinline u64 rd64(u32 a) { return _byteswap_uint64(*(const u64 *)(tc_base + tc_port_address(a))); }
 static __forceinline f32 rdf32(u32 a) { union { u32 i; f32 f; } v; v.i = rd32(a); return v.f; }
 static __forceinline f64 rdf64(u32 a) { union { u64 i; f64 f; } v; v.i = rd64(a); return v.f; }
-static __forceinline void wr8(u32 a, u8 v) { tc_base[a] = v; }
-static __forceinline void wr16(u32 a, u16 v) { *(u16 *)(tc_base + a) = _byteswap_ushort(v); }
-static __forceinline void wr32(u32 a, u32 v) { *(u32 *)(tc_base + a) = _byteswap_ulong(v); }
-static __forceinline void wr64(u32 a, u64 v) { *(u64 *)(tc_base + a) = _byteswap_uint64(v); }
+static __forceinline void wr8(u32 a, u8 v) { tc_base[tc_port_address(a)] = v; }
+static __forceinline void wr16(u32 a, u16 v) { *(u16 *)(tc_base + tc_port_address(a)) = _byteswap_ushort(v); }
+static __forceinline void wr32(u32 a, u32 v) { *(u32 *)(tc_base + tc_port_address(a)) = _byteswap_ulong(v); }
+static __forceinline void wr64(u32 a, u64 v) { *(u64 *)(tc_base + tc_port_address(a)) = _byteswap_uint64(v); }
 static __forceinline void wrf32(u32 a, f32 v) { union { u32 i; f32 f; } x; x.f = v; wr32(a, x.i); }
 static __forceinline void wrf32d(u32 a, f64 v) { wr32(a, ppc_single_bits(v)); }
 static __forceinline void wrf64(u32 a, f64 v) { union { u64 i; f64 f; } x; x.f = v; wr64(a, x.i); }
-static __forceinline u16 rd16r(u32 a) { return *(const u16 *)(tc_base + a); }
-static __forceinline u32 rd32r(u32 a) { return *(const u32 *)(tc_base + a); }
-static __forceinline void wr16r(u32 a, u16 v) { *(u16 *)(tc_base + a) = v; }
-static __forceinline void wr32r(u32 a, u32 v) { *(u32 *)(tc_base + a) = v; }
+static __forceinline u16 rd16r(u32 a) { return *(const u16 *)(tc_base + tc_port_address(a)); }
+static __forceinline u32 rd32r(u32 a) { return *(const u32 *)(tc_base + tc_port_address(a)); }
+static __forceinline void wr16r(u32 a, u16 v) { *(u16 *)(tc_base + tc_port_address(a)) = v; }
+static __forceinline void wr32r(u32 a, u32 v) { *(u32 *)(tc_base + tc_port_address(a)) = v; }
 /* lwarx / ldarx and stwcx. / stdcx.: guest threads run at once on host threads, so the conditional store is a compare and
  * swap against the value the reservation read (a store in between by another thread makes it fail, as on the console).
  * tc_resv_s: 2 = a reservation is held, 1 = the last conditional store was done, 0 = it was not. A conditional store
@@ -72,12 +78,12 @@ static __forceinline u32 tc_resv_ok(u32 a) { (void)a; return tc_resv_s == 1; }
 static __forceinline void tc_stwcx(u32 a, u32 v)
 {
     long e = (long)_byteswap_ulong((u32)tc_resv_v);
-    tc_resv_s = tc_resv_s == 2 && _InterlockedCompareExchange((volatile long *)(tc_base + a), (long)_byteswap_ulong(v), e) == e;
+    tc_resv_s = tc_resv_s == 2 && _InterlockedCompareExchange((volatile long *)(tc_base + tc_port_address(a)), (long)_byteswap_ulong(v), e) == e;
 }
 static __forceinline void tc_stdcx(u32 a, u64 v)
 {
     __int64 e = (__int64)_byteswap_uint64(tc_resv_v);
-    tc_resv_s = tc_resv_s == 2 && _InterlockedCompareExchange64((volatile __int64 *)(tc_base + a), (__int64)_byteswap_uint64(v), e) == e;
+    tc_resv_s = tc_resv_s == 2 && _InterlockedCompareExchange64((volatile __int64 *)(tc_base + tc_port_address(a)), (__int64)_byteswap_uint64(v), e) == e;
 }
 /* sync, lwsync, eieio (Power ISA Book II 4.4.3, 4.4.1). The host is x64, whose own ordering already keeps load-load,
  * load-store and store-store order; only a later load passing an earlier store is allowed (Intel SDM vol. 3, 8.2.2).

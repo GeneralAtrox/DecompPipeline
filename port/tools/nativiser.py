@@ -179,7 +179,7 @@ def select(native, tx_texts, out, write_if_changed, decomp, game_o2=False):
     be built (module doc); writes out/native_files.cmake (PORT_TX_NATIVE, PORT_NATIVE_COPIES, PORT_NATIVE_O2,
     PORT_NATIVE_OPT), always: CMakeLists refuses a translated build without it. Returns ([addr used], {addr: why not})."""
     cm = pathlib.Path(out) / "native_files.cmake"
-    want = sorted(native or ())
+    want = sorted(t for t in native or () if t != "wait_loops")  # wait_loops is a build pass (tx_edits.passes)
     used, why, copies = [], {}, []
     for addr, row in (sorted(load_state(decomp)["functions"].items()) if want else ()):
         m = INCLUDE.search(tx_texts.get(addr, ""))

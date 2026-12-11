@@ -1,25 +1,10 @@
 """`onboard.py prove`: the three proofs an onboarded game's build gets before it goes live, in one command.
 
-    py -3.12 tools/onboard.py prove --project GAME_DIR [--title VB:SHA[:INPUT]] [--replay REC] [--live DIR] [--stop-at N]
-                                    [--here | --host laptop2|magnus --remote-project DIR --remote-dp DIR]
-                                    [--skip replay,title,launcher] [--seconds N]
+Replay compares a recording on both builds; title checks a fixed-clock frame hash and keeps its reference.
+The launcher repeats the title check via Start Game.bat with MAIN_LAPTOP_OK=launcher-check. --host runs replay and
+title on the build box. Writes .work/onboard/prove.json; exits 0 on pass, 2 otherwise.
 
-  replay    a recording played on the live build and on this one (port/tools/replay_compare.py, every frame and the
-            sound): 0 differing frames. The live build is the project the game folder's root Start Game.bat calls; the
-            recording is --replay, else the newest .ptrec in the live project's data/ (crash- and killed- ones last).
-  title     one headless fixed-clock run of this build to vertical blank VB (pressing INPUT, the kit's --input, when
-            given): the frame's sha256 starts with SHA. --title is kept in .work/onboard/reference.json for later runs.
-  launcher  the launcher's path: the root Start Game.bat (this project's own when the root one calls another project),
-            hidden and headless, its game.exe found by parent PID, bounded, killed by PID tree on timeout; the title
-            frame again. Main laptop only, and only with MAIN_LAPTOP_OK=launcher-check set (the global rule's mark).
-
---host runs replay and title on that machine, in one ssh call after one scp of the live build and the recording: the
-remote project is where the onboarding's --host run built (its DecompPipeline at --remote-dp, synced by that run). The
-launcher check always runs here. Writes .work/onboard/prove.json; exit 0 when every check run passed, 2 otherwise.
-
-Nearest existing: port/tools/replay_compare.py - reused here for the replay check, but it knows nothing of a project's
-live build, its title reference or the launcher; the per-card scripts this replaces (Saturn Bomberman's j1.py/b3.py,
-Dragon Force's p3x.py/send3.sh and lcheck.ps1) were each one game's paths.
+Nearest existing: port/tools/replay_compare.py - it compares recordings but has no title reference or launcher check.
 """
 import argparse
 import ctypes
@@ -32,12 +17,13 @@ import subprocess
 import sys
 import time
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+TOOL = pathlib.Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(pathlib.Path(__file__).resolve().parent), str(TOOL)]
 import onboard_remote as R  # noqa: E402
 import onboard_sat as SAT  # noqa: E402
 import onboard_stages as S  # noqa: E402
+from core.filelock import read_json  # noqa: E402
 
-TOOL = pathlib.Path(__file__).resolve().parents[2]
 MARK = "PROVE-RESULT "
 REF = "reference.json"
 OUT = "prove.json"
@@ -71,11 +57,28 @@ def reference(project, title=None):
         return None
 
 
-def build_of(project):
-    """(game.exe, its launch arguments, image.bin) of the build the project's boot proved."""
-    launch = SAT.launch_of(project)
-    exe = pathlib.Path(project) / launch["dir"] / "game.exe"
+def shape_of(project, console=None):
+    for rel in (S.STATE_DIR / "project.json", S.STATE_DIR / "boot.json", "decomp/project.json"):
+        if console:
+            break
+        cfg = read_json(project / rel, {})
+        console = cfg.get("console") or cfg.get("target")
+    if console in ("dreamcast", "dreamcast_sh4"):
+        from onboard_dc_boot import DREAMCAST
+        return DREAMCAST
+    return SAT.SATURN
+
+
+def build_of(project, console=None):
+    project = pathlib.Path(project)
+    shape = shape_of(project, console)
+    launch = SAT.launch_of(project, shape)
+    exe = project / launch["dir"] / shape.exe
     return exe, [str(x) for x in launch.get("args", ())], exe.parent / "image.bin", launch
+
+
+def image_args(path):
+    return ["--image", path] if path and path.is_file() else []
 
 
 def live_project(project):
@@ -95,7 +98,7 @@ def disc_of(project):
     got = SAT.local_disc(project)
     if got:
         return got
-    cues = sorted(pathlib.Path(project).glob("*.cue"))
+    cues = sorted(p for suffix in shape_of(project).suffixes for p in project.glob(f"*{suffix}"))
     if cues:
         return cues[0]
     try:
@@ -127,12 +130,11 @@ def bounded(argv, seconds, why, changed, log):
     with open(log, "a", encoding="utf-8", errors="replace") as f:
         f.write(f"\n$ {subprocess.list2cmdline(cmd)}\n")
         f.flush()
-        return subprocess.run(cmd, cwd=TOOL, stdout=f, stderr=subprocess.STDOUT, timeout=seconds + 300).returncode
+        return subprocess.run(cmd, cwd=TOOL, stdout=f, stderr=subprocess.STDOUT, timeout=seconds + 300,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).returncode
 
 
-# The Saturn kit dumps chosen frames (--dump-frames N,N,..), not every one (replay_compare's --dump-every): its replay check
-# compares a frame every SAMPLE_EVERY vertical blanks over the whole recording (Dragon Force, 2026-11-19: replay_compare
-# saw 0 frames on both sides and called the sound alone a difference).
+# The Saturn kit uses --dump-frames to sample, since --dump-every gave no frames.
 SAMPLE_EVERY = 30
 KEEP_DIFFERING = 5
 
@@ -148,7 +150,7 @@ def sampled_replay(project, live_exe, live_args, live_img, rec, stop_at, seconds
     for side, x, xa, xi in (("old", live_exe, live_args, live_img), ("new", exe, args, img)):
         d = top / side
         d.mkdir(parents=True)
-        rcs[side] = bounded([x, "--image", xi, "--disc", disc, *xa, "--headless", "--fixed-clock", "1", "--present", "tick",
+        rcs[side] = bounded([x, *image_args(xi), "--disc", disc, *xa, "--headless", "--fixed-clock", "1", "--present", "tick",
                              "--record", "off", "--replay", rec, "--stop-at", stop, "--seconds", max(60, seconds - 120),
                              "--log", d / "port.log", "--data-directory", d / "data", "--dump-dir", d,
                              "--dump-frames", ",".join(map(str, frames)), "--audio-dump", d / "a.wav"], seconds,
@@ -186,8 +188,8 @@ def check_replay(project, live_exe, live_args, live_img, rec, stop_at, seconds, 
     folder = out / f"replay_{time.strftime('%Y%m%d-%H%M%S')}"
     argv = [TOOL / "port" / "tools" / "replay_compare.py", "--disc", disc, "--out", folder, "--old", live_exe,
             "--new", exe, "--replay", rec, "--run-seconds", max(60, seconds - 300), "--budget", max(60, seconds - 200)]
-    argv += [f"--old-arg={x}" for x in ["--image", live_img, *live_args]]
-    argv += [f"--new-arg={x}" for x in ["--image", img, *args]]
+    argv += [f"--old-arg={x}" for x in [*image_args(live_img), *live_args]]
+    argv += [f"--new-arg={x}" for x in [*image_args(img), *args]]
     argv += ["--stop-at", stop_at] if stop_at else []
     rc = bounded(argv, seconds, f"onboard prove: replay {rec.name} on the live build and this one",
                  f"old {sha_of(live_exe)[:12]} new {sha_of(exe)[:12]}", out / "replay.log")
@@ -198,24 +200,24 @@ def check_replay(project, live_exe, live_args, live_img, rec, stop_at, seconds, 
                         rc, f"replay_compare exit {rc}: {' '.join(tail)}")}
 
 
-def title_args(ref, folder):
+def title_args(ref, folder, stop_at=None):
     vb = ref["vb"]
-    return (["--headless", "--fixed-clock", "1", "--present", "tick", "--stop-at", str(vb + TITLE_TAIL),
+    return (["--headless", "--fixed-clock", "1", "--present", "tick", "--stop-at", str(stop_at or vb + TITLE_TAIL),
              "--dump-frames", str(vb), "--dump-dir", str(folder), "--log", str(folder / "port.log")]
             + (["--input", ref["input"]] if ref.get("input") else []))
 
 
-def frame_verdict(ref, folder):
+def frame_verdict(ref, folder, unit="vb"):
     pngs = sorted(pathlib.Path(folder).glob("*.png"))
     if not pngs:
-        return {"ok": False, "why": f"no frame at vertical blank {ref['vb']} in {folder}"}
+        return {"ok": False, "why": f"no capture for {unit} {ref['vb']} in {folder}"}
     got = sha_of(pngs[0])
     ok = got.startswith(ref["sha"])
     return {"ok": ok, "frame": str(pngs[0]), "sha256": got[:12], "want": ref["sha"],
-            "why": f"vb {ref['vb']} = {got[:10]}" + (" (the reference)" if ok else f", not {ref['sha']}")}
+            "why": f"{unit} {ref['vb']} = {got[:10]}" + (" (the reference)" if ok else f", expected {ref['sha']}")}
 
 
-def check_title(project, ref, seconds, out):
+def check_title(project, ref, seconds, out, stop_at=None):
     if not ref:
         return {"ok": False, "why": "no title reference: pass --title VB:SHA[:INPUT] once"}
     exe, args, img, _ = build_of(project)
@@ -227,15 +229,16 @@ def check_title(project, ref, seconds, out):
         for f in folder.iterdir():
             f.unlink()
     folder.mkdir(parents=True, exist_ok=True)
-    rc = bounded([exe, "--image", img, *(["--disc", disc] if disc else []), *args, *title_args(ref, folder)], seconds,
+    rc = bounded([exe, *image_args(img), *(["--disc", disc] if disc else []), *args,
+                  *title_args(ref, folder, stop_at if exe.name == "port.exe" else None),
+                  *(["--data-directory", out / "title-data", "--record", "off"] if exe.name == "port.exe" else [])], seconds,
                  f"onboard prove: the title frame at vertical blank {ref['vb']}",
                  f"exe {sha_of(exe)[:12]} at {time.strftime('%Y%m%d-%H%M%S')}", out / "title.log")
-    got = frame_verdict(ref, folder)
+    got = frame_verdict(ref, folder, "frame" if exe.name == "port.exe" else "vb")
     got["exit"] = rc
     return got
 
 
-# ------------------------------------------------------------------------------------------------ the launcher check
 def child_pid(parent, image="game.exe"):
     """The PID of `image` started by `parent`, or None (one bounded PowerShell query)."""
     q = (f"(Get-CimInstance Win32_Process -Filter \"ParentProcessId={int(parent)} and Name='{image}'\")"
@@ -275,7 +278,7 @@ def launcher_bat(project):
     return pathlib.Path(project) / "Start Game.bat"
 
 
-def check_launcher(project, ref, out):
+def check_launcher(project, ref, out, stop_at=None):
     if os.environ.get("MAIN_LAPTOP_OK") != "launcher-check":
         return {"ok": False, "why": "not run: set MAIN_LAPTOP_OK=launcher-check (main laptop only, the global rule)"}
     if not ref:
@@ -288,17 +291,17 @@ def check_launcher(project, ref, out):
         for f in folder.iterdir():
             f.unlink()
     folder.mkdir(parents=True, exist_ok=True)
-    args = subprocess.list2cmdline(title_args(ref, folder))
+    pid, image = None, shape_of(project).exe
+    args = subprocess.list2cmdline(title_args(ref, folder, stop_at if image == "port.exe" else None))
     t0 = time.time()
     cmd = subprocess.Popen(f'cmd.exe /c ""{bat}" {args}"', cwd=bat.parent, stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            creationflags=subprocess.CREATE_NO_WINDOW)
-    pid = None
     while pid is None and time.time() - t0 < CHILD_WAIT_S and cmd.poll() is None:
-        pid = child_pid(cmd.pid)
+        pid = child_pid(cmd.pid, image)
     if pid is None:
         kill_tree(cmd.pid)
-        return {"ok": False, "why": f"{bat} started no game.exe within {CHILD_WAIT_S} s", "bat": str(bat)}
+        return {"ok": False, "why": f"{bat} started no {image} within {CHILD_WAIT_S} s", "bat": str(bat)}
     ended = wait_pid(pid, LAUNCH_WAIT_S)
     if not ended:
         kill_tree(pid)
@@ -306,14 +309,13 @@ def check_launcher(project, ref, out):
         cmd.wait(15)
     except subprocess.TimeoutExpired:
         kill_tree(cmd.pid)
-    got = frame_verdict(ref, folder)
+    got = frame_verdict(ref, folder, "frame" if image == "port.exe" else "vb")
     got.update(bat=str(bat), seconds=int(time.time() - t0))
     if not ended:
-        got.update(ok=False, why=f"game.exe ran past {LAUNCH_WAIT_S} s (killed by PID); " + got["why"])
+        got.update(ok=False, why=f"{image} ran past {LAUNCH_WAIT_S} s (killed by PID); " + got["why"])
     return got
 
 
-# ------------------------------------------------------------------------------------------------------- remote
 REMOTE_BODY = r"""
 import json, pathlib, subprocess, sys
 P = json.loads(PARAMS)
@@ -352,7 +354,7 @@ def remote(a, ref, live_exe, live_args, live_img, rec):
             fail = {"replay": {"ok": False, "why": err}}
     args = ["--here", "--project", rp, "--seconds", str(a.seconds), "--skip", ",".join(sorted(set(a.skip) | {"launcher"}))]
     if live_exe:
-        args += ["--live-exe", posixpath.join(dest, "game.exe"), "--live-args", json.dumps(live_args)]
+        args += ["--live-exe", posixpath.join(dest, live_exe.name), "--live-args", json.dumps(live_args)]
     if rec:
         args += ["--replay", posixpath.join(dest, rec.name)]
     if ref:
@@ -376,12 +378,12 @@ def remote(a, ref, live_exe, live_args, live_img, rec):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="onboard.py prove", description=__doc__.splitlines()[0])
     ap.add_argument("--project", required=True)
-    ap.add_argument("--title", help="VB:SHA[:INPUT], kept in .work/onboard/reference.json")
+    ap.add_argument("--title", help="VB:SHA[:INPUT] (rendered FRAME on Dreamcast), kept in .work/onboard/reference.json")
     ap.add_argument("--replay", help="a .ptrec (default: the newest in the live project's data/)")
     ap.add_argument("--live", help="the live project (default: the one the root Start Game.bat calls)")
     ap.add_argument("--live-exe", help=argparse.SUPPRESS)  # a remote run: the live build copied there
     ap.add_argument("--live-args", help=argparse.SUPPRESS)
-    ap.add_argument("--stop-at", type=int)
+    ap.add_argument("--stop-at", type=int, help="vertical blank limit for replay and Dreamcast title frames")
     ap.add_argument("--skip", default="", type=lambda s: {x for x in s.split(",") if x})
     ap.add_argument("--seconds", type=int, default=2700, help="each check's bound")
     g = ap.add_mutually_exclusive_group()
@@ -416,9 +418,9 @@ def main(argv=None):
                                 if live_exe else {"ok": False, "why": "no live build: the root Start Game.bat calls this "
                                                   "project (pass --live DIR) or none"})
         if "title" not in a.skip:
-            checks["title"] = check_title(project, ref, a.seconds, out)
+            checks["title"] = check_title(project, ref, a.seconds, out, a.stop_at)
     if "launcher" not in a.skip:
-        checks["launcher"] = check_launcher(project, ref, out)
+        checks["launcher"] = check_launcher(project, ref, out, a.stop_at)
     result = {"stamp": S.stamp(), "project": str(project), "live": str(live) if live else None, "reference": ref,
               "checks": checks, "ok": bool(checks) and all(v.get("ok") for v in checks.values())}
     (state(project) / OUT).write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8", newline="\n")
@@ -427,7 +429,5 @@ def main(argv=None):
               + (f" (on {v['host']})" if v.get("host") else ""), flush=True)
     print(f"prove: {'ALL PASS' if result['ok'] else 'NOT PROVEN'}; {state(project) / OUT}", flush=True)
     return 0 if result["ok"] else 2
-
-
 if __name__ == "__main__":
     sys.exit(main())

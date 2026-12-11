@@ -70,6 +70,7 @@ def vector_abi(blocks):
 
 
 REG = re.compile(r"r\d+|f\d+|v\d+|c\d(lt|gt|eq|so)|ca|so|ov|ctr|lr|fpscr|vrsave|xbc")
+VREG = re.compile(r"v\d+")
 FRAME_BASES = {"r1", "r11", "r12"}   # a save of a register's entry value: into the frame, the address built on these
 
 
@@ -94,7 +95,8 @@ def uncarried(blocks, params):
                 if f_ not in ("nv", "sp", "r12"):
                     out |= e.vars()
             return out
-        if isinstance(s_, Store) and isinstance(s_.val, Var) and s_.addr.vars() & FRAME_BASES and s_.val.name not in s_.addr.vars():
+        if isinstance(s_, Store) and isinstance(s_.val, Var) and s_.addr.vars() & FRAME_BASES and s_.val.name not in s_.addr.vars() \
+                and not VREG.fullmatch(s_.val.name):   # a vector is never saved this way: stvx128 of an incoming v1 is a spill it reads back
             return s_.addr.vars() | {"!" + s_.val.name}   # a save, if the register still holds its entry value
         return s_.reads()
 

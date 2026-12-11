@@ -68,7 +68,11 @@ void xb_fldcw(XbCpu *c, u32 v);
 u32 xb_fnstsw(XbCpu *c);
 void xb_fnclex(XbCpu *c);
 void xb_fninit(XbCpu *c);
+void xb_fnsave(XbCpu *c, u32 addr, u32 bits);
+void xb_frstor(XbCpu *c, u32 addr, u32 bits);
 void xb_ffree(XbCpu *c, u32 i);
+/* Port builds only (xb_x87_trans.c): the transcendental instruction whose D9 byte is which, in host double. */
+void xb_ftrans(XbCpu *c, u32 which);
 
 /* The arithmetic under the instructions (xb_x87_num.c). */
 enum { XK_ZERO, XK_FIN, XK_INF, XK_QNAN, XK_SNAN };

@@ -20,8 +20,8 @@ SCA = {0: "ADDs", 1: "ADD_PREVs", 2: "MULs", 3: "MUL_PREVs", 4: "MUL_PREV2s", 5:
 CF = {0: "NOP", 1: "EXEC", 2: "EXEC_END", 3: "COND_EXEC", 4: "COND_EXEC_END", 5: "COND_PRED_EXEC", 6: "COND_PRED_EXEC_END",
       7: "LOOP_START", 8: "LOOP_END", 9: "COND_CALL", 10: "RETURN", 11: "COND_JMP", 12: "ALLOC", 13: "COND_EXEC_PRED_CLEAN",
       14: "COND_EXEC_PRED_CLEAN_END", 15: "MARK_VS_FETCH_DONE"}
-FETCH = {0: "VFETCH", 1: "TFETCH", 2: "TFETCH_GETGRAD", 3: "TFETCH_GETWEIGHTS", 4: "TFETCH_SETGRAD_H", 5: "TFETCH_SETGRAD_V",
-         7: "TFETCH_SETOFFSET", 8: "SETGRAD"}
+FETCH = {0: "VFETCH", 1: "TFETCH", 16: "GET_BORDER_COLOR_FRAC", 17: "GET_COMP_TEX_LOD", 18: "GET_GRADIENTS", 19: "GET_WEIGHTS",   # Xenia ucode.h FetchOpcode
+         24: "SET_TEX_LOD", 25: "SET_GRADIENTS_H", 26: "SET_GRADIENTS_V"}
 EXEC_OPS = (1, 2, 3, 4, 5, 6, 13, 14)
 EXEC_END = (2, 4, 6, 14)
 SWZ = "xyzw"
@@ -42,7 +42,7 @@ def find_containers(data, base):
     container at once, `X` bytes (header word 2). The block info at header word 6 starts with two sizes: the bytes of
     constants the compiler embedded in front of the program, then the program itself (X is their sum)."""
     out = []
-    for m in re.finditer(rb"\x10\x2a\x11[\x00\x01\x40\x41]", data):
+    for m in re.finditer(rb"\x10\x2a[\x0e\x11][\x00\x01\x40\x41]", data):   # 102a0e0x too: XDK 2417 (Full Auto's movie shaders, 82008178..)
         c = container_at(data, m.start(), m.start() + base, 0x800)
         if c:
             out.append(c)
@@ -50,6 +50,8 @@ def find_containers(data, base):
 
 
 def container_at(data, o, addr, limit=0x10000):
+    if len(data) - o < 0x30 or not re.match(rb"\x10\x2a[\x0e\x11][\x00\x01\x40\x41]", data[o:o + 4]):
+        return None
     size, x = struct.unpack(">II", data[o + 4:o + 12])
     if not (0x30 <= size <= limit and 0 < x <= limit) or o + size + x > len(data):
         return None
@@ -57,7 +59,96 @@ def container_at(data, o, addr, limit=0x10000):
     pre, prog = info if info[0] + info[1] == x else (0, x)
     blk = data[o + size:o + size + x]
     return {"addr": addr, "kind": "vs" if data[o + 3] & 1 else "ps", "size": size, "container": data[o:o + size],
-            "prefix": blk[:pre], "ucode": blk[pre:pre + prog - prog % 12], "ucode_addr": addr + size + pre}
+            "prefix": blk[:pre] or old_literals(data[o:o + size]), "ucode": blk[pre:pre + prog - prog % 12], "ucode_addr": addr + size + pre}
+
+
+def old_literals(container):
+    """XDK 2417 (magic 102a0e0x) keeps the embedded constants in the container, not in front of the microcode: header word 3 points
+    to {0, record count, 0, 0, bytes, 0} and the records follow, each a word T RRR NNNN (T 1 vertex, 2 pixel; NNNN floats; RRR the
+    register, 0x2f0 being c255) and its floats. Full Auto: 696 of its 864 containers, the movie's vertex shader f7279b61 reading
+    c255 = (-2, 2, -1, 1); read as zeros, its quads fell on one point and the movie and title drew nothing. As the later prefix, the
+    records end at c255: the floats in order, or nothing when a record does not fit that"""
+    if container[:3] != b"\x10\x2a\x0e" or len(container) < 0x18:
+        return b""
+    w3 = struct.unpack(">I", container[12:16])[0]
+    if not w3 or w3 + 0x18 > len(container):
+        return b""
+    n, at, out = struct.unpack(">I", container[w3 + 4:w3 + 8])[0], w3 + 0x18, b""
+    for _ in range(n):
+        if at + 4 > len(container):
+            return b""
+        h = struct.unpack(">I", container[at:at + 4])[0]
+        cnt, reg = h & 0xFFFF, (h >> 16) & 0xFFF
+        if cnt % 4 or at + 4 + 4 * cnt > len(container):
+            return b""
+        out += container[at + 4:at + 4 + 4 * cnt]
+        at += 4 + 4 * cnt
+    if n and (reg + 16 * (cnt // 4 - 1)) & 0xFFF != 0x2F0:
+        return b""   # not ending at c255: left out, as before
+    return out
+
+
+def old_fetch_semantics(c, offsets):
+    """XDK 2417's vertex input records, matched by microcode slot.
+
+    The shader constructor copies the records at header[5] + 4 * (entry[6] + 10).
+    The declaration patcher matches bits 12..15 to usage and 16..19 to usage index.
+    """
+    data = c["container"]
+    if data[:3] != b"\x10\x2a\x0e" or not offsets:
+        return []
+    start = struct.unpack_from(">I", data, 20)[0]
+    if not start or start + 40 > len(data):
+        return []
+    skip, count = struct.unpack_from(">II", data, start + 24)
+    at = start + 4 * (skip + 10)
+    if not count or at + 4 * count > len(data):
+        return []
+    words = struct.unpack_from(">%dI" % count, data, at)
+    by_slot = {word & 0xfff: (word >> 12) & 0xff for word in words}
+    return [by_slot.get(offset // 12, 0x100) for offset in offsets]
+
+
+def old_fetch_grid(c, steps, literals):
+    """The 2417 particle programs split r0.x (vertex index) into a quotient and remainder.
+
+    The four ALUs compute q = trunc((r0.x + 0.5) * reciprocal), then r0.x -= q * width.
+    Record which fetches take q so the host can read the instance and mesh streams separately.
+    """
+    if c["kind"] != "vs" or c["container"][:3] != b"\x10\x2a\x0e" or len(steps) < 5:
+        return 0, 0
+    if any(kind != "alu" or cf["op"] != 1 for kind, _, cf in steps[:4]):
+        return 0, 0
+    a, b, q, r = [x for _, x, _ in steps[:4]]
+    if (a[0], b[0], r[0]) != (0xC8020000, 0xA8200000, 0xC8010000) or q[0] not in (0x30200000, 0x30800000):
+        return 0, 0
+    lane = 1 if q[0] == 0x30200000 else 3
+    # The output masks and operand encodings above select ADD, MUL_CONST_0, TRUNC and MAD on r0.
+    # The compiler can place each literal in a different constant lane.
+    if (a[1] & 0xFFFF00FF, b[1] & ~0x40, q[1], r[1] & 0xFFFF00FF) != (
+            0x006C0000, 1, 0xB1, 0x0400006C | ((0xB1 if lane == 1 else 0x1B) << 16)):
+        return 0, 0
+    if (a[2] & 0xFFFF00FF, b[2] & 0xFFFFFF00, q[2], r[2] & 0xFFFF00FF) != (
+            0x80000000, 0xC2000000, 0xE2000000, 0xAB000000):
+        return 0, 0
+
+    def literal(reg, component):
+        at = reg + len(literals) - 256
+        return literals[at][component] if at >= 0 else 0.0
+
+    offset = literal(bits(a[2], 8, 8), (1 + bits(a[1], 10, 2)) & 3)
+    reciprocal = literal(bits(b[2], 0, 8), (3 + bits(b[1], 6, 2)) & 3)
+    width = literal(bits(r[2], 8, 8), bits(r[1], 8, 2))
+    if offset != 0.5 or not 2 <= width <= 65535 or width != int(width) or not abs(width * reciprocal - 1.0) <= 1e-6:
+        return 0, 0
+    fetches = [fetch_fields(x) for kind, x, _ in steps if kind == "fetch" and bits(x[0], 0, 5) == 0]
+    first = steps[4:4 + len(fetches)]
+    if any(kind != "fetch" or bits(x[0], 0, 5) != 0 or cf["op"] != 1 for kind, x, cf in first):
+        return 0, 0
+    if any(f["src"] or f["src_am"] or f["predicated"] or f["src_swz"] not in (0, lane) for f in fetches):
+        return 0, 0
+    mask = sum(1 << i for i, f in enumerate(fetches) if f["src_swz"] == lane)
+    return (int(width), mask) if mask and mask != (1 << len(fetches)) - 1 else (0, 0)
 
 
 MADE = 0xF0000000
@@ -74,17 +165,19 @@ def made_key(blob):
     return MADE | (h & ~MADE & 0xFFFFFFFF)
 
 
-def pack_blobs(root):
+def pack_blobs(root, raw=False):
     """Every shader container in the game's packs (the .gz files under root, unpacked in memory) with its microcode, by
-    made_key: ({key: bytes}, the keys two different shaders share, left out)."""
+    made_key: ({key: bytes}, the keys two different shaders share, left out). raw: every other file under root is read as it is
+    too (Full Auto's piLaunch/vshaders.dat, 903 containers of both kinds, plain). Older XDK builds' magic is 102a0e00/102a0e01."""
     import gzip
     import os
     out, clash = {}, set()
     for dp, _, files in os.walk(root):
         for f in sorted(files):
-            if f.endswith(".gz"):
-                data = gzip.open(os.path.join(dp, f)).read()
-                for m in re.finditer(rb"\x10\x2a\x11[\x00\x01\x40\x41]", data):
+            if f.endswith(".gz") or raw:
+                with (gzip.open if f.endswith(".gz") else open)(os.path.join(dp, f), "rb") as stream:   # closed: -W error clean
+                    data = stream.read()
+                for m in re.finditer(rb"\x10\x2a[\x0e\x11][\x00\x01\x40\x41]", data):
                     c = container_at(data, m.start(), 0)
                     if c:
                         blob = data[m.start():m.start() + c["size"] + struct.unpack(">I", data[m.start() + 8:m.start() + 12])[0]]
@@ -131,6 +224,8 @@ def decode_cf(v):
             pass
     elif op == 11:   # COND_JMP, as Xenia's ucode.h ControlFlowCondJmpInstruction (see data/NOTICE-xenia.txt): the target is a control-flow index
         d.update(target=bits(v, 0, 13), uncond=bits(v, 13, 1), pred=bits(v, 14, 1), back=bits(v, 33, 1), bool_addr=bits(v, 34, 8), cond=bits(v, 42, 1))
+    elif op in (7, 8):   # LOOP_START / LOOP_END (Xenia ucode.h): the other end's control-flow index, the loop constant, LOOP_END's predicated break
+        d.update(target=bits(v, 0, 13), repeat=bits(v, 13, 1), loop_id=bits(v, 16, 5), pred_break=bits(v, 21, 1), cond=bits(v, 42, 1))
     elif op == 12:
         d.update(alloc=bits(v, 41, 2) if False else bits(v, 40, 2), size=bits(v, 0, 4))
     return d
@@ -204,9 +299,10 @@ def fetch_fields(x):
          "dst_am": bits(w0, 18, 1), "const": bits(w0, 20, 5), "const_sel": bits(w0, 25, 2), "dst_swz": bits(w1, 0, 12),
          "predicated": bits(w1, 31, 1), "pred_cond": bits(w2, 31, 1)}
     if f["op"] == 0:
-        f.update(format=bits(w1, 16, 6), stride=bits(w2, 0, 8), offset=bits(w2, 8, 23), src_swz=0)
+        f.update(format=bits(w1, 16, 6), exp_adjust=(bits(w1, 24, 6) ^ 32) - 32, stride=bits(w2, 0, 8), offset=bits(w2, 8, 23), src_swz=bits(w0, 30, 2))
     else:
-        f.update(src_swz=bits(w0, 26, 6), tex_dim_ops=1, dim=bits(w2, 14, 2), denorm=bits(w0, 25, 1),
+        f.update(src_swz=bits(w0, 26, 6), tex_dim_ops=1, computed_lod=bool(bits(w1, 28, 1)), register_lod=bool(bits(w1, 29, 1)),
+                 lod_bias=((bits(w2, 2, 7) ^ 64) - 64) / 16.0, dim=bits(w2, 14, 2), denorm=bits(w0, 25, 1),
                  off=[(bits(w2, lo, 5) ^ 16) - 16 for lo in (16, 21, 26)])   # 0 1D, 1 2D, 2 3D or stacked, 3 cube; offsets signed 5 bits, halves
     return f
 

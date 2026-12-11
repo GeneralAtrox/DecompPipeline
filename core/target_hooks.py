@@ -8,6 +8,8 @@ A hook module may define any of
   prepare(cfg, addr, on_line)  -> (meta, summary): the function's packet and harness made without Ghidra (core/ghidra.prepare;
       core/ghidra.slot then holds no Ghidra project). meta "unsupported" with summary None is the kit's refusal
   prepare_batch(cfg, addrs)  called once by tools/prepare_list.py with the functions it will prepare: work staged for prepare
+  xemu_check(args)  tools/xemu_check.py's run on this target (its parsed arguments, after use_project): the target's own
+      second emulator (the Xbox 360's x360_xemu.py); the SH-4 xemu otherwise
   oracle_files()  {name: path} of the files besides ghidra_scripts that decide a harness: hashed into the oracle stamp
       (core/oracle_fresh.Stamper), so an edit to one makes the harnesses stale
 A target without hooks.py, or a hook its module does not define, runs the core version unchanged.

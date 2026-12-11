@@ -2,7 +2,7 @@
 
     py -3.12 live_push.py GAME --game GAME_REPO --dp DP_REPO --port PORT_COPY [--note TEXT]
 
-Runs on the remote machine (installed as C:/Users/user/dpwork/live/live_push.py). GAME is Spawn, PowerStone2 or ToyCommander.
+Runs on laptop2 (installed as C:/Users/svjkr/dpwork/live/live_push.py). GAME is Spawn, PowerStone2 or ToyCommander.
 After each fix a card commits (tracked files only: what is not committed is not pushed) and runs this. It
   1. pushes GAME_REPO's HEAD to dpwork/live/GAME.git branch `live`, and DP_REPO's HEAD to dpwork/live/DecompPipeline.git
      branch `live-GAME` (the kit this game builds with). Fast-forward only: when the push is refused, another clone
@@ -26,7 +26,7 @@ import subprocess
 import sys
 import tarfile
 
-LIVE = pathlib.Path(os.environ.get("LIVE_ROOT", r"C:\Users\user\dpwork\live"))
+LIVE = pathlib.Path(os.environ.get("LIVE_ROOT", r"C:\Users\svjkr\dpwork\live"))
 GAMES = ("Spawn", "PowerStone2", "ToyCommander")
 
 

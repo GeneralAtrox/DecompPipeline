@@ -30,7 +30,9 @@ void host_stopped(const char *why, int code, int kind);
  * --pause-unfocused on|off, --mute-unfocused on|off. */
 int host_window_option(const char *arg, const char *value); /* the arguments taken, or 0 */
 int host_window_open(const char *title, unsigned *w, unsigned *h, int *fullscreen); /* pixels; 0 on failure */
+int gfx_window_pending(void); /* present_window_later.c: the device is made and its window is not open yet */
 void gfx_pump(void);                                         /* window events: closing, resizing, full screen, F9, pausing while unfocused */
+void gfx_pump_mine(void);                                    /* gfx_pump on the window's own thread, else nothing (pace.c's long waits) */
 /* host_window.cpp: --present-thread (runtime/frame_extra.c). The thread that shows in-between frames and the game's thread
  * share the device context: each holds this lock around its use. It does nothing until gfx_lock_on. The lock nests. */
 void gfx_lock_on(void);

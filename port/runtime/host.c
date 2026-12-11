@@ -6,6 +6,7 @@
 #include <windows.h>
 #include "port.h"
 #include "platform.h"
+#include "bios_dc.h"
 #include "gfx/gfx.h"
 #include "session.h"
 #include "lockstep.h"
@@ -16,6 +17,7 @@
 
 #define VBLANK_TASKS 8
 static u32 g_vblanks;
+static int g_in_tasks; /* inside the blank's hook and tasks: the console's vertical blank interrupt handler */
 static PortVblankFn g_vblank_fn;
 static void *g_vblank_arg;
 static struct {
@@ -69,8 +71,16 @@ static void wait_vblank(int extra)
         play_stats_restart();
     }
     lockstep_vblank(); /* the state as the emulator samples it, before the game's handler */
+    holly_g2_irq();
+    maple_bus_vblank(); /* a game driving the Maple bus's DMA itself (maple_bus.c) */
+    g_in_tasks++;
+    holly_vblank_irq();
     if (g_vblank_fn) g_vblank_fn(g_vblank_arg);
+#ifdef PORT_GUEST_GDFS_SERVER
+    bios_gd_vblank();
+#endif
     for (u32 i = 0; i < VBLANK_TASKS && g_vblank_tasks[i].fn; i++) g_vblank_tasks[i].fn(g_vblank_tasks[i].arg);
+    g_in_tasks--;
     prof_frame();
 }
 
@@ -78,6 +88,8 @@ void port_wait_vblank(void) { wait_vblank(0); }
 void port_wait_vblank_extra(void) { wait_vblank(1); }
 
 u32 port_vblank_count(void) { return g_vblanks; }
+
+int port_in_vblank_task(void) { return g_in_tasks; }
 
 u32 port_vblank_phase(int look) { return host_tick_phase(look); }
 
@@ -90,6 +102,58 @@ void *host_map_fixed(u32 addr, u32 size)
     void *got = VirtualAlloc(at, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     if (got != at) port_log("host: cannot map %u KB at %08x (%lu)\n", size >> 10, addr, GetLastError());
     return got == at ? got : NULL;
+}
+
+/* The guest's low physical windows (port_main holds them before the start-up fiber's stack is made, so nothing
+ * else lands there; a fixed view released from the hold just before it is mapped). */
+static struct { u32 at, size; } g_held[4];
+
+void host_hold(u32 addr, u32 size)
+{
+    for (u32 i = 0; i < sizeof g_held / sizeof g_held[0]; i++)
+        if (!g_held[i].size) {
+            if (VirtualAlloc((void *)(uintptr_t)addr, size, MEM_RESERVE, PAGE_NOACCESS) == (void *)(uintptr_t)addr)
+                g_held[i].at = addr, g_held[i].size = size;
+            return;
+        }
+}
+
+void host_unhold(u32 addr)
+{
+    for (u32 i = 0; i < sizeof g_held / sizeof g_held[0]; i++)
+        if (g_held[i].size && g_held[i].at == addr) {
+            VirtualFree((void *)(uintptr_t)addr, 0, MEM_RELEASE);
+            g_held[i].size = 0;
+        }
+}
+
+/* What holds addr, for a view that could not be mapped there: the region's allocation base, size, type and use. */
+const char *host_taken_by(u32 addr)
+{
+    static char text[120];
+    MEMORY_BASIC_INFORMATION mi;
+    text[0] = 0;
+    if (VirtualQuery((void *)(uintptr_t)addr, &mi, sizeof mi) && mi.State != MEM_FREE)
+        sprintf_s(text, sizeof text, ": taken by %08x+%x (%s, %s)", (u32)(uintptr_t)mi.AllocationBase,
+                  (u32)mi.RegionSize, mi.Type == MEM_IMAGE ? "image" : mi.Type == MEM_MAPPED ? "mapped" : "private",
+                  mi.State == MEM_RESERVE ? "reserved" : "committed");
+    return text;
+}
+
+void *host_map_shared(u32 addr, u32 size, u32 also)
+{
+    HANDLE sec = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, size, NULL);
+    void *at = (void *)(uintptr_t)addr, *other = (void *)(uintptr_t)also;
+    if (!sec || MapViewOfFileEx(sec, FILE_MAP_ALL_ACCESS, 0, 0, size, at) != at) {
+        port_log("host: cannot map %u KB at %08x (%lu)\n", size >> 10, addr, GetLastError());
+        if (sec) CloseHandle(sec);
+        return NULL;
+    }
+    host_unhold(also);
+    if (MapViewOfFileEx(sec, FILE_MAP_ALL_ACCESS, 0, 0, size, other) != other)
+        port_log("host: view of %08x at %08x left out (%lu)%s\n", addr, also, GetLastError(), host_taken_by(also));
+    CloseHandle(sec); /* the views keep the section */
+    return at;
 }
 
 /* A game spinning on a clock inside a vertical blank (a sound voice's position) sleeps a little after each burst of

@@ -34,6 +34,14 @@ def popcount(x):
     return bin(x).count("1")
 
 
+def block_worst(op):
+    """The cycles an LDM/STM costs beyond its fetch cycle, as port/runtime/arm7_ls.c's arm7_block charges them: 1, then
+    3 a word loaded or 2 a word stored (the sound RAM's wait states), and 2 more when an LDM loads the PC (set_reg).
+    An empty list costs nothing there; 1 here is still a bound."""
+    load = bit(op, 20)
+    return 1 + popcount(op & 0xffff) * (3 if load else 2) + (2 if load and bit(op, 15) else 0)
+
+
 class Insn:
     """One decoded instruction: how the translator treats it.
 
@@ -56,7 +64,7 @@ class Insn:
         elif cls == 4:
             self.mem, self.store = True, not load
             self.ends = bool(bit(op, 22)) or bool(load and bit(op, 15))
-            self.worst = popcount(op & 0xffff) + 1 + (2 if load and bit(op, 15) else 0)
+            self.worst = block_worst(op)
         elif cls == 5:
             self.kind, self.ends, self.worst = "branch", True, 2
         else:  # coprocessor, SWI, undefined

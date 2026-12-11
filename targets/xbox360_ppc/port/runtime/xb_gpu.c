@@ -18,6 +18,7 @@
 #include "console.h"
 #include "xb_xenos_colour.h"
 #include "present.h"
+#include "host.h"
 
 #pragma comment(lib, "d3dcompiler.lib")
 #pragma comment(lib, "dxguid.lib")   /* IID_ID3D11DeviceContext1, for ClearView */
@@ -31,6 +32,10 @@ struct XbHostTex {
     int format, depth;
     unsigned remade;
     int cube;
+    ID3D11Texture3D *vol;   /* a 3D texture (xb_gpu_vol.h), tex 0 */
+    unsigned vd;            /* its depth */
+    unsigned zstamp;   /* a depth texture: when a depth-writing draw last used it (s_zstamp; XB_DEPTH_RESOLVE takes the surface's latest) */
+    int zconv;         /* a depth texture: 1 when it holds 1 - the console's depth (an upside-down range drawn without XB_ZFLIP_VS), 0 the console's own */
     struct XbHostTex *alt;   /* the header's host texture at another shape it has described (xb_gpu_tex) */
 };
 
@@ -39,11 +44,13 @@ typedef struct {
     ID3D11VertexShader *vs;
     ID3D11PixelShader *ps;
     ID3D11GeometryShader *gs;
+    ID3D11DomainShader *patch_ds;
     ID3DBlob *vs_code;              /* the vertex shader compiled here, when the build gave no bytecode */
     const void *vs_bytes;           /* the vertex shader's bytecode, for its input layouts: the build's or vs_code's */
     SIZE_T vs_len;
     ID3D11InputLayout *layout;
     unsigned layout_n;
+    unsigned vertex_texture;
 } HostShader;
 extern const unsigned char xb_shader_dxbc[];   /* gen_xbox.py's shader_dxbc.obj: every converted shader compiled at build time */
 static void shaders_precreate_start(void);
@@ -56,9 +63,12 @@ static DWORD s_gfx_thread;   /* the thread the window belongs to: the one that d
 static unsigned s_game_w, s_game_h, s_tgt_w, s_tgt_h;
 static float s_scale;
 static int s_ready;
+enum { XB_KIT_CB_WORDS = 28 };
 static ID3D11Buffer *s_kit_cb;                      /* b2 in every converted shader: viewport off, alpha test */
 static ID3D11Buffer *s_cb[2];                      /* vertex and pixel float constants, 256 float4 each */
 static float s_const[2][256 * 4];
+static u32 s_bool_const[8];
+void xb_gpu_bool_constants(const u32 words[8]) { memcpy(s_bool_const, words, sizeof s_bool_const); }
 static ID3D11SamplerState *s_sampler;
 static ID3D11RasterizerState *s_raster;
 static ID3D11BlendState *s_blend;
@@ -72,8 +82,9 @@ static unsigned s_shader_n;
 static u32 s_vs_addr, s_ps_addr;
 static int s_target_bias[4];   /* each slot's RB_COLOR_INFO exponent bias (xb_gpu_target_bias) */
 static int s_target_fmt[4] = {-1, -1, -1, -1};   /* each slot's guest colour format (xb_gpu_target_format), -1 unknown */
-static XbHostTex *s_target[4], *s_depth, *s_tex[16];
-static u32 s_tex_guest[16];
+static XbHostTex *s_target[4], *s_depth, *s_tex[XB_TEX_SLOTS];
+static unsigned s_zstamp;   /* depth-writing draws so far (XbHostTex zstamp) */
+static u32 s_tex_guest[XB_TEX_SLOTS];
 static struct { float x, y, w, h, zmin, zmax; } s_vp;
 static ID3D11VertexShader *s_blit_vs;
 static ID3D11PixelShader *s_blit_ps;
@@ -87,7 +98,7 @@ static unsigned s_frames, s_draws, s_draws0, s_draws_last, s_draws_nothing, s_up
 
 #include "xb_gpu_window.h"   /* the window kept answering while its thread waits */
 static void fcap_clear(const char *kind, u32 flags, const float *rgba, float z, u32 stencil, unsigned rects);   /* xb_gpu_fcap.h */
-static void fcap_resolve(XbHostTex *src, XbHostTex *dst, int exp_bias);
+static void fcap_resolve(XbHostTex *src, XbHostTex *dst, int exp_bias, u32 dst_guest, XbResolveMode mode);
 static void fcap_present(XbHostTex *src);
 static void fcap_draw_data(unsigned nverts, unsigned nattr, const float *vdata);   /* XB_FCAP_DRAWS */
 static void fcap_draw_after(void);
@@ -117,9 +128,13 @@ static const char *const blit_src =
     "O vs(uint i : SV_VertexID) { O o; float2 uv = float2((i << 1) & 2, i & 2); o.uv = uv; o.p = float4(uv * float2(2, -2) + float2(-1, 1), 0, 1); return o; }\n"
     "float4 ps(O i) : SV_Target { return float4(t.Sample(s, i.uv).rgb, 1); }\n"
     "float4 flat(float4 p : SV_Position) : SV_Target { return float4(1, 0, 1, 1); }\n"
-    "cbuffer Scale : register(b3) { float4 k; };\n"
-    "float4 scale(float4 p : SV_Position) : SV_Target { float4 c = t.Load(int3(p.xy, 0)); if (k.y > 0) c = float4(clamp(c.rgb, 0, k.y), saturate(c.a)); return c * k.x; }\n"
-    "float4 zcopy(float4 p : SV_Position) : SV_Target { float z = t.Load(int3(p.xy, 0)).r; z = k.z > 0 ? 1 - z : z; return float4(z, z, z, z); }\n"
+    "cbuffer Scale : register(b3) { float4 k; float4 region; };\n"
+    "float4 scale(float4 p : SV_Position) : SV_Target { float4 c = t.Load(int3(p.xy + region.xy, 0)); if (k.y > 0) c = float4(clamp(c.rgb, 0, k.y), saturate(c.a)); c *= k.x; return k.w != 0 ? round(saturate(c) * 255.0) / 255.0 : c; }\n"
+    "float4 zcopy(float4 p : SV_Position) : SV_Target { int2 xy = int2(p.xy);"
+    " if (region.z > 0) { uint half_index = (uint)floor(p.x / region.z);"
+    " xy.x += (int)round((half_index ^ 1u) * region.z) - (int)round(half_index * region.z);"
+    " xy.x = min(xy.x, (int)region.w - 1); }"
+    " float z = t.Load(int3(xy, 0)).r; z = k.z > 0 ? 1 - z : z; return float4(z, z, z, z); }\n"
     "cbuffer Ramp : register(b4) { float4 rr[256]; };\n"
     "float ramp1(float c, uint ch) { uint x = (uint)(saturate(c) * 1023.0 + 0.5); float4 a = rr[(x >> 3) * 2 + (ch == 2 ? 1 : 0)]; float2 e = ch == 1 ? a.zw : a.xy;"
     " return (e.x + floor(e.y * (float)(x & 7u) / 8.0)) / 1023.0; }\n"
@@ -145,12 +160,19 @@ static void gpu_init(void)
     unsigned k;
 
     if (s_ready) return;
-    if (!gfx_init()) xb_stop("d3d_host", "the base's window and device did not open", 0);
+    /* the device now, the window on the thread that shows the first frame (base/present_window_later.c): Full Auto makes the device on its
+     * main thread and shows every frame from its render thread, and a window left on the main thread never had its messages taken */
+    if (!gfx_init_window_later()) xb_stop("d3d_host", "the base's device did not open", 0);
     s_gfx_thread = GetCurrentThreadId();
     s_dev = g_gfx.dev;
     s_ctx = g_gfx.ctx;
+#ifdef XB_GPU_REPLAY
+    s_game_w = g_gfx.out_w;
+    s_game_h = g_gfx.out_h;
+#else
     s_game_w = port_console.native_w;
     s_game_h = port_console.native_h;
+#endif
     s_scale = (float)g_gfx.out_w / s_game_w;
     if ((float)g_gfx.out_h / s_game_h < s_scale) s_scale = (float)g_gfx.out_h / s_game_h;
     s_tgt_w = (unsigned)(s_game_w * s_scale + 0.5f);
@@ -165,11 +187,11 @@ static void gpu_init(void)
         bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         ID3D11Device_CreateBuffer(s_dev, &bd, 0, &s_cb[k]);
     }
-    bd.ByteWidth = 48;   /* xb_vte, xb_at, xb_gam (the gamma channels of fetch slots 0..7 and 8..15, 4 bits a slot) */
+    bd.ByteWidth = XB_KIT_CB_WORDS * sizeof(u32);   /* xb_vte, xb_at, xb_gam, xb_b, xb_sampler16, xb_bias */
     ID3D11Device_CreateBuffer(s_dev, &bd, 0, &s_kit_cb);
     bd.ByteWidth = sizeof s_ramp;
     ID3D11Device_CreateBuffer(s_dev, &bd, 0, &s_ramp_cb);
-    bd.ByteWidth = 16;
+    bd.ByteWidth = 32;
     ID3D11Device_CreateBuffer(s_dev, &bd, 0, &s_scale_cb);
     memset(&smp, 0, sizeof smp);
     smp.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
@@ -307,20 +329,20 @@ XbHostTex *xb_gpu_tex(u32 guest, unsigned w, unsigned h, int format, int target,
 }
 
 /* A host texture at the size the game made it, filled from memory with xb_gpu_upload: art, which does not follow the output's scale. */
-XbHostTex *xb_gpu_tex_plain(u32 guest, unsigned w, unsigned h)
+XbHostTex *xb_gpu_tex_plain(u64 key, unsigned w, unsigned h)
 {
     XbHostTex *t;
     D3D11_TEXTURE2D_DESC d;
     HRESULT hr;
     gpu_init();
-    t = (XbHostTex *)xb_host_object(guest, sizeof *t);
+    t = (XbHostTex *)xb_host_object(key, sizeof *t);
     if (t->tex) return t;
     memset(&d, 0, sizeof d);
     d.Width = t->w = w;
     d.Height = t->h = h;
     d.MipLevels = 1;
     d.ArraySize = 1;
-    d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    d.Format = key & XB_FETCH_SIGNED ? DXGI_FORMAT_R32G32B32A32_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
     d.SampleDesc.Count = 1;
     d.Usage = D3D11_USAGE_DEFAULT;
     d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -330,20 +352,20 @@ XbHostTex *xb_gpu_tex_plain(u32 guest, unsigned w, unsigned h)
     return t;
 }
 
-XbHostTex *xb_gpu_tex_cube(u32 guest, unsigned size)
+XbHostTex *xb_gpu_tex_cube(u64 key, unsigned size)
 {
     XbHostTex *t;
     D3D11_TEXTURE2D_DESC d;
     D3D11_SHADER_RESOURCE_VIEW_DESC v;
     HRESULT hr;
     gpu_init();
-    t = (XbHostTex *)xb_host_object(guest, sizeof *t);
+    t = (XbHostTex *)xb_host_object(key, sizeof *t);
     if (t->tex) return t;
     memset(&d, 0, sizeof d);
     d.Width = d.Height = t->w = t->h = size;
     d.MipLevels = 1;
     d.ArraySize = 6;
-    d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    d.Format = key & XB_FETCH_SIGNED ? DXGI_FORMAT_R32G32B32A32_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
     d.SampleDesc.Count = 1;
     d.Usage = D3D11_USAGE_DEFAULT;
     d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -376,13 +398,15 @@ static void depth_srv(XbHostTex *t)
     if (FAILED(ID3D11Device_CreateShaderResourceView(s_dev, (ID3D11Resource *)t->tex, &sv, &t->srv))) t->srv = 0;
 }
 
-/* XB_DEPTH_RESOLVE (off by default: =1 opts in. On by default for one build on 2026-11-15, it whitened the intro and title and the menu replays stayed on the title; a copy of 1 - z (XB_DEPTH_RESOLVE_FLIP=1) matched the reference at intro 994 but not 1463; see xb_d3d_draw.h's Resolve and DESIGN_RESOLVE.md): a Resolve of the depth surface copies the host's depth into the destination's
+/* XB_DEPTH_RESOLVE (on by default since 2026-12-08; =0 turns it off. Its white title of 2026-11-15 was not the copy: the copy holds the console's
+ * reversed depth (InvDeviceZToWorldZ gives 2,200-8,300 units on the title), and the light function it unlocks drew unblended, see blend_for_draw's
+ * alpha_factor; see xb_d3d_draw.h's Resolve and DESIGN_RESOLVE.md): a Resolve of the depth surface copies the host's depth into the destination's
  * host texture, the depth in every channel, as the console's resolve puts the depth surface in memory for a k_24_8_FLOAT fetch. Off, that
  * resolve is skipped as before and the texture sampled there keeps whatever the host held for its memory */
 int xb_depth_resolve_on(void)
 {
     static int on = -1;
-    if (on < 0) { const char *e = getenv("XB_DEPTH_RESOLVE"); on = e && e[0] == '1'; }
+    if (on < 0) { const char *e = getenv("XB_DEPTH_RESOLVE"); on = !(e && e[0] == '0'); }
     return on && xb_depth_on();
 }
 
@@ -392,6 +416,22 @@ XbHostTex *xb_gpu_depth_now(void)
     gpu_init();
     return xb_depth_on() ? depth_tex() : (s_depth && s_depth->dsv ? s_depth : 0);
 }
+
+/* XB_DEPTH_RESOLVE: what a Resolve of the depth surface copies. The bound depth surface keeps a host texture per colour target's size (depth_tex);
+ * the one its depth-writing draws used last holds the scene. xb_gpu_depth_now gave the one of the target bound at the resolve: Too Human's scene
+ * draws its depth on surface 28 at 1280x736 and resolves with a 1280x720 target bound, so the copy read a cleared texture (2026-11-15 log,
+ * "the host's depth 1280x720 copied") */
+XbHostTex *xb_gpu_depth_scene(void)
+{
+    XbHostTex *a, *best;
+    gpu_init();
+    if (!xb_depth_on() || !s_depth || !s_depth->dsv) return 0;
+    best = s_depth;
+    for (a = s_depth->alt; a; a = a->alt)
+        if (a->depth && a->dsv && a->zstamp > best->zstamp) best = a;
+    return best;
+}
+int xb_gpu_depth_zconv(const XbHostTex *t) { return t ? t->zconv : 0; }
 
 /* Depth on (the default since 2026-11-07; "XB_DEPTH=1" in the comments means this): depth testing and writing as the game's render states ask
  * (xb_gpu_draw.h depth_for_draw, comparisons mirrored under an upside-down viewport depth range) and their cull mode (raster_for_draw), draws with no
@@ -442,8 +482,9 @@ int xb_cube_on(void)
 
 void xb_gpu_upload(XbHostTex *t, const void *rgba, unsigned pitch)
 {
-    ID3D11DeviceContext_UpdateSubresource(s_ctx, (ID3D11Resource *)t->tex, 0, 0, rgba, pitch, 0);
+    ID3D11DeviceContext_UpdateSubresource(s_ctx, t->vol ? (ID3D11Resource *)t->vol : (ID3D11Resource *)t->tex, 0, 0, rgba, pitch, pitch * t->h);
 }
+#include "xb_gpu_vol.h"   /* xb_gpu_tex_volume */
 
 unsigned xb_gpu_tex_w(const XbHostTex *t) { return t->w; }
 unsigned xb_gpu_tex_h(const XbHostTex *t) { return t->h; }
@@ -467,7 +508,7 @@ static float target_clamp_mode(void)
     return f == 0 || f == 1 || f == 2 ? 1.0f : f == 3 || f == 12 ? 2.0f : f == 4 || f == 5 ? 3.0f : 0.0f;
 }
 void xb_gpu_bind_depth(XbHostTex *t) { s_depth = t; }
-void xb_gpu_bind_texture(unsigned i, XbHostTex *t, u32 guest) { s_tex[i & 15] = t; s_tex_guest[i & 15] = guest; }
+void xb_gpu_bind_texture(unsigned i, XbHostTex *t, u32 guest) { s_tex[i] = t; s_tex_guest[i] = guest; }
 
 /* rr[2i] = red base, red delta, green base, green delta of entry i; rr[2i + 1] = blue base, blue delta (10-bit, as floats) */
 void xb_gpu_gamma_ramp(const u32 *pairs)
@@ -547,12 +588,15 @@ void xb_gpu_clear_tex(XbHostTex *t, const float *rgba)
     if (t && t->rtv) ID3D11DeviceContext_ClearRenderTargetView(s_ctx, t->rtv, rgba);
 }
 
-/* clear flags of the platform: colour 0xF0, depth 0x100, stencil 0x200 */
+/* clear flags of the platform: colour 0x10 << i for render target i (0xF0 all four), depth 0x100, stencil 0x200. Before 2026-12-09 any colour flag
+ * cleared target 0 alone, so targets 1..3 of a multiple-target pass kept the last frame's values */
 void xb_gpu_clear(u32 flags, const float *rgba, float z, u32 stencil)
 {
+    unsigned i;
     gpu_init();
     fcap_clear("whole", flags, rgba, z, stencil, 0);
-    if ((flags & 0xF0) && s_target[0] && s_target[0]->rtv) ID3D11DeviceContext_ClearRenderTargetView(s_ctx, s_target[0]->rtv, rgba), xb_edram_cleared(s_target[0], rgba);
+    for (i = 0; i < 4; i++)
+        if ((flags & (0x10u << i)) && s_target[i] && s_target[i]->rtv) ID3D11DeviceContext_ClearRenderTargetView(s_ctx, s_target[i]->rtv, rgba), xb_edram_cleared(s_target[i], rgba);
     if (zlog_frame())
         port_log("zclear %u: flags %x z %g stencil %x, target %ux%u, depth %ux%u%s\n", xb_frame_number(), flags, (double)z, stencil, s_target[0] ? s_target[0]->w : 0,
                  s_target[0] ? s_target[0]->h : 0, s_depth ? s_depth->w : 0, s_depth ? s_depth->h : 0, xb_depth_on() ? ", depth on" : "");
@@ -626,7 +670,7 @@ void xb_gpu_clear_rects(u32 flags, const float *rgba, float z, u32 stencil, u32 
     static int said;
     D3D11_RECT hr[8];
     s32 r[32];
-    unsigned i;
+    unsigned i, t;
     fcap_clear("rects", flags, rgba, z, stencil, n);
     gpu_init();
     if (n > 8) xb_stop("d3d_clear", "a clear of more than 8 rectangles", n);
@@ -638,12 +682,13 @@ void xb_gpu_clear_rects(u32 flags, const float *rgba, float z, u32 stencil, u32 
         hr[i].right = (LONG)(r[4 * i + 2] * s_scale + 0.5f);
         hr[i].bottom = (LONG)(r[4 * i + 3] * s_scale + 0.5f);
     }
-    if ((flags & 0xF0) && s_target[0] && s_target[0]->rtv) {
-        HRESULT h;
-        if (!c1 && FAILED(h = ID3D11DeviceContext_QueryInterface(s_ctx, &IID_ID3D11DeviceContext1, (void **)&c1))) gpu_fail("ID3D11DeviceContext1", h);
-        ID3D11DeviceContext1_ClearView(c1, (ID3D11View *)s_target[0]->rtv, rgba, hr, i);
-        xb_edram_written(s_target[0]);
-    }
+    for (t = 0; t < 4; t++)   /* render target t: colour flag 0x10 << t */
+        if ((flags & (0x10u << t)) && s_target[t] && s_target[t]->rtv) {
+            HRESULT h;
+            if (!c1 && FAILED(h = ID3D11DeviceContext_QueryInterface(s_ctx, &IID_ID3D11DeviceContext1, (void **)&c1))) gpu_fail("ID3D11DeviceContext1", h);
+            ID3D11DeviceContext1_ClearView(c1, (ID3D11View *)s_target[t]->rtv, rgba, hr, i);
+            xb_edram_written(s_target[t]);
+        }
     if ((flags & 0x300) && s_depth && s_depth->dsv) {
         unsigned k, whole = 0;
         for (k = 0; k < i; k++)
@@ -666,5 +711,14 @@ void xb_gpu_clear_rects(u32 flags, const float *rgba, float z, u32 stencil, u32 
     }
 }
 
+#include "xb_gpu_query.h"
 #include "xb_gpu_draw.h"
 #include "xb_gpu_fcap.h"   /* the frame capture's records */
+
+#ifdef XB_GPU_REPLAY
+u8 *xb_replay_pixels(const XbHostTex *target, unsigned *w, unsigned *h)
+{
+    int half;
+    return tex_read(target ? target->tex : g_gfx.frame, 1, w, h, &half, NULL);
+}
+#endif

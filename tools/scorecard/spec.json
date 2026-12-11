@@ -33,7 +33,15 @@
   {"id": "readable", "name": "readable C", "all": ["targets/{target}/runtime_rd/rd_runner.c"]},
   {"id": "port", "name": "port build", "any": ["port/runtime/{cpu}_rt.c", "port/{kit}/*", "targets/{target}/port/*"]},
   {"id": "lockstep", "name": "lockstep divergence finder",
-   "all": ["port/tools/lockstep.py", "port/tools/divergence.py"], "requires": "port"}
+   "all": ["port/tools/lockstep.py", "port/tools/divergence.py"], "requires": "port"},
+  {"id": "gpu_oracle", "name": "gpu_oracle", "all": ["port/tools/gpu_oracle.py"], "requires": "port",
+   "console_files": {
+    "dreamcast_sh4": ["targets/{target}/tools/dc_gpu_oracle.py", "port/pvr/pvr_gpu_replay.c"],
+    "saturn_sh2": ["targets/{target}/tools/sat_gpu_oracle.py", "port/saturn/tools/sat_gpu_replay.c"],
+    "gamecube_ppc": ["targets/{target}/port/runtime/gc_gx_pack.c", "targets/{target}/port/runtime/gc_gpu_replay.c"],
+    "xbox_x86": ["targets/{target}/port/runtime/xbp_d3d_fcap.c", "targets/{target}/port/runtime/xbp_gpu_replay.c"],
+    "xbox360_ppc": ["targets/{target}/port/tools/xb_gpu_pack.py", "targets/{target}/port/tools/*gpu*replay*"]
+   }}
  ],
  "prewave_items": [
   {"name": "item 1 targeted vectors", "all": ["targets/{target}/ghidra_scripts/TcBound.java"]},

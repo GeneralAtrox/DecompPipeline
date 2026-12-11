@@ -169,7 +169,7 @@ def run_info(gid, step=0):
 
 def shown_for(g, mod, step, m):
     j = gm_jobs.job(g, step, m)
-    return j["shown"] if j else mod.command(g, m, (gm_onboard.onboard_path if step == 0 else gm_onboard.remote_path)(g, m))[1]
+    return j["shown"] if j else mod.command(g, m, gm_onboard.onboard_path(g, m) if step == 0 else gm_onboard.step_path(g, m, step))[1]
 
 
 def start_run(gid, machine, step=0, rec=None, kit=None, game_copy=None, again=False, helpers=(), keep_on=False):
@@ -199,7 +199,7 @@ def start_run(gid, machine, step=0, rec=None, kit=None, game_copy=None, again=Fa
         if helpers:
             raise ValueError("Raw C on %s runs on that machine by itself; untick the other machines to start it there." % machine)
         return gm_remote.start(gid, step, mod.LABEL, machine, dict(sj, extra={"keep_on": True} if keep_on else {}))
-    argv, shown = (j["argv"], j["shown"]) if j else mod.command(g, machine, gm_onboard.remote_path(g, machine), *([rec or None] if step in (5, 6) else []), **({"again": True} if again and step == 6 else {}))
+    argv, shown = (j["argv"], j["shown"]) if j else mod.command(g, machine, gm_onboard.step_path(g, machine, step), *([rec or None] if step in (5, 6) else []), **({"again": True} if again and step == 6 else {}))
     more = __import__("gm_share").args(g, machine, helpers) if step == 1 and helpers else []  # Raw C on more machines
     argv, shown = argv + more, " ".join([shown] + more)
     env = mod.env_for(g) if hasattr(mod, "env_for") else getattr(mod, "ENV", None)  # the final-timing / launcher-check mark (CLAUDE.md)

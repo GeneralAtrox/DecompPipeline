@@ -161,12 +161,27 @@ static int krnl2_call(const XbImp *imp, const TcArgs *a, u64 *r3)
         ResetEvent(host_handle((u32)a->r[0]));
         *r3 = 0;
         return 1;
+    case 335: {   /* _vscwprintf(const u16 *format, va_list): the length vswprintf would write, no output. Full Auto, first stop thunk 8268f1b4 at
+                   * vertical blank 3001, the title's Start loading signin_720.xur. guest_format counts past its room, so one unit of room is enough */
+        u16 none[1];
+        *r3 = guest_format((u32)a->r[0], 1, (u32)a->r[1], none, 1);
+        return 1;
+    }
     case 337: {   /* vswprintf(u16 *out, const u16 *format, va_list): Too Human, first stop 82a45e08 under 82810af8 on the main thread, the format "Game:\\".
                    * xb_format.h; the console's has no room argument, so a text longer than the kit's buffer stops */
         static __declspec(thread) u16 text[4096];   /* per thread: any guest thread may format */
         unsigned len = guest_format((u32)a->r[1], 1, (u32)a->r[2], text, 4096), i;
         if (len >= 4096) xb_stop("import_format", "a formatted text longer than 4095 characters", len);
         for (i = 0; i <= len; i++) wr16((u32)a->r[0] + 2 * i, text[i]);
+        *r3 = len;
+        return 1;
+    }
+    case 334: {   /* vsprintf(char *out, const char *format, va_list): Soulcalibur IV, first stop thunk 8270de0c under 82546fa8 (its sprintf) on the main thread.
+                   * The narrow pair of 337: the same formatter, each unit written as a byte (the console's narrow text is single-byte) */
+        static __declspec(thread) u16 text[4096];
+        unsigned len = guest_format((u32)a->r[1], 0, (u32)a->r[2], text, 4096), i;
+        if (len >= 4096) xb_stop("import_format", "a formatted text longer than 4095 characters", len);
+        for (i = 0; i <= len; i++) wr8((u32)a->r[0] + i, (u8)text[i]);
         *r3 = len;
         return 1;
     }

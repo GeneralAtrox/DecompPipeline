@@ -145,8 +145,8 @@ def parse_results(path):
             cur["fh"] = [int(x, 16) for x in t[1:5]]
         elif k == "GH":  # r8..r14 at exit: only for vectors that set them at entry (line G)
             cur["gs"] = [int(x, 16) for x in t[1:8]]
-        elif k == "RO":  # r4..r7 at exit: only for a function whose callers read them (TcOut, meta r_exports)
-            cur["ro"] = [int(x, 16) for x in t[1:5]]
+        elif k == "RO":  # r4..r7, then r1..r3, at exit: only for a function whose callers read them (TcOut, r_exports)
+            cur["ro"] = [int(x, 16) for x in t[1:8]]
         elif k == "RT":  # T at exit: only for a function whose callers read it (TcTflag, meta t_export)
             cur["rt"] = int(t[1]) & 1
         elif k == "QH":  # fr0..fr15 and the FPSCR mode word at exit: only for vectors with line Q
@@ -329,10 +329,12 @@ def compare_outputs(meta, exp, act):
     diffs = []
     got = act.get("ro")
     for r in ((meta or {}).get("r_exports") or ()) if "ro" in exp else ():
-        i = int(r[1:]) - 4
-        if got is None or exp["ro"][i] != got[i]:
+        i = int(r[1:]) - 4 if int(r[1:]) >= 4 else int(r[1:]) + 3  # RO: r4..r7, then r1..r3 (TcOut.exp)
+        if i >= len(exp["ro"]):
+            continue
+        if got is None or i >= len(got) or exp["ro"][i] != got[i]:
             diffs.append(f"{r} at exit (its callers read it: sh4_set_r({r[1:]}, ...) before returning): expected "
-                         f"0x{exp['ro'][i]:08x}, " + ("got nothing" if got is None else f"got 0x{got[i]:08x}"))
+                         f"0x{exp['ro'][i]:08x}, " + ("got nothing" if got is None or i >= len(got) else f"got 0x{got[i]:08x}"))
     if "rt" in exp and (meta or {}).get("t_export") and act.get("rt") != exp["rt"]:
         # T at exit (RT), which its callers read after calling it (TcTflag): its C hands it back with sh4_set_t
         diffs.append(f"T at exit (its callers read it: sh4_set_t(...) before returning): expected {exp['rt']}, "

@@ -57,7 +57,7 @@ static void const_use_check(void)
             for (j = 0; j < 4; j++) {
                 u32 y;
                 memcpy(&y, &gpu[4 * k + j], 4);
-                bad |= y != rd32(s_fetch_dev + 16u * (p ? 376u : 120u) + 4u * (4 * k + j));
+                bad |= y != rd32(s_fetch_dev + XB_D3D_FLOAT_OFFSET + 0x1000u * p + 4u * (4 * k + j));
             }
             if (cuse_reads(p, k)) s_cu_bad += bad;
             else s_cu_left += bad;

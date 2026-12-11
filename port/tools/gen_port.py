@@ -59,6 +59,8 @@ GUEST_CRT = {"malloc": "sy_guest_malloc", "free": "sy_guest_free", "calloc": "sy
 # Platform layer (the chosen sdk/ modules and the game's own sources): a non-static definition at column 0 whose
 # name is a registry function replaces that function's logging stub.
 DEF = re.compile(r"^(?!static\b)[A-Za-z_][\w \t*]*?\b([A-Za-z_]\w*)\s*\([^;{]*\)\s*(\{.*)?$")
+# sy_sys's no-op is for native ports with no guest init. The Shinobi wrapper sets up the guest's G2 DMA driver.
+GUEST_INIT = {"syHwInit2"}
 
 
 def defined_names(files):
@@ -178,6 +180,11 @@ def check_names(cfg, names, protos):
             raise SystemExit(f"game.json hardware {x}: registry name {names.get(x)!r}, the game's sources define {n}")
 
 
+def sdk_definitions(cfg):
+    names = defined_names(cfg["sdk"])
+    return {n for n in names if not n.startswith("ADXT_")} if cfg.get("guest_adxt") else names
+
+
 def translator_c(cfg, tx, reg, readable, files, paths, engine, glue_keep=None):
     """(readable files, translator functions, {addr: tx_ADDR.c}, {addr: why not}) for a build with translator C
     (tools/tx_port.py): platform functions first, then readable or translator C as the mode says."""
@@ -191,10 +198,12 @@ def translator_c(cfg, tx, reg, readable, files, paths, engine, glue_keep=None):
     if not engine:  # the skeleton, as for readable C: game code only, the engine stays logging stubs
         game_end = int(paths.config()["game_end"], 16)
         ok = {x: p for x, p in ok.items() if int(x, 16) < game_end}
-    pnames = defined_names(cfg["sdk"] + cfg["sources"])
+    game_names = defined_names(cfg["sources"])
+    pnames = sdk_definitions(cfg) | game_names
     names = {x: readable.parse_proto(e["proto"])[1] for x, e in reg.functions.items()}
     platform = set(cfg["hardware"]) | {x for x, n in names.items() if n in CRT or GUEST_CRT.get(n, n) in pnames}
     platform -= own_float_maths(names, set(ok) | set(files), lambda x: paths.read_json(paths.HARNESS / x / "meta.json"))
+    platform -= {x for x, n in names.items() if n in GUEST_INIT - game_names and x not in cfg["hardware"]}
     texts, glue_why, sq = gen_inputs.glue(glue_keep, tx_port, reg, readable_abi, paths, ok, platform)  # DP_GLUE_KEEP
     why.update(glue_why)
     if lookalike.ledger_warning(paths.ROOT):
@@ -229,8 +238,13 @@ def main():
     reg, meta_of = readable.Registry(), lambda x: paths.read_json(paths.HARNESS / x / "meta.json")
     for t, target in readable.parse_typedefs(sdk_auto.kit_features.KIT / "sdk" / sdk_auto.TYPES_H).items():  # SdkProc, GDFS .. for the tc_call
         reg.typedefs.setdefault(t, target)  # glue when the game's headers lack them (game.h gets them: sdk_auto.type_lines)
-    sdk_added = sdk_auto.extend(cfg, {readable.parse_proto(e["proto"])[1] for e in reg.functions.values()},  # modules needing nothing
-                    defined_names(cfg["sources"]))
+    sdk_names = {readable.parse_proto(e["proto"])[1] for e in reg.functions.values()}
+    sdk_auto.bind_rf_jump(cfg, reg, sdk_names)
+    game_names = defined_names(cfg["sources"])
+    sdk_added = sdk_auto.extend(cfg, sdk_names, game_names)
+    sdk_auto.bind_disc_ranges(cfg, reg)
+    if sdk_auto.guest_adxt(cfg, sdk_names, game_names):
+        cfg["guest_adxt"] = True
     files = sorted(p.stem for p in readable.SRC.glob("*.c") if re.fullmatch(r"[0-9a-f]{8}", p.stem))
     game_end = int(paths.config()["game_end"], 16)
     if not a.engine:  # the skeleton: game code only; engine (extra_functions) and SDK stay logging stubs
@@ -268,10 +282,16 @@ def main():
         defined = set(files) | set(txs)
         own_crt = {x for x in declared if names[x] in OWN_CRT and x in defined}  # the game's own C defines it
         crt = {x for x in declared if names[x] in CRT} - own_crt
-        wic(out / "include" / "port_config.h", game_config.port_config_h(cfg, {names[x] for x in own_crt},
-                                                                                     "BUS_BACKUPFILEHEADER" in game_h))
+        guest_init = {names[x] for x in defined if names.get(x) in GUEST_INIT}
         wrap, sources = wide_cull.write(out, readable, cfg, protos, wrapper_proto, wic)  # game.json wide_cull
-        pnames = defined_names(cfg["sdk"] + sources)
+        gdfs_server = next((x for name in tx_port.GDFS_SERVERS for x in txs if names[x] == name and x not in wrap
+                            and not readable.parse_proto(protos[x])[2]), None)
+        if any(p.stem == "gdfs" for p in cfg["sdk"]):
+            gdfs_server = None
+        wic(out / "include" / "port_config.h", game_config.port_config_h(cfg, {names[x] for x in own_crt},
+                                                                        "BUS_BACKUPFILEHEADER" in game_h, guest_init,
+                                                                        gdfs_server))
+        pnames = sdk_definitions(cfg) | defined_names(sources)
         keep = src_keep.SrcKeep(out, readable.SRC, {names[x] for x in wrap if x in names}) if src_keep.on() else None
         src_kept.extend([keep] if keep else [])
         src = fn_values.write(out, readable, files, protos, names, wic, notes, keep)  # function names as values

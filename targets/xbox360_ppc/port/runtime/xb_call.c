@@ -16,6 +16,7 @@ __declspec(thread) const u64 *tc_nv;      /* the caller's r14..r31 for a funclet
 __declspec(thread) u32 tc_r12;      /* the caller r12: a funclet (a __finally block) takes its parent frame from it */
 static __declspec(thread) u64 s_last_r;
 static __declspec(thread) f64 s_last_f;
+static const union { u64 w; f64 f; } s_f1_unset = { 0x7ff8f1f1f1f1f1f1ull };   /* a quiet NaN no thunk writes: tc_call_inner's "f1 not handed back" */
 static __declspec(thread) u32 s_trace[32];
 static __declspec(thread) unsigned s_trace_n;
 static __declspec(thread) u32 s_stack[256];
@@ -340,7 +341,40 @@ void xb_import_counts_since(void)
     port_log("\n");
 }
 
-static u64 tc_call_inner(u32 target, const TcArgs *args);
+static u64 tc_call_inner(u32 target, const TcArgs *args, unsigned thunks);
+
+/* Recover leaf thunks omitted from the translated table. Only recognize the
+ * exact instruction sequences in the loaded image. */
+static u32 thunk_target(u32 at, const TcArgs *args, u64 *r3, u32 *r12)
+{
+    if ((at & 3u) || !xb_mem_in_image(at, 8u)) return 0;
+    u32 first = rd32(at), second = rd32(at + 4u);
+    *r3 = args->r[0];
+    *r12 = args->r12[0];
+    if (first == 0x81830000u && (second & 0xffff0000u) == 0x816c0000u &&
+        xb_mem_in_image(at, 16u) && rd32(at + 8u) == 0x7d6903a6u && rd32(at + 12u) == 0x4e800420u) {
+        u32 self = (u32)*r3;
+        if (!self || !xb_mem_readable(tc_port_address(self), 4u)) return 0;
+        *r12 = rd32(self);
+        u32 slot = *r12 + (s16)second;
+        if (!*r12 || !xb_mem_readable(tc_port_address(slot), 4u)) return 0;
+        return rd32(slot) & ~3u;
+    }
+    if ((first & 0xffff0000u) == 0x38630000u && (second & 0xfc000001u) == 0x48000000u) {
+        *r3 += (s16)first;
+        u32 disp = (u32)((s32)(second << 6) >> 6) & ~3u;
+        return second & 2u ? disp : at + 4u + disp;
+    }
+    return 0;
+}
+
+static __declspec(noinline) u64 call_thunk(u32 target, const TcArgs *args, unsigned thunks, u64 r3, u32 r12)
+{
+    TcArgs next = *args;
+    next.r[0] = r3;
+    next.r12[0] = r12;
+    return tc_call_inner(target, &next, thunks + 1u);
+}
 
 /* The word at a guest address for a trace line, or 0 where nothing is committed there (an argument that is a number, not a pointer) */
 static u32 trace_word(u32 a)
@@ -500,7 +534,7 @@ u64 tc_call(u32 target, const TcArgs *args)
         n = dump_n > 256 ? 64 : (u32)dump_n / 4;
         if (w && n)
             for (k = 0; k < n; k++) pre[k] = trace_word((u32)args->r[1] + 4 * k);
-        r = tc_call_inner(target, args);
+        r = tc_call_inner(target, args, 0);
         if (w && n && (said < 3 || ((trace_word((u32)args->r[0]) & 0x7f800000u) == 0x7f800000u && said < 13))) {
             said++;
             port_log("trace dump %08x r4 before:", target);
@@ -514,7 +548,7 @@ u64 tc_call(u32 target, const TcArgs *args)
     return r;
 }
 
-static u64 tc_call_inner(u32 target, const TcArgs *args)
+static u64 tc_call_inner(u32 target, const TcArgs *args, unsigned thunks)
 {
     const XbFn *fn;
     const XbImp *imp;
@@ -551,7 +585,15 @@ static u64 tc_call_inner(u32 target, const TcArgs *args)
         /* A body that never writes r3 is void and leaves this alone, and on the console r3 still holds what it came in with: 82e21458 reads a bool through the pointer its
          * comparer 82db14a8 got, which that comparer only writes to */
         r3 = args->r[0];
+        /* f1 after a thunk that never hands it back (a void or integer xg_, no *out_f1): what the register holds at the body's return on
+         * the console. With no call in the body that is the caller's f1 (8e1fa900: Full Auto's FOV); after one it is what the body's last
+         * call left in f1 (s_last_f). Too Human's FaceFX link 829f6308 is a '?' function, so its integer thunk drops the float its tail
+         * call `return linkFn->Transform(...)` returned: with the caller's f1 instead, every face-graph link took a stale value and the
+         * morph targets pushed the lids through the eyes */
+        s_last_f = args->f[0];
+        f1 = s_f1_unset.f;
         fn->fn(args->r, args->f, &r3, &f1);
+        if (!memcmp(&f1, &s_f1_unset.f, sizeof f1)) f1 = s_last_f;
     } else if ((imp = find_imp(target)) != NULL) {
         if (!xb_import_call(imp, args, &r3, &f1)) {
             char d[160];
@@ -564,6 +606,12 @@ static u64 tc_call_inner(u32 target, const TcArgs *args)
             s_imp_last[imp - xb_imp_table] = r3;
         }
     } else {
+        u32 r12, next = thunks < 32u ? thunk_target(target, args, &r3, &r12) : 0;
+        if (next && next != target) {
+            s_depth--;
+            tc_sp = saved;
+            return call_thunk(next, args, thunks, r3, r12);
+        }
         char d[160];
         sprintf_s(d, sizeof d, "r3=%llx r4=%llx r5=%llx r6=%llx", args->r[0], args->r[1], args->r[2], args->r[3]);
         xb_stop("missing_function", d, target);

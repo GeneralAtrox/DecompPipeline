@@ -73,9 +73,9 @@ static void plot(int x, int y, u16 c, const Draw *d, u16 g)
 {
     u32 cc = d->pmod & 7u, clipm = (d->pmod >> 9) & 3u;
     if (x < -g_ox || y < 0 || x > g_sysx || y > g_sysy || !mine(x, y)) return;
-    if (clipm & 1u) { /* bit 9: user clipping on; bit 10 set: draw outside the window only, clear: inside only */
+    if (clipm & 2u) { /* bit 10: user clipping on; bit 9 set: draw outside the window only, clear: inside only (VDP1 manual, CMDPMOD) */
         int inside = x >= g_ux0 && x <= g_ux1 && y >= g_uy0 && y <= g_uy1;
-        if ((clipm & 2u) ? inside : !inside) return;
+        if ((clipm & 1u) ? inside : !inside) return;
     }
     if (d->pmod & 0x100u && ((x ^ y) & 1)) return; /* mesh */
     if (cc == 4u || cc == 6u || cc == 7u) c = shade(c, g);
@@ -94,18 +94,18 @@ static void plot(int x, int y, u16 c, const Draw *d, u16 g)
 /* the texel at (u, v) as the framebuffer word, or -1 for transparent / -2 for the line's end code */
 static int texel(const Draw *d, int u, int v)
 {
-    u32 cm = (d->pmod >> 3) & 7u, dot, w;
+    u32 cm = (d->pmod >> 3) & 7u, dot, w, base = (u32)(d->tex - sat_v1_vram), i = (u32)(v * d->tw + u); /* VRAM wraps at its end, as the chip's address does */
     int ecd = (d->pmod >> 7) & 1, spd = (d->pmod >> 6) & 1;
     if (cm == CM_RGB) {
-        w = ((u32)d->tex[(v * d->tw + u) * 2] << 8) | d->tex[(v * d->tw + u) * 2 + 1];
+        w = ((u32)sat_v1_vram[(base + i * 2u) & 0x7ffffu] << 8) | sat_v1_vram[(base + i * 2u + 1u) & 0x7ffffu];
         return w == 0 && !spd ? -1 : (int)w;
     }
     if (cm <= CM_LUT16) {
-        dot = d->tex[(v * d->tw + u) >> 1];
+        dot = sat_v1_vram[(base + (i >> 1)) & 0x7ffffu];
         dot = (u & 1) ? dot & 15u : dot >> 4;
         if (dot == 15u && !ecd) return -2;
     } else {
-        dot = d->tex[v * d->tw + u];
+        dot = sat_v1_vram[(base + i) & 0x7ffffu];
         if (dot == 255u && !ecd) return -2;
     }
     if (dot == 0 && !spd) return -1;
@@ -136,7 +136,7 @@ static int outside(const Draw *d, int x0, int y0, int x1, int y1)
     if (g_scan || x1 < -g_ox || y1 < 0 || x0 > g_sysx || y0 > g_sysy) return 1;
     /* none of this band's rows (no wrap): a polygon line's no-hole pixel can land one past its box, so one row more */
     if (x1 + 1 + g_ox <= (g_ox ? 1023 : 511) && y1 + 1 <= 255 && (y1 + 1 < g_by0 || y0 - 1 > g_by1)) return 1;
-    return clipm == 1u && (x1 < g_ux0 || y1 < g_uy0 || x0 > g_ux1 || y0 > g_uy1);
+    return clipm == 2u && (x1 < g_ux0 || y1 < g_uy0 || x0 > g_ux1 || y0 > g_uy1);
 }
 
 /* one line of a quad: from (x0,y0) to (x1,y1), texture row v (or flat colour when d->tex is NULL) */

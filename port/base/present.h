@@ -89,6 +89,13 @@ void gfx_screen_point(f32 px, f32 py, const GfxFrameShape *s, f32 out[2]); /* an
 int gfx_option(const char *arg, const char *value); /* the arguments one option takes, 0 if not ours */
 int gfx_init(void);                                 /* 0 on failure (logged) */
 int gfx_init_device(ID3D11Device *dev);             /* gfx_init with the game's own device (native_game.h); 0 on failure */
+int gfx_init_window_later(void);                    /* present_window_later.c: the device now, the window at gfx_open_window */
+int gfx_open_window(void);                          /* the window and swap chain, on the thread that shows the frames; 1 if open */
+/* present_device.c's steps, for present_window_later.c */
+int gfx_make_device(IDXGIFactory2 *factory);
+int gfx_make_swap_chain(IDXGIFactory2 *factory);
+void gfx_window_made(void);
+void gfx_startup_present(void);
 void gfx_note_shown(void);                          /* a frame was presented: the log's time to the game's first one */
 void gfx_pump(void);                                /* host_window.cpp: window events; closing the window ends the run */
 /* host_window.cpp: --present-thread (runtime/frame_extra.c). The thread that shows in-between frames and the game's thread

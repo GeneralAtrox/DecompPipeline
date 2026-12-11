@@ -41,9 +41,12 @@ def routes(funcs):
     top = funcs.get("xb_import_call", "")
     lib = {f: "krnl" for f in re.findall(r"(?<!!)KRNL\(imp\)\s*&&\s*(\w+)\(", top)}
     lib.update({f: "xam" for f in re.findall(r"!KRNL\(imp\)\s*&&\s*(\w+)\(", top)})
-    m = re.search(r"KRNL\(imp\)\s*\?\s*(\w+)\(.*?:\s*(\w+)\(", top)
+    # the last `KRNL(imp) ? f(..) || g(..) : h(..) || i(..);`: every function of each side (krnl_call || krnl2_call: before 2026-12-08 only
+    # the first of a side was read, so krnl2_call's 20 ordinals were reported missing)
+    m = re.search(r"KRNL\(imp\)\s*\?(.*?):(.*?);", top, re.S)
     if m:
-        lib.update({m.group(1): "krnl", m.group(2): "xam"})
+        lib.update({f: "krnl" for f in re.findall(r"(\w+)\(", m.group(1))})
+        lib.update({f: "xam" for f in re.findall(r"(\w+)\(", m.group(2))})
     todo = list(lib)
     while todo:
         f = todo.pop()

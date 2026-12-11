@@ -22,6 +22,7 @@ usage: python tools/xemu_check.py --project DIR [ADDR... | @FILE] [--sample FRAC
 --harness-root: the harnesses to check (default the workspace's harness/; e.g. a staging trial's output).
 --out: where the build and the results go (default the workspace's state/xemu/); a run there resumes, skipping
        the functions OUT/records.jsonl already has (delete it for a fresh run).
+A target whose hooks.py defines xemu_check (the Xbox 360) gets these arguments and runs its own xemu instead.
 A harness with the stricter judge's mock_junk or exit_frame (vectors.txt line J) is skipped and listed: xemu keeps
 its own r1..r7 and r15. Exit 0 when every checked function agrees or is skipped, 1 when one disagrees, 2 on a usage
 or build error.
@@ -221,7 +222,9 @@ def main():
     global MODEL
     MODEL = a.model
     use_project(a.project)
-    from core import check, paths
+    from core import check, paths, target_hooks
+    if target_hooks.get("xemu_check"):  # a target with its own xemu (the Xbox 360's: targets/xbox360_ppc/x360_xemu.py)
+        return target_hooks.get("xemu_check")(a)
     cfg = paths.config()
     out = pathlib.Path(a.out) if a.out else paths.STATE / "xemu"
     root = pathlib.Path(a.harness_root) if a.harness_root else paths.HARNESS

@@ -53,6 +53,7 @@ extern const PortOptions port_state_options; /* the base's own (save_state_slots
 static const char *const k_onoff[2] = {"off", "on"};
 static const PortOption *g_opt[MAX_OPTIONS];
 static int g_want[MAX_OPTIONS], g_value[MAX_OPTIONS]; /* g_want: -1 not given; g_value: a noted option's value this run */
+static unsigned g_picks[MAX_OPTIONS];                  /* the menu's picks of each, so far */
 static unsigned g_n;
 static int g_listed, g_started;
 
@@ -88,6 +89,11 @@ int port_options_option(const char *arg, const char *value)
     int i;
     if (strncmp(arg, "--", 2) || (i = port_option_find(arg + 2)) < 0) return 0;
     if (!value) return 1;
+    if (!strcmp(arg, "--game-speed")) { /* speed.c: any whole percent 1..400, a preset's or not */
+        int v = port_game_speed_arg(value);
+        if (v >= 0) g_want[i] = v;
+        return 2;
+    }
     for (unsigned v = 0; v < count(g_opt[i]); v++)
         if (!strcmp(value, word(g_opt[i], v)) || (g_opt[i]->kind == PORT_MENU_CHECK && !strcmp(value, v ? "1" : "0"))) {
             g_want[i] = (int)v;
@@ -129,6 +135,7 @@ int port_option_at(int i)
 }
 
 int port_option(const char *id) { return port_option_at(port_option_find(id)); }
+unsigned port_option_picks(int i) { return i >= 0 && (unsigned)i < g_n ? g_picks[i] : 0u; }
 
 /* ---- the menu: one entry per option (host_menu_extra.cpp) ---- */
 static int get(unsigned i)
@@ -152,7 +159,7 @@ static void set(unsigned i, int v)
     const PortOption *o = g_opt[i];
     int now = at_once(o) && g_started && !session_replaying();
     if (v < 0 || (unsigned)v >= count(o)) return;
-    g_want[i] = v;
+    g_want[i] = v, g_picks[i]++;
     if (now) port_menu_post(tag_of(o), v);
     game_log_line("menu: %s = %s%s", o->id, word(o, (unsigned)v),
                   now ? " (at the game's next pad read)" : o->flags & PORT_OPTION_NOTE ? " (from the next start)" : "");

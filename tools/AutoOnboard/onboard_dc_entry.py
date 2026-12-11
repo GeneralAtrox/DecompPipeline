@@ -13,6 +13,13 @@ for the hand-over; 8c020000 is the game's C start (it clears its BSS, sets its s
 8c026d82). The census had not made 8c020000 a function (only a stored literal reaches it): follow() says so (gap), and
 the boot stage adds it (project.json catalog_overrides "entry", decomp.py catalog) and prepares it.
 
+A start the census never made a function is passed without Ghidra when it is a stub that only jumps on (gap_jump: no call,
+ends by jmp @Rn): Crazy Taxi, 2026-12-09, the same loader hands over to 8c020000, which sets the cache (ff00001c) and jumps
+to 8c148960 (Sy_StartupMain, a catalog function), so its AWS coverage workspace (no Ghidra project) needs no catalog run.
+On a workspace with no Ghidra project a start still not a function (a C start that calls on, as Dynamite Cop's) is
+resolved by no_ghidra_start: the library names' Sy_StartupMain or main (readable/names, onboard_dclib), else the last
+catalog function the start calls; start_gap's Ghidra catalog run is then not needed for the first boot.
+
 Nearest existing: onboard_dc_boot.pick_entry and tail_jump - moved here and extended (that file is at the 400-line cap);
 core/data_funcs.py finds code addresses used as values inside function code, not in a loader no function holds.
 """
@@ -41,10 +48,10 @@ def _imm(op):
     return (op & 0xFF) - (0x100 if op & 0x80 else 0)
 
 
-def hand_off(code, base, addr, size):
+def hand_off(code, base, addr, size, calls=None):
     """(where the code at addr ends by jumping or None, [[dst, src, srcreg, end]] word copies it makes). The jump is
     its last jmp or jsr @Rn with Rn known; any other instruction naming Rn in bits 8-11 forgets it, except nop, the
-    stores (mov.b/w/l Rm,@Rn) and cmp/eq."""
+    stores (mov.b/w/l Rm,@Rn) and cmp/eq. calls: a list given gets each known jsr @Rn and bsr target, in order."""
     regs, loaded, copies, to, off = {}, {}, [], None, addr - base
     for i in range(max(off, 0), min(off + size, len(code) - 1) & ~1, 2):
         pc, op = base + i, code[i] | code[i + 1] << 8
@@ -63,6 +70,12 @@ def hand_off(code, base, addr, size):
         elif top == 3 and lo == 0xC or top == 2 and lo == 0xB:  # add Rm,Rn; or Rm,Rn
             a, b = regs.get(n), regs.get(m)
             regs[n] = None if a is None or b is None else (a + b if lo == 0xC else a | b) & 0xFFFFFFFF
+        elif top == 6 and lo == 6:  # mov.l @Rm+,Rn: a word of the boot file read through a known Rm (a C start's table)
+            at = regs.get(m)
+            at = (at & MIRROR) - (base & MIRROR) if at is not None else -1
+            if m != n:
+                regs[m] = (regs[m] + 4) & 0xFFFFFFFF if regs.get(m) is not None else None
+            regs[n] = int.from_bytes(code[at:at + 4], "little") if 0 <= at <= len(code) - 4 else None
         elif top == 6 and lo == 2:  # mov.l @Rm,Rn: a word read, kept for a store of it
             loaded[n], regs[n] = (m, regs.get(m)), None
         elif top == 2 and lo == 2:  # mov.l Rm,@Rn: a store of a word read through Rs is a copy
@@ -75,6 +88,12 @@ def hand_off(code, base, addr, size):
                     c[3] = regs[other]
         elif op & 0xF0FF in (0x402B, 0x400B):
             to = regs.get(n)
+            if calls is not None and op & 0xF0FF == 0x400B and to is not None:
+                calls.append(to)
+        elif top == 0xF:  # FPU: a general register changes only by fmov.s @Rm+,FRn (Rm) and fmov.s FRm,@-Rn (Rn)
+            regs.pop(m if lo == 9 else n if lo == 0xB else -1, None)
+        elif top == 0xB and calls is not None:  # bsr disp
+            calls.append(pc + 4 + 2 * ((op & 0xFFF) - (0x1000 if op & 0x800 else 0)))
         elif op != 0x0009 and not (top == 2 and lo in (0, 1, 2)):
             regs.pop(n, None)
     return to, [c for c in copies if c[3] is not None and (c[3] & MIRROR) > (c[1] & MIRROR)]
@@ -108,6 +127,58 @@ def _hand_over(code, base, copies):
     return p1(got.pop()) if len(got) == 1 else None
 
 
+GAP_SCAN = 0x200  # bytes read at a start no catalog function holds: up to the next catalog function, at most this
+START_NAMES = ("Sy_StartupMain", "main", "_main")  # the library names (onboard_dclib) of a game's C start, in that order
+
+
+def _gap_end(addr, cat):
+    a = int(addr, 16)
+    return min([int(x, 16) for x in cat if int(x, 16) > a] + [a + GAP_SCAN])
+
+
+def gap_jump(code, base, addr, cat):
+    """Where a start no catalog function holds jumps on, when it is a stub that only passes on: read from addr to the
+    next catalog function (GAP_SCAN at most), it ends by jmp @Rn (Rn known: hand_off) with no call, rts or bra before
+    it. None otherwise. Crazy Taxi 8c020000: sets the cache (ff00001c) and jumps to 8c148960."""
+    a = int(addr, 16)
+    for pc in range(a, _gap_end(addr, cat) - 1, 2):
+        i = pc - base
+        if not 0 <= i < len(code) - 1:
+            return None
+        op = code[i] | code[i + 1] << 8
+        if op & 0xF0FF in (0x400B, 0x0003, 0x0023) or op >> 12 in (0xA, 0xB) or op == 0x000B:  # jsr bsrf braf bra bsr rts
+            return None
+        if op & 0xF0FF == 0x402B:  # jmp @Rn: its delay slot is read too
+            return hand_off(code, base, a, pc + 4 - a)[0]
+    return None
+
+
+def no_ghidra_start(start, cat, code, load, names):
+    """The start of a workspace with no Ghidra project when follow() ends at a start no catalog function holds (a gap,
+    which start_gap would make a function with a Ghidra catalog run): the library-named C start (START_NAMES, from
+    names {addr: registry row}) among the catalog functions the gap's code calls, then among all catalog functions, else
+    the last catalog function its code calls. Returns start with addr and how updated and gap False, or start unchanged."""
+    if not start["gap"] or not code:
+        return start
+    calls, gap = [], start["addr"]
+    hand_off(code, int(load, 16), int(gap, 16), _gap_end(gap, cat) - int(gap, 16), calls)
+    called = [p1(c) for c in calls if p1(c) in cat and not hardware(cat[p1(c)])]
+    named = {}
+    for a, row in names.items():
+        m = re.search(r"(\w+)\s*\(", (row or {}).get("proto") or "")
+        if m and m.group(1) in START_NAMES and a in cat and not hardware(cat[a]):
+            named.setdefault(m.group(1), []).append(a)
+    pick = next(((a, f"the library names' {n}, which it calls") for n in START_NAMES for a in named.get(n, ())
+                 if a in called), None) or next(((a[0], f"the library names' {n}") for n in START_NAMES
+                                                 if len(a := named.get(n, [])) == 1), None) \
+        or ((called[-1], "the last catalog function it calls") if called else None)
+    if not pick:
+        return start
+    how = f"{gap} is no catalog function and there is no Ghidra project to make it one: the start is {pick[0]}, {pick[1]}"
+    return dict(start, addr=pick[0], chain=start["chain"] + [pick[0]], gap=False,
+                how="; ".join(x for x in (start["how"], how) if x))
+
+
 def follow(cat, code, load):
     """{"addr", "chain", "gap", "how"}: the start the boot calls. cat: {addr: catalog row}; code: the boot file loaded at
     load ('8c010000'). addr is a catalog function with C to come (not hardware), else the furthest start found; gap:
@@ -119,6 +190,8 @@ def follow(cat, code, load):
             break
         size = int(cat[addr].get("bytes") or 0) if addr in cat else 0
         to, made = hand_off(code, base, int(addr, 16), size) if size else (None, [])
+        if addr not in cat and not copies:  # a start the census never made a function: passed when it only jumps on
+            to = gap_jump(code, base, addr, cat)
         copies += made
         how += [f"{addr} copies {p1(s)}..{p1(e)} to {p1(d)}" for d, s, _, e in made]
         nxt = p1(_into_copy(to, copies)) if to is not None else None
@@ -136,16 +209,37 @@ def follow(cat, code, load):
     return {"addr": addr, "chain": chain, "gap": bool(addr) and addr not in cat, "how": "; ".join(how)}
 
 
+def entry_row(ws, entry, registry_name, names):
+    """game.json's entry kept (a person's, or one a coverage workspace came with) whose address has no registry row in
+    names (readable/names/*.json): a row void NAME(void) in the machine's file registry_name, marked "machine":
+    "game.json" (set_entry never replaces it), as boot_inputs asks for one. Crazy Taxi on laptop2, 2026-12-09: game.json
+    came with Sy_StartupMain 8c148960, and laptop2's library naming (1 named source there) did not name 8c148960, so
+    the boot stopped on "a registry entry 8c148960 with a void(void) prototype". Returns what was done, or None."""
+    a, n = entry.get("addr"), entry.get("name")
+    if not a or a in names or not re.fullmatch(r"[A-Za-z_]\w*", n or ""):
+        return None
+    f = ws / "readable" / "names" / registry_name
+    have = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {"functions": {}}
+    have.setdefault("functions", {})[a] = {"proto": f"void {n}(void)", "machine": "game.json"}
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(have, indent=1) + "\n", encoding="utf-8", newline="\n")
+    return f"a registry row {a} void {n}(void) from game.json's entry ({f.name})"
+
+
 def pick_entry(ws, cfg):
     """The machine's entry (follow's addr) for the workspace ws with project.json cfg; None when the catalog is empty."""
     return start_of(ws, cfg)["addr"]
 
 
-def start_of(ws, cfg):
+def start_of(ws, cfg, names=None):
+    """follow() on the workspace ws (project.json cfg); names (the registry, {addr: row}) given for a workspace with no
+    Ghidra project: a start no catalog function holds is resolved without one (no_ghidra_start)."""
     cat = {f["addr"]: f for f in json.loads((ws / "state" / "catalog.json").read_text(encoding="utf-8"))["functions"]}
     load = str(cfg.get("load_address") or "8c010000").lower().removeprefix("0x").zfill(8)
     binf = ws / cfg["binary"] if cfg.get("binary") else None
-    return follow(cat, binf.read_bytes() if binf and binf.is_file() else b"", load)
+    code = binf.read_bytes() if binf and binf.is_file() else b""
+    got = follow(cat, code, load)
+    return no_ghidra_start(got, cat, code, load, names) if names is not None else got
 
 
 def missing_why(ws, txd, addrs):
@@ -173,9 +267,11 @@ def missing_why(ws, txd, addrs):
             out[a] = "its C passed the judge but the build could not join it in (gen_report.txt: tx lines)"
         elif r:
             out[a] = f"the translator cannot translate it ({r.get('why') or r.get('verdict')})"
+        elif (ws / "harness" / a / "meta.json").is_file():
+            out[a] = "it is prepared but the port-form judge has no row for it yet (the next boot judges it)"
         elif f and hardware(f):
-            out[a] = ("it sets up hardware (registers or system instructions), which the translate stage leaves out "
-                      "and nothing in the kit supplies yet")
+            out[a] = ("it sets up hardware (registers or system instructions) and has no harness yet: the next boot "
+                      "prepares it first (the oracle lists its hardware itself: core/hw_ops \"auto\")")
         elif f:
             out[a] = "it has not been prepared yet (the Raw C step has not reached it)"
         else:
@@ -252,8 +348,8 @@ def auto_entries(ctx, ws):
     done, or None."""
     import onboard_dc_bootsplit as BS
     import onboard_stages as S
-    log, _ = BS.boot_log(ctx.project)
-    text = log.read_text(encoding="utf-8", errors="replace") if log and log.is_file() else ""
+    log = BS.last_log(ctx.project)  # a pending gap boot is waited for: its whole log holds the calls (gate's when it failed)
+    text = log.read_text(encoding="utf-8", errors="replace") if log else ""
     called = sorted({p1(int(x, 16)) for x in NO_HOST.findall(text)})
     lst = ctx.project / S.STATE_DIR / "called_no_host.txt"
     lst.parent.mkdir(parents=True, exist_ok=True)
@@ -266,7 +362,10 @@ def auto_entries(ctx, ws):
                                       "function", changed=f"called list and catalog {key}")
     now = set(json.loads(memo.read_text(encoding="utf-8")).get("added", [])) if memo.is_file() else set()
     have = {f["addr"] for f in json.loads(cat.read_text(encoding="utf-8"))["functions"]}
-    new = sorted(now - was) or sorted(now - have)  # added before, but the catalog run then failed: run it again
+    sys.path.insert(0, str(ctx.tool))
+    from core.catalog_fixups import in_runs  # an entry inside a census run is refused there (not_entry): never retried
+    runs = in_runs(ws / "state")
+    new = [a for a in sorted(now - was) or sorted(now - have) if not runs(a)]  # added, but the catalog run failed: again
     if rc or not new:
         return f"table and called entries: data_funcs exit {rc} ({' | '.join(tail[-2:])})" if rc else None
     S.run_tool(ctx, "boot", ["decomp.py", "--project", ws, "catalog"], CATALOG_S,

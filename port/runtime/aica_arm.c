@@ -19,6 +19,8 @@ extern const Arm7Native arm7_driver_native; /* game.json aica_arm_native: tools/
 #define ARM_CYCLES_PER_SAMPLE 512  /* 22,579,200 Hz / 44,100 Hz */
 #define SLICE_FRAMES 16u           /* the mix's slice: 0.36 ms */
 #define AHEAD_MAX AICA_VBLANK_MAX_FRAMES
+#define AHEAD_IRQ_MAX (AICA_VBLANK_MAX_FRAMES * 8u) /* from the vertical blank's handler (aica_arm_poll) */
+#define AHEAD_RESET_MAX (AICA_VBLANK_MAX_FRAMES * 2u)
 #define REG_MSLC 0x280cu
 #define REG_MONITOR_EG 0x2810u
 #define REG_MONITOR_CA 0x2814u
@@ -44,7 +46,7 @@ static u32 g_sci_pending, g_mci_pending;
 static u32 g_timer_div[3];      /* samples since the timer's last count */
 static int g_int_out;           /* L holds an interrupt for the ARM */
 static u32 g_l;
-static u32 g_ahead;             /* samples the ARM has run ahead of the mix (while the SH-4 polled) */
+static u32 g_ahead;             /* samples the ARM has run ahead of the mix (at reset release or while polled) */
 static u64 g_samples;           /* samples the ARM has run */
 static int g_timed;             /* with the key log (--audio-keys): the ARM's host time logged every 10 s */
 static u64 g_time_ns, g_time_from;
@@ -130,19 +132,23 @@ static const Arm7Native *native_wanted(void)
     return NULL;
 #endif
 }
-/* Runs n samples, timed when asked: 10 s of samples log the host time they took (a measure, off by default). */
-static void run_samples(u32 n)
+/* Run up to n samples, stopping when the reset routine enables FIQ if booting. */
+static u32 run_samples(u32 n, int booting)
 {
     u64 i0 = g_arm.executed, pt, pb, t0;
+    u32 ran = 0;
     arm7_probe_blank(g_samples);
     t0 = g_timed ? arm7_probe_now_ns() : 0;
     pb = arm7_probe_run_begin();
     pt = prof_begin(PROF_ARM);
-    for (u32 i = 0; i < n; i++) sample_step();
+    while (ran < n && (!booting || (g_arm.psr & ARM_PSR_F))) {
+        sample_step();
+        ran++;
+    }
     prof_end(pt);
-    arm7_probe_run_end(pb, i0, n, &g_arm);
+    arm7_probe_run_end(pb, i0, ran, &g_arm);
     work_add(WC_SOUND_CPU, (u32)(g_arm.executed - i0));
-    if (!g_timed) return;
+    if (!g_timed) return ran;
     g_time_ns += arm7_probe_now_ns() - t0;
     if (g_samples - g_time_from >= (u64)AICA_RATE * 10u) {
         double vblanks = (double)(g_samples - g_time_from) * 60000.0 / (AICA_RATE * 1001.0);
@@ -151,6 +157,7 @@ static void run_samples(u32 n)
         g_time_ns = 0;
         g_time_from = g_samples;
     }
+    return ran;
 }
 
 static void slice(u32 frames)
@@ -163,19 +170,25 @@ static void slice(u32 frames)
     }
     behind -= g_ahead;
     g_ahead = 0;
-    run_samples(behind);
+    run_samples(behind, 0);
 }
 
+/* The SH-4 polls a word the driver sets: the ARM runs a slice ahead of the mix, up to a blank's frames, and then the
+ * poll waits for the next blank. From the vertical blank's handler (port_in_vblank_task) that wait would nest a blank
+ * inside this one, and the mix comes after the handler, so the ARM would not move in it: the handler polled on through
+ * blank after blank (Hydro Thunder's race: 12 or 14 at a time, then one tick ran them all, 45 to 60 ms, and the game
+ * showed 4 frames a second). There the ARM runs on instead, as it does on the console beside a handler that polls, up
+ * to AHEAD_IRQ_MAX; the mix then counts those samples as run. */
 void aica_arm_poll(void)
 {
     if (!g_running) return;
     arm7_probe_poll();
-    if (g_ahead + SLICE_FRAMES > AHEAD_MAX) {
+    if (g_ahead + SLICE_FRAMES > (port_in_vblank_task() ? AHEAD_IRQ_MAX : AHEAD_MAX)) {
         arm7_probe_wait();
         port_wait_vblank();
         return;
     }
-    run_samples(SLICE_FRAMES);
+    run_samples(SLICE_FRAMES, 0);
     g_ahead += SLICE_FRAMES;
 }
 
@@ -210,6 +223,8 @@ static void start_arm(void)
     aica_slice_hook(slice, SLICE_FRAMES);
     port_log("aica: the ARM7 runs the sound driver (%u cycles a sample)%s\n", ARM_CYCLES_PER_SAMPLE,
              g_running ? "" : ": no sound RAM");
+    /* Let the reset routine clear its driver tables before the SH-4 starts registering sound banks. */
+    if (g_running) g_ahead = run_samples(AHEAD_RESET_MAX, 1);
 }
 
 /* A 16-bit register written (the byte or halfword already merged into the register file) from either side. */

@@ -100,3 +100,90 @@ def compact(src, helper_min=5):
     if cur:
         joined.append(cur)
     return "\n".join(joined) + "\n"
+
+
+NARROW_RD = re.compile(r"\brd(?:8|16)\(")
+STEP_LINE = re.compile(r"^(r1[0-5]|r[0-9]) [+-]= (?:0x[0-9a-f]+u|\d+u);$")
+PLAIN_STMT = re.compile(r"^(?:[A-Za-z_][\w.\[\]]* (?:[-+&|^]|<<|>>)?= [^{}]*|[a-z_]\w*\([^{}]*\));$")
+CALL_IN = re.compile(r"\b\w+\(")
+NAME = re.compile(r"\b[A-Za-z_]\w*\b(?!\s*\()")
+LHS = re.compile(r"^([A-Za-z_][\w.\[\]]*) (?:[-+&|^]|<<|>>)?= ")
+
+
+def sink_steps(body):
+    """In a run of plain statements, a call that follows `rN += K;` (itself after an 8- or 16-bit read)
+    and does not depend on the step moves above it, with the statements that do depend on it staying in order
+    after the call. The judge's compiler (MSVC /O1) miscompiles the first form: it gives the read's address (rN plus
+    something else) an induction variable of its own and steps it before the read instead of after (PS2 8c02cc20
+    read each byte 7 too far: `r3 = rd8(r6 + r5); r5 += 7u; wr8(r4, (u8)r3);` in a counted loop; a 32-bit read, or
+    the step after the call, compiles right; 8c126500 likewise through a copy, `r0 = r4 << 1; ... rd16(r0 + r5)`).
+    Only statements that touch nothing the others touch change places, and never two memory accesses or calls."""
+    out = list(body)
+
+    def plain(x):           # a comment, or assignments and calls only (no if, break, label, brace, return)
+        y = x.strip()
+        return y.startswith("/*") or (all(PLAIN_STMT.match(z.strip() + ";") for z in y[:-1].split(";"))
+                                      and y.endswith(";") and not y.startswith(("return", "goto", "break", "continue")))
+
+    def ind(x):
+        return len(x) - len(x.lstrip())
+
+    def code(x):
+        return not x.strip().startswith("/*")
+
+    def names(x):
+        return set(NAME.findall(re.sub(r"\b0x[0-9a-f]+u\b|\b\d+u?\b", "", x))) - {"u32", "s32", "u16", "s16", "u8", "s8", "f32"}
+
+    def writes(x):
+        out = set()
+        for z in x.strip().split(";"):
+            m = LHS.match(z.strip())
+            if m:
+                out.add(m.group(1).split("[")[0].split(".")[0])
+        return out
+    i = 0
+    while i < len(out):
+        m = STEP_LINE.match(out[i].strip())
+        if not m:
+            i += 1
+            continue
+        reg, lv = m.group(1), ind(out[i])
+
+        def same(k):
+            return 0 <= k < len(out) and plain(out[k]) and ind(out[k]) == lv
+        j = i - 1          # an 8- or 16-bit read since reg was last written, in this run
+        hit = False
+        while same(j) and not (code(out[j]) and reg in writes(out[j])):
+            hit |= code(out[j]) and bool(NARROW_RD.search(out[j]))    # (through reg or a copy of it: r0 = r4 << 1)
+            j -= 1
+        if not hit:
+            i += 1
+            continue
+        k, units, cur = i, [], []  # units: a statement with the comments right before it
+        while same(k):
+            cur.append(out[k])
+            if code(out[k]):
+                units.append(cur)
+                cur = []
+            k += 1
+        tail = cur              # comments at the end of the run stay there
+        dep, free = [units[0]], []
+        dn, dw = names(units[0][-1]), writes(units[0][-1])
+        dcall = bool(CALL_IN.search(units[0][-1]))
+        for u in units[1:]:
+            x = u[-1]
+            xn, xw, xc = names(x), writes(x), bool(CALL_IN.search(x))
+            # u crosses the dependent statements before it: it reads none of their results, writes nothing they
+            # name, and is not a second memory access or call
+            if not (xn & dw) and not (xw & dn) and not (xc and dcall):
+                free.append(u)
+            else:
+                dep.append(u)
+                dn |= xn
+                dw |= xw
+                dcall |= xc
+        if any(CALL_IN.search(u[-1]) for u in free):
+            new = [y for u in free + dep for y in u] + tail
+            out[i:k] = new
+        i += 1
+    return out

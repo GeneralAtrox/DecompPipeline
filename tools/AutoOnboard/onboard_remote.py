@@ -1,21 +1,18 @@
 """Runs tools/AutoOnboard/autoonboard.py's build-box stages on laptop2 or MAGNUS in one ssh call: one script over stdin, a check that
-no -benchmark process runs there and 4 GB are free, `autoonboard.py --here` in the remote project (its heavy steps under
-the remote tools/jobreg.py and tools/bounded.py), one bounded wait, and one line back: the remote verdict files.
-The log stays on the remote machine; only its last lines come back.
+no -benchmark process runs there and 4 GB are free, `autoonboard.py --here` in the remote project (its heavy steps under the remote
+tools/jobreg.py and tools/bounded.py), one bounded wait, and one line back: the remote verdict files (the log's last lines only).
 
-The remote DecompPipeline checkout: --remote-dp, else machines.local.json "onboard_remote_dp" {host: path}; neither is
-a hard error. ONBOARD_SSH (a JSON list) replaces the whole remote command ["ssh", host, "py -3.12 -I -"] (tests). ONBOARD_SCP (a JSON
-list) replaces ["scp", "-q"]; the destination is then a plain path, not host:path (tests). With ONBOARD_SSH set and
-ONBOARD_SCP not, sync() does nothing (a test must never reach a real machine).
+The remote DecompPipeline checkout: --remote-dp, else machines.local.json "onboard_remote_dp" {host: path}; neither is a hard error.
+ONBOARD_SSH (a JSON list) replaces the whole remote command ["ssh", host, "py -3.12 -I -"] (tests). ONBOARD_SCP (a JSON list) replaces
+["scp", "-q"]; the destination is then a plain path, not host:path (tests). With ONBOARD_SSH set and ONBOARD_SCP not, sync() does nothing.
 
-sync() runs before the run call: the remote DecompPipeline checkout is brought to the local commit (a git bundle over
-scp, because the build boxes have no GitHub credentials) and the disc image files (.cue/.gdi and the tracks they name)
-are copied to the remote project root when missing or of another size. At most two ssh calls (one check, one git
-update) and two scp calls (bundle, discs). Files land only under the remote project and beside the remote checkout.
+sync() runs before the run call: the remote DecompPipeline checkout is brought to the local commit (a git bundle over scp, because
+the build boxes have no GitHub credentials), the disc image files (.cue/.gdi and the tracks they name) are copied to the remote
+project root when missing or of another size, and for a boot a lean local workspace the remote lacks goes once (onboard_seed_sync).
+Files land only under the remote project and beside the remote checkout.
 
-Nearest existing: tools/jobreg.py - keys and refuses a job on the machine it runs on but never sends one anywhere;
-tools/bounded.py bounds a local command. No ssh runner existed in DP (the only one found is laptop2's live_push.py, for
-live-line pushes); the per-card *_magnus.py job scripts are one-off.
+Nearest existing: tools/jobreg.py - keys and refuses a job on the machine it runs on but never sends one anywhere; tools/bounded.py
+bounds a local command. No ssh runner existed in DP (only laptop2's live_push.py, for live-line pushes); *_magnus.py are one-off.
 """
 import inspect
 import json
@@ -25,11 +22,13 @@ import posixpath
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from disc_sheet import read_sheet_text  # noqa: E402
+import onboard_seed_sync as SEED  # noqa: E402
 
 MARK = "ONBOARD-RESULT "
 FREE_GB = 4
@@ -48,7 +47,7 @@ def busy():
 
 
 PREFLIGHT = r'''
-import json, os, shutil, subprocess, sys, pathlib
+import json, os, shutil, subprocess, sys, pathlib, time
 P = json.loads(sys.argv[1] if len(sys.argv) > 1 else PARAMS)
 def out(v):
     print("ONBOARD-RESULT " + json.dumps(v))
@@ -70,19 +69,29 @@ if free < P["free_gb"]:
 state = proj / ".work" / "onboard"
 state.mkdir(parents=True, exist_ok=True)
 log = state / "remote.log"
+started, args = time.time_ns(), P["args"]
+project_args = ["--project", str(proj), "--here"]
+if args[:1] == ["dc-loop"]: project_args.insert(0, args.pop(0))
 cmd = [sys.executable, str(dp / "tools" / "bounded.py"), str(P["seconds"]), "--", sys.executable,
-       str(ENTRY), "--project", str(proj), "--here", *P["args"]]
+       str(ENTRY), *project_args, *args]
 with open(log, "a", encoding="utf-8", errors="replace") as f:
     f.write("\n$ " + subprocess.list2cmdline(cmd) + "\n")
     f.flush()
-    rc = subprocess.run(cmd, cwd=dp, stdout=f, stderr=subprocess.STDOUT, timeout=P["seconds"] + 300, env=dict(os.environ, PYTHONUTF8="1")).returncode  # UTF-8: a Japanese --disc path in its log
+    env = dict(os.environ, PYTHONUTF8="1", DP_ONBOARD_REMOTE_PRESS="1")
+    rc = subprocess.run(cmd, cwd=dp, stdout=f, stderr=subprocess.STDOUT, timeout=P["seconds"] + 300, env=env).returncode
+gap_evidence = {}
+if P["args"][:2] == ["--console", "dreamcast"] and (proj / "port/build/onboard_run/gap.pid").is_file():
+    sys.path.insert(0, str(dp / "tools" / "AutoOnboard"))
+    import onboard_dc_bootsplit as split
+    gap_evidence = split.gap_evidence(proj)
 verdicts = {}
 for v in sorted(state.glob("*.json")):
+    if v.stem == "dc_loop" and v.stat().st_mtime_ns < started: continue
     try:
         verdicts[v.stem] = json.loads(v.read_text(encoding="utf-8"))
     except ValueError as e:
         verdicts[v.stem] = {"stage": v.stem, "status": "error", "message": f"unreadable verdict file: {e}"}
-out({"rc": rc, "verdicts": verdicts, "log": str(log),
+out({"rc": rc, "verdicts": verdicts, "log": str(log), "gap_evidence": gap_evidence,
      "tail": log.read_text(encoding="utf-8", errors="replace").splitlines()[-12:]})
 '''
 
@@ -144,8 +153,6 @@ def run(host, dp, project, args, seconds):
 CHECK = r"""
 import json, os, subprocess, pathlib, shutil
 P = json.loads(PARAMS)
-# the copy cannot make folders: the project and the checkout's parent exist before anything is copied (2026-11-16,
-# Dragon Force: "dest open C:/dpx/DragonForce/: Failure" on a first run)
 pathlib.Path(P["project"]).mkdir(parents=True, exist_ok=True)
 pathlib.Path(P["dp"]).parent.mkdir(parents=True, exist_ok=True)
 if P.get("game_src"):  # the game's own code: a fresh folder, so a file deleted here does not survive there
@@ -187,9 +194,7 @@ try:
         git("-C", P["dp"], "fetch", P["bundle"], P["ref"])
     git("-C", P["dp"], "checkout", "--detach", P["sha"])
     res["head"] = git("-C", P["dp"], "rev-parse", "HEAD")
-    # a new checkout lacks this machine's paths (ghidra_home, vcvars, vcpkg: git-ignored config.local.json). Take the
-    # newest one with ghidra_home from a sibling checkout on the same build box (2026-11-16, Dragon Force: census
-    # stopped on "config key 'ghidra_home' is not set" in C:/dpx/DragonForce/dp; C:/dpx/SaturnBomberman/dp had one)
+    # A new checkout takes machine paths from the newest usable sibling config.local.json.
     import glob, shutil
     own = os.path.join(P["dp"], "config.local.json")
     if not os.path.isfile(own):
@@ -276,6 +281,27 @@ def fetch(host, remote_dir, names, local_dir, seconds=900):
     return f"scp from {host} left out {', '.join(gone)}" if gone else None
 
 
+def bring_gap_evidence(project, host, remote_project, boot, evidence):
+    """Copy settled logs, report and frame evidence, then point boot.json at the local copies."""
+    from core.filelock import retry_refused
+    groups = {}
+    for rel in dict.fromkeys(evidence.values()):
+        folder, name = posixpath.split(rel)
+        groups.setdefault(folder, []).append(name)
+    with tempfile.TemporaryDirectory(dir=project / ".work" / "onboard") as tmp:
+        for folder, names in groups.items():
+            err = fetch(host, posixpath.join(remote_project.replace("\\", "/"), folder), names, pathlib.Path(tmp) / folder)
+            if err:
+                return err
+        for folder, names in groups.items():
+            dest = project / folder
+            dest.mkdir(parents=True, exist_ok=True)
+            for name in names:
+                retry_refused(lambda: os.replace(pathlib.Path(tmp) / folder / name, dest / name), dest / name, "copying")
+    boot["paths"].update({key: str(project / rel) for key, rel in evidence.items()})
+    return None
+
+
 def disc_files(project, disc, suffixes):
     """The local disc image's files: the image (--disc, else the one .cue in the project root, else the one file with a
     suffix of the console) plus every file a .cue (FILE) or .gdi (quoted name) lists beside it. [] = none found."""
@@ -316,18 +342,19 @@ def _local_git(dp, *a):
     return r.stdout.strip()
 
 
-def sync(host, local_dp, remote_dp_dir, local_project, remote_project, disc, suffixes, seconds=1800, refs=(), game_src=None, pin=None):
+def sync(host, local_dp, remote_dp_dir, local_project, remote_project, disc, suffixes, seconds=1800, refs=(), game_src=None, pin=None, seed=False):
     """Bring the remote DecompPipeline to the local commit and the disc files to the remote project root.
     refs: local symbol-set files (the symbols stage's folders here) that go to the remote project's reference/, which
     the symbols stage reads first: the build box has no Integrations console folder (Saturn Bomberman's were
     copied there by hand).
     game_src: the local project's game_src/*.c (the game's own native code), or None to leave the remote folder alone; a
     list empties the remote project's game_src/ and sends these. pin: (commit, a local ref naming it) sent instead of HEAD (a queue's kit pin).
+    seed (a boot): the lean local decomp/ goes when the remote has none (onboard_seed_sync.send).
     {"disc": remote path of the image or None, "notes": [...]} or {"error", "missing", "supply"}."""
     def fail(msg, missing, supply):
         return {"error": msg, "missing": missing, "supply": supply}
     try:
-        files = disc_files(local_project, disc, suffixes)
+        files = disc_files(local_project, disc or (seed and SEED.disc_of(local_project)), suffixes)  # a lean seed's disc in a subfolder
         sha, branch = pin or (_local_git(local_dp, "rev-parse", "HEAD"), _local_git(local_dp, "rev-parse", "--abbrev-ref", "HEAD"))
     except (LookupError, RuntimeError, OSError, subprocess.TimeoutExpired) as e:
         return fail(f"sync to {host}: {e}", ["the local disc files or git state"], "fix that, or pass --no-sync")
@@ -338,7 +365,7 @@ def sync(host, local_dp, remote_dp_dir, local_project, remote_project, disc, suf
     dp = remote_dp_dir.replace("\\", "/").rstrip("/")
     refs = [pathlib.Path(r) for r in refs]
     chk = _ssh(host, CHECK, {"dp": dp, "project": rproj,
-                             "files": [f.name for f in files] + ["reference/" + r.name for r in refs],
+                             "files": [f.name for f in files] + ["reference/" + r.name for r in refs] + [SEED.MARK] * bool(seed),
                              "game_src": game_src is not None}, "ONBOARD-CHECK ")
     if "_fail" in chk:
         return fail(chk["_fail"], [f"an answer from {host}"], f"ssh {host} working (aliases are lower case)")
@@ -396,4 +423,5 @@ def sync(host, local_dp, remote_dp_dir, local_project, remote_project, disc, suf
         if err:
             return fail(f"game source to {host}: {err}", [f"game_src/ in {rproj}"], "scp working")
         notes.append("game source copied: " + ", ".join(pathlib.Path(f).name for f in game_src))
-    return {"disc": f"{rproj}/{files[0].name}" if files else None, "notes": notes, "disc_s": disc_s}
+    err = SEED.send(host, local_project, rproj, chk["sizes"], seconds, notes, files[0].name if files else None) if seed else None  # after the disc
+    return fail(*err) if err else {"disc": f"{rproj}/{files[0].name}" if files else None, "notes": notes, "disc_s": disc_s}

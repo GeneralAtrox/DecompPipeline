@@ -21,9 +21,12 @@ Nearest existing: onboard_dc.py - the disc and census stages for the boot file a
 setup takes only the boot file IP.BIN names, and its Saturn --file route builds an image but has no Dreamcast path and
 finds no load address.
 """
+import concurrent.futures
 import json
+import os
 import pathlib
 import re
+import threading
 import time
 
 import onboard_stages as S
@@ -44,9 +47,12 @@ def survey(disc, ip, rows, files):
     where = {p: (lba, s) for p, lba, s in files}
     is_boot = lambda p: p == boot or p.split("/")[-1] == boot
     boot_len = next((int(r[1]) for r in rows if is_boot(r[0])), 0)
-    out = []
+    out = D.packed_survey(disc, files, boot_len)  # PRS files holding code, decompressed
+    done = {e["path"] for e in out}
     for r in rows:
         path, size, score = r[0], int(r[1]), float(r[2])
+        if path in done:
+            continue
         if is_boot(path):
             out.append({"path": path, "size": size, "kind": "boot", "base": f"{D.LOAD:08x}",
                         "form": "P0" if int(r[4]) > 4 * max(int(r[3]), 1) else "P1"})
@@ -177,7 +183,7 @@ def apply_symbols(ws, cfg, m, base, size):
 
 
 # ------------------------------------------------------------------------------------------------------ workspaces
-def make_ws(ctx, main_cfg, boot, e, data, sym):
+def make_ws(ctx, main_ws, main_cfg, boot, e, data, sym):
     """<project>/decomp-NAME for one program or overlay (e: its survey entry), never over an existing project.json."""
     import game_setup
     import onboard_dc
@@ -198,20 +204,27 @@ def make_ws(ctx, main_cfg, boot, e, data, sym):
     else:
         img = bytearray(boot) + bytes(base - _dc().LOAD - len(boot)) + data
         (ws / "binary").mkdir(parents=True, exist_ok=True)
-        (ws / "binary" / "image.bin").write_bytes(bytes(img))
-        cfg = game_setup.common_fields("dreamcast_sh4", name, "binary/image.bin", bytes(img))
+        bin_name = pathlib.Path(main_cfg["binary"]).name  # matches main_ws Ghidra program name for overlay_clone
+        (ws / "binary" / bin_name).write_bytes(bytes(img))
+        (ws / "binary" / "overlay.bin").write_bytes(data)
+        cfg = game_setup.common_fields("dreamcast_sh4", name, f"binary/{bin_name}", bytes(img))
         gap = [f"{_dc().LOAD + len(boot):08x}-{base:08x}"] if base > _dc().LOAD + len(boot) else []
         cfg.update({"image_gaps": gap, "game_ranges": [[f"{base:08x}", f"{base + len(data):08x}"]],
-                    "game_end": main_cfg.get("game_end")})
+                    "game_end": main_cfg.get("game_end"),
+                    "overlay_clone": {"base_workspace": str(main_ws), "overlay_file": "binary/overlay.bin",
+                                      "load_address": e["base"]}})
     cfg["ghidra_name"] = main_cfg["ghidra_name"] + re.sub(r"[^A-Za-z0-9]", "", e["path"].rsplit(".", 1)[0])
     if main_cfg.get("ghidra_dir"):
         cfg["ghidra_dir"] = f"{main_cfg['ghidra_dir'].rstrip('/')}_{ws.name}"
     cfg["seed_functions"] = True  # P0 or P1, as the boot file (tools/game_setup)
     cfg["program"] = {"disc_path": e["path"], "load_address": e["base"], "kind": e["kind"], "form": e["form"],
-                      "evidence": e.get("evidence") or f"z {e.get('z')}, {e.get('hits')} words land on function starts"}
+                      "evidence": e.get("evidence") or f"z {e.get('z')}, {e.get('hits')} words land on function starts",
+                      **{k: e[k] for k in ("packed", "header") if e.get(k)}}
     if sym:
         apply_symbols(ws, cfg, sym, base, len(data))
     cfg.update(dict.fromkeys(onboard_dc.SWITCHES, True))
+    if main_cfg.get("skip_ghidra_c"):
+        cfg["skip_ghidra_c"] = True
     (ws / "project.json").write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8", newline="\n")
     oracle = ws / "oracle" / "TcInputs.java"
     oracle.parent.mkdir(parents=True, exist_ok=True)
@@ -219,10 +232,7 @@ def make_ws(ctx, main_cfg, boot, e, data, sym):
     return ws
 
 
-def census_all(ctx, image, main_ws, main_cfg, t0, budget):
-    """The census of every program of the game besides the boot file. Returns (rows, symbol results): a row per survey
-    entry with "scanned", "functions", "decode", "workspace" or "reason". A StageError status partial when the time
-    is spent (the next run resumes: a workspace with a passing catalog is kept)."""
+def _prep_programs(ctx, image):
     S.import_tools(ctx, "dreamcast_sh4")
     import gdrom
     disc = gdrom.Disc(str(image))
@@ -232,52 +242,102 @@ def census_all(ctx, image, main_ws, main_cfg, t0, budget):
     boot_e = next(e for e in plist if e["kind"] == "boot")
     boot = disc.read(*where[boot_e["path"]])
     todo = [e for e in plist if e["kind"] in KINDS_SCANNED]
-    datas = {e["path"]: disc.read(*where[e["path"]]) for e in todo}
+    datas = {e["path"]: _dc().unpack(e, disc.read(*where[e["path"]])) for e in todo}
     placed = [(e["path"], int(e["base"], 16), datas[e["path"]]) for e in todo if not e.get("pe")]
     placed = ([] if boot_e.get("pe") else [(boot_e["path"], _dc().LOAD, boot)]) + placed
     sym = match_sets(symbol_sets(ctx, disc, files), placed)
     by_prog = {m["program"]: m for m in sym if m["ok"]}
+    return plist, boot_e, boot, datas, sym, by_prog
+
+
+def apply_boot_symbols(ctx, image, main_ws, main_cfg):
+    """Apply matching disc symbol set to main_ws before its Ghidra census runs."""
+    plist, boot_e, boot, _, _, by_prog = _prep_programs(ctx, image)
     if boot_e["path"] in by_prog and not (main_ws / "state" / "catalog.json").exists():
         n = apply_symbols(main_ws, main_cfg, by_prog[boot_e["path"]], _dc().LOAD, len(boot))
         (main_ws / "project.json").write_text(json.dumps(main_cfg, indent=2) + "\n", encoding="utf-8", newline="\n")
         boot_e["symbols"] = n
+
+
+def _overlay_workers():
+    env = os.environ.get("DP_OVERLAY_WORKERS")
+    if env:
+        return max(1, int(env))
+    return min(max(1, (os.cpu_count() or 2) // 4), 12)
+
+
+def census_all(ctx, image, main_ws, main_cfg, t0, budget):
+    """The census of every program of the game besides the boot file. Returns (rows, symbol results): a row per survey
+    entry with "scanned", "functions", "decode", "workspace" or "reason". Overlays clone main_ws's analyzed Ghidra
+    project and run in parallel (bounded by ghidra_broker / RAM). A StageError status partial when the time is spent."""
+    plist, boot_e, boot, datas, sym, by_prog = _prep_programs(ctx, image)
+    if boot_e["path"] in by_prog and not (main_ws / "state" / "catalog.json").exists():
+        n = apply_symbols(main_ws, main_cfg, by_prog[boot_e["path"]], _dc().LOAD, len(boot))
+        (main_ws / "project.json").write_text(json.dumps(main_cfg, indent=2) + "\n", encoding="utf-8", newline="\n")
+        boot_e["symbols"] = n
+
+    work = []
     for e in plist:
         if e["kind"] not in KINDS_SCANNED:
             e["scanned"] = e["kind"] == "boot"
-            continue
-        if time.time() - t0 > budget:
-            raise S.StageError(f"census: the time of this run is spent before {e['path']}: the next run goes on",
-                               ["the census of the remaining programs"], "run again (it resumes)", status="partial")
-        ws = make_ws(ctx, main_cfg, boot, e, datas[e["path"]], by_prog.get(e["path"]))
+        else:
+            work.append(e)
+
+    stop = threading.Event()
+    first_skipped = [None]
+    lock = threading.Lock()
+
+    def _one(e):
+        if stop.is_set() or time.time() - t0 > budget:
+            stop.set()
+            with lock:
+                if first_skipped[0] is None:
+                    first_skipped[0] = e["path"]
+            return
+        ws = make_ws(ctx, main_ws, main_cfg, boot, e, datas[e["path"]], by_prog.get(e["path"]))
         cat_f, timing_f = ws / "state" / "catalog.json", ws / "state" / "game_setup.json"
         timing = json.loads(timing_f.read_text(encoding="utf-8")) if timing_f.exists() else {}
-        # A catalog whose decode check ran is kept even when the check failed (NFL 2K's MAIN.BIN: 1 gap in 510,429
-        # instructions, 8 empty functions of 7,051): the row says FAILS and why; only a missing catalog or check runs.
         if not (cat_f.exists() and "passes" in timing.get("decode_check", {})):
             cfg = json.loads((ws / "project.json").read_text(encoding="utf-8"))
             gpr = S.ghidra_project(ws, cfg)
             mode = "ghidra" if not gpr.exists() else "reghidra" if not cat_f.exists() else "check"
-            rc, tail = S.run_tool(ctx, "census", ["tools/game_setup.py", mode, ws], 5400,
+            rc, tail = S.run_tool(ctx, f"census_{ws.name}", ["tools/game_setup.py", mode, ws], 5400,
                                   why=f"onboard census of {ctx.name} {e['path']}: Ghidra catalog and decode check",
                                   produces=cat_f)
             timing = json.loads(timing_f.read_text(encoding="utf-8")) if timing_f.exists() else {}
             if not cat_f.exists():
                 e.update(scanned=False, workspace=str(ws), reason=f"game_setup.py exited {rc}: {' | '.join(tail[-2:])}")
-                continue
+                return
         funcs, dc = json.loads(cat_f.read_text(encoding="utf-8"))["functions"], timing.get("decode_check", {})
         rng = [(int(lo, 16), int(hi, 16)) for lo, hi in json.loads((ws / "project.json").read_text(encoding="utf-8"))
                .get("game_ranges") or [[e["base"], f"{int(e['base'], 16) + e['size']:x}"]]]
         names = ws / "disc" / "symbol_names.tsv"
-        if names.is_file():  # how much of a matching symbol set the census found by itself
+        if names.is_file():
             at = {f["addr"] for f in funcs}
             syms = [ln.split(chr(9))[0] for ln in names.read_text(encoding="utf-8").splitlines()]
             e["symbols with a function"] = f"{sum(a in at for a in syms)} of {len(syms)}"
-        seeds = timing.get("symbol_seeds")  # tools/symbol_seeds.py, run by game_setup.py
+        seeds = timing.get("symbol_seeds")
         if isinstance(seeds, dict) and seeds:
             e["symbol seeds"] = f"{seeds.get('added', 0)} functions added from symbols, {seeds.get('skipped', 0)} skipped"
         e.update(scanned=True, workspace=str(ws), functions=sum(1 for f in funcs if any(lo <= int(f["addr"], 16) < hi for lo, hi in rng)),
                  decode="passes" if dc.get("passes") else f"FAILS ({dc.get('gap', '?')} gap(s), {dc.get('bytes', '?')} "
                  f"wrong byte(s), {len(dc.get('no_instruction') or [])} empty function(s) in {dc.get('functions', '?')})")
+
+    workers = min(_overlay_workers(), max(1, len(work)))
+    if workers <= 1 or len(work) <= 1:
+        for e in work:
+            _one(e)
+            if stop.is_set():
+                break
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+            futs = [ex.submit(_one, e) for e in work]
+            for fut in concurrent.futures.as_completed(futs):
+                fut.result()
+
+    if first_skipped[0] is not None:
+        raise S.StageError(f"census: the time of this run is spent before {first_skipped[0]}: the next run goes on",
+                           ["the census of the remaining programs"], "run again (it resumes)", status="partial")
     for m in sym:
         m.pop("_syms", None)
     return plist, sym

@@ -14,6 +14,7 @@
 
 #define AICA_RAM_BASE 0xa0800000u /* the sound RAM's uncached SH-4 address */
 #define AICA_RAM_SIZE 0x00200000u
+#define AICA_RAM_PHYS 0x00800000u /* its P0 form (MMU off), the same storage: Hydro Thunder's race end reads 0090e390 */
 #define AICA_VOICES 64u
 #define AICA_RATE 44100u
 #define AICA_MAX_FRAMES 0xffffu /* a voice's 16-bit sample counter */
